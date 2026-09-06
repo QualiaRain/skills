@@ -85,7 +85,7 @@ decide; never pressure.
 
 ## 3. The canonical step sequence
 
-Steps map to a typical wave (the upstream/the maintainer instantiation is the worked example;
+Steps map to a typical wave (one real upstream project is the worked example;
 generalize the mechanics for other repos). Gate each per §1.
 
 - **Step 1 — Freshness re-check (fetch).** `git -C <clone> fetch origin`. Read-only.
@@ -152,12 +152,12 @@ machine; invite edits explicitly.
 
 ## 5. Worked reference
 
-The 2026-06-15 upstream **batch-4** run is the canonical instantiation: 9 gate-clean
-fix branches, bodies drafted in `notes/batch4-pr-bodies.md` (standard-tier
+One **batch-4** run against a real upstream project is the canonical instantiation: 9 gate-clean
+fix branches, bodies drafted in a `notes/<wave>-pr-bodies.md` file (standard-tier
 disclosure), the push sequence walked one step at a time with the owner typing each go, the
 reversibility conversation that led him to hold before the push, and the durable
-checkpoint on `master`. See that repo's `notes/batch4-pr-bodies.md` (the "Push
-sequence" section) and `notes/bug-hunt-batch4-staging.md` for the full record of how
+checkpoint on `master`. See that project's `notes/<wave>-pr-bodies.md` (the "Push
+sequence" section) and `notes/bug-hunt-<wave>-staging.md` for the full record of how
 this flow ran end to end.
 
 ## Validation (2026-06-15)
@@ -166,7 +166,7 @@ The trigger description was validated with `skill-execution-hardening (absorbed 
 (the skill-creator's own `run_eval.py` is broken on Windows — reads 0 triggers for everything;
 consult that skill BEFORE running any triggering eval here). Result: **precision 10/10** — all ten
 tricky near-misses (draft-a-body, maintainer reply, bug hunt, commit+push-master, rebase,
-internal-repo PR, gate-by-itself, bridge push to D:, summarize-notes, fork-master push) correctly
+internal-repo PR, gate-by-itself, bridge push to a second install, summarize-notes, fork-master push) correctly
 stayed silent. Recall under-reads to ~0 on headless Opus — the documented **act-first** artifact, not
 a description gap: a captured positive transcript showed Claude applying the upstream-contribution
 discipline (refused to act without context, flagged the disclosure policy) rather than ignoring it.

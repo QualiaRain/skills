@@ -41,22 +41,24 @@ Measured over 8 everyday paste-and-ask tasks, blind Opus judge, Sonnet ×3 trial
 ## How to gate a specific (cheapest sufficient first)
 
 1. **Anchor it.** Give the producer or the checker a ground truth to compare against — the source document, a spec, a test, a reference output. The fabrication surface closes when there is something concrete to check against, so an *anchored* check is itself a Sonnet-safe job (per `workflow-cost-discipline`'s "anchored grading → Sonnet").
-2. **Tool-verify it.** Run the code, hit the API, grep the file, do the date math in a script. Deterministic, zero hallucination risk, ~free. Prefer this for anything mechanically checkable (boring-over-clever applied to verification).
+2. **Tool-verify it.** Run the code, hit the API, grep the file, do the date math in a script. Deterministic, zero hallucination risk, ~free. Prefer this for anything mechanically checkable.
 3. **Sample ≥2 / cross-check.** For a specific with no clean anchor, a single answer's confidence is worthless because it flips run-to-run. Run it ≥2× (or derive it a second, independent way): agreement is weak evidence; *disagreement is proof of fabrication*. This turns the run-to-run-inconsistency half of the finding into a cheap probe.
-4. **Escalate the MODEL, not the effort.** If a specific is load-bearing and cannot be anchored or tool-checked, send *that piece* to Opus (flawless here) — not "Sonnet at higher effort," which does not help (effort is not the lever). Keep Sonnet for the surrounding cheap work; spend Opus narrow, on the specific.
+4. **Escalate the MODEL, not the effort.** If a specific is load-bearing and cannot be anchored or tool-checked, send *that piece* to your strongest model (Opus was flawless in the measured run) — not "Sonnet at higher effort," which does not help (effort is not the lever). Keep Sonnet for the surrounding cheap work; spend the strong model narrowly, on the specific.
+
+**Done check:** every gate-list specific in the output you are about to rely on has been anchored, tool-verified, cross-checked, or escalated — or is explicitly flagged to the user as unverified.
 
 ## Boundaries and related skills
 
 This skill owns the **trust-calibration principle** — when a cheap-model output is safe to rely on — and its **maintenance**. It is the canonical "why" the routing skills point to; it does not duplicate them.
 - **Cost / mechanism** (which model is cheapest, workflow vs. subagent, per-stage routing) → `workflow-cost-discipline` (workflows) and `phase-gated-model-routing` (session phases). They decide *what to route*; this decides *what to trust*.
 - **Bug-hunt application** → have finders cite the exact file:line evidence for every claim, and have a separate verifier (fresh context, told to try to disprove each finding) check them before anything is reported. A finding with no evidence is dropped, not softened.
-- **Picking the verifier's model** for a gate → `phase-gated-model-routing`. **Running a self-verifying loop** (writer ≠ grader is the same principle) → `loop-engineering`.
+- **Picking the verifier's model** for a gate → `phase-gated-model-routing` (its escalation-ladder eval section). **Running a self-verifying loop** (writer ≠ grader is the same principle) → `loop-engineering`.
 
 ## Maintenance — keep this calibration current
 
 The finding is only as good as its last re-check. Keeping it honest means:
 - **The finding is dated to Sonnet 4.6 (mid-2026) and is model-baseline behavior, not a config artifact** — so it holds until the model changes. **Recheck trigger: when the default Sonnet version changes, re-run an eval before trusting this calibration** — fabrication rate and shape can shift with a new model. Update this skill to the new numbers; never carry a stale rate.
-- **Re-validate** with a small eval you build yourself: ~8 everyday paste-and-ask tasks that each hinge on a checkable specific (a figure, a name, a date, a conversion), each run 3× on the cheap model, graded blind by the strongest model against an answer key you wrote. Start with 2-3 tasks as a smoke test. Re-confirm the two load-bearing claims: (a) the specifics-fabrication still reproduces, (b) raising effort still does not fix it.
+- **Re-validate** with a small eval you build yourself: ~8 everyday paste-and-ask tasks that each hinge on a checkable specific (a figure, a name, a date, a conversion), each run 3× on the cheap model, graded blind by the strongest model against an answer key you wrote. Start with 2-3 tasks as a smoke test, and make the harness default to a no-cost dry run so a mistaken launch costs nothing. Re-confirm the two load-bearing claims: (a) the specifics-fabrication still reproduces, (b) raising effort still does not fix it.
 - **Harden this skill's execution** with the weak-model loop (`skill-execution-hardening`): does a cold Haiku session, handed a specific-bearing task plus this skill, actually insert the gate? Test triggering with `skill-execution-hardening`. Writer ≠ grader — a fresh subagent grades, never the author.
 - **Failures become durable checks.** When a real Sonnet fabrication slips through in live work, file it the same session as a named test case (the symptom + the specific it invented + the gate that would have caught it) and fold the class into the gate list above — don't let the fix live only in chat memory.
 

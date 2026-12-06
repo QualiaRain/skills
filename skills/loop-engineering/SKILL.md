@@ -21,13 +21,13 @@ A loop earns its keep only when the work is **open-ended toward a checkable fini
 
 **Loop when:** iterate-until-green (tests/lint/build/typecheck must pass), a repetitive backlog to grind (migrate N files, fix N findings), or an unattended run while the owner is away. **Don't loop when:** the task finishes in one pass, it's a single coherent edit, or there's no mechanical way to tell when it's done (a loop with no real check is the agent agreeing with itself — see part 3).
 
-**"But my finish line is subjective" (video editing, writing/design quality, "is this *good*?") is NOT a reason to give up on looping** — it usually means the anchor lives lower in the task, not nowhere. Before concluding there's no mechanical check, see *Finding the anchor when 'done' is subjective* below: decompose the goal until a mechanical leaf appears (a count/boundary/threshold/structural-match, or a diff against a known-good reference), then loop at *that* level. That skill is the front-half of this one; come back here to run the loop once it hands you an anchor.
+**"But my finish line is subjective" (video editing, writing/design quality, "is this *good*?") is NOT a reason to give up on looping** — it usually means the anchor lives lower in the task, not nowhere. Before concluding there's no mechanical check, see *Finding the anchor when 'done' is subjective* below: decompose the goal until a mechanical leaf appears (a count/boundary/threshold/structural-match, or a diff against a known-good reference), then loop at *that* level. That section is the front half of this skill; come back here to run the loop once it hands you an anchor.
 
 ## Pick the mechanism (cheapest sufficient one wins)
 
 **"Loop" is an umbrella, not one command.** Most "loops" people mean are really *loop-until-a-goal-is-met* — which is exactly what `/goal` is, so it reads and behaves as a loop even though it's a distinct command (it just self-terminates when the condition holds instead of running forever). `/loop` is the *recurring / interval* form. Both are loops; pick by shape:
 
-`/goal` and `/loop` need a recent Claude Code — if one is missing, check `claude --version` against the linked docs and update.
+`/goal` and `/loop` need a recent Claude Code. If typing `/goal` or `/loop` does not autocomplete, update Claude Code (`claude update`) or fall back to a manual re-prompt loop.
 
 | Mechanism | Reach for it when | Notes |
 |---|---|---|
@@ -62,7 +62,7 @@ Add a **no-progress guard** ("stop if the same error repeats N turns") so it doe
 - **Never let a loop take an irreversible / outward-facing action unattended.** Anything irreversible or outward-facing needs the owner's explicit go, and that holds inside a loop too: scope loops to **reversible/internal** work (code, tests, refactors, migrations, docs). If the goal implies publishing, sending, spending, or deleting non-recreatable data, the loop must **stop and surface**, not act. State this in the goal/skill the loop runs.
 - **Commit each iteration** (a small local commit per green step, on a branch, never pushed by the loop) so a bad turn is cheap to undo with `git reset`/`git revert` and a restarted loop can read prior progress from git. (This is also how the Ralph pattern recovers: a fresh turn re-reads filesystem + git state.)
 - **Cost is real** — a loop multiplies per-turn spend by iteration count. Budget it like a workflow (`workflow-cost-discipline`); prefer a cheap worker + cheap anchored grader.
-- **Unattended loops stall on permission prompts.** A loop running while the owner is away blocks at the first tool that needs approval (the owner's deny-list / ask-first defaults) — it silently waits instead of working. For genuinely unattended runs, pre-authorize the tools the loop needs (or pick an appropriate permission mode) before walking away.
+- **Unattended loops stall on permission prompts.** A loop running while the owner is away blocks at the first tool that needs approval (any permission rule set to ask) — it silently waits instead of working. For genuinely unattended runs, pre-authorize the tools the loop needs (or pick an appropriate permission mode) before walking away.
 - **Security-relevant loop?** If the loop builds or changes an access control / guard / auth / validation boundary, run `/security-review` on the result (or, with no remote, have a separate fresh-context reviewer audit the diff for that boundary) before calling it done.
 
 ## Windows note
@@ -71,19 +71,19 @@ The famous Ralph one-liner `while :; do cat PROMPT.md | claude; done` is a **bas
 
 ## Off-the-shelf: goalkeeper
 
-[`itsuzef/goalkeeper`](https://github.com/itsuzef/goalkeeper) is the closest packaged version of this exact pattern: *durable contract-driven goal execution — a subagent judge gates completion against an explicit Definition of Done.* It's Ralph-loop + validators (compile/test/lint) + a **fresh independent judge subagent** that reviews the diff and progress log against a written DoD and returns approve-or-fix-list. Reach for it when the owner wants the heavyweight, resumable, contract-first version rather than a few lines of `/goal`. **Third-party — review the code and confirm it behaves on Windows before installing** (it's not vetted by this pack).
+[`itsuzef/goalkeeper`](https://github.com/itsuzef/goalkeeper) is the closest packaged version of this exact pattern: *durable contract-driven goal execution — a subagent judge gates completion against an explicit Definition of Done.* It's Ralph-loop + validators (compile/test/lint) + a **fresh independent judge subagent** that reviews the diff and progress log against a written DoD and returns approve-or-fix-list. Reach for it when the owner wants the heavyweight, resumable, contract-first version rather than a few lines of `/goal`. **Third-party — review the code and confirm it behaves on your OS before installing** (it's not vetted by this pack).
 
 ## Finding the anchor when 'done' is subjective
 
 ### Why this exists
 
-`loop-engineering` assumes you already HAVE a mechanical anchor ("tests pass", "lint clean"). But the tasks you most want to loop usually have none: *is this a good video edit? does this read well? is this fix actually right?* — and "I can't tell" is exactly where people abandon the loop. This skill is the missing step before `loop-engineering`: **how to find the anchor when you don't have one.** Once you have it, hand off to `loop-engineering` to run the loop.
+The sections above assume you already HAVE a mechanical anchor ("tests pass", "lint clean"). But the tasks you most want to loop usually have none: *is this a good video edit? does this read well? is this fix actually right?* — and "I can't tell" is exactly where people abandon the loop. This section is the missing step before running a loop: **how to find the anchor when you don't have one.** Once you have it, go back to the sections above to run the loop.
 
 ### The core principle
 
 **Every task is a decomposition tree, and the leaves are always mechanical.**
 
-"Is this a good edit?" has no direct test. But it breaks into sub-questions ("do the cuts land cleanly? is the pacing right? are the transitions preserved?"), and those break further, and at the **leaves** there is always something you can check without judgment: a boundary, a count, a threshold, a structural property, or a match against a reference. The whole skill is one sentence:
+"Is this a good edit?" has no direct test. But it breaks into sub-questions ("do the cuts land cleanly? is the pacing right? are the transitions preserved?"), and those break further, and at the **leaves** there is always something you can check without judgment: a boundary, a count, a threshold, a structural property, or a match against a reference. The whole method is one sentence:
 
 > **Decompose the task until a mechanical anchor appears. Then loop at that level.**
 
@@ -127,11 +127,11 @@ You never have to answer "is this good?" -- only "does it match, and if not, wha
 
 ### Recipe
 
-1. **Try for a top-level anchor first.** If "done" already has a mechanical test, you don't need this skill -- go straight to `loop-engineering`. Don't decompose for its own sake.
+1. **Try for a top-level anchor first.** If "done" already has a mechanical test, you don't need this section -- go straight to *Pick the mechanism*. Don't decompose for its own sake.
 2. **No anchor? Decompose one level.** Split the subjective goal into the sub-properties it's actually made of. Ask "what would make me say this is NOT done?" -- each answer is a branch.
 3. **At each leaf, apply the mechanical test:** can a script (or a cheap model with no taste) check this without judgment -- *and* is the check **independent of whatever produced the output** (not the generator grading its own homework -- see the circular-anchor anti-pattern)? Count, threshold, boundary, regex/structure match, diff-against-an-independent-reference, does-it-run/compile/parse. If yes -> that's an anchor. If no -> decompose that leaf again.
 4. **Prefer the ground-truth-diff shortcut** (section above) whenever you have or can cheaply build source -> known-good pairs. Reproducing a reference is almost always more anchored than judging in the abstract.
-5. **Hand the anchor to `loop-engineering`** to run the loop (stop condition + turn cap + writer != grader verifier). The anchor you found IS the stop condition.
+5. **Run the loop with that anchor** (see *Write a stop condition that can't run away* above: stop condition + turn cap + writer != grader verifier). The anchor you found IS the stop condition.
 6. **Surface the residual.** Some leaves genuinely have no mechanical test (true taste calls). Don't fake one. Loop the anchored parts, and **stop-and-surface** the unanchored remainder for a human -- that honest split is the deliverable, not a failure.
 
 ### Anti-patterns
@@ -141,7 +141,7 @@ You never have to answer "is this good?" -- only "does it match, and if not, wha
 - **The CIRCULAR anchor (verifying an artifact against the thing that produced it).** The subtler, more dangerous cousin of faking -- and worse, because a circular anchor *looks* rigorous and goes green. Checking a rendered output against the spec that generated it, against the generator's own self-tests, or against any tool in the producing pipeline proves only *"the producer obeyed itself"* -- never *"the result is correct"*. The two coincide only if the spec AND the generator were already right, which is exactly what's in doubt. **An anchor derived from the producer is a tautology, not a test.** Re-derive the ground truth from a source the producer never touched: the **raw inputs**, an **independent fresh measurement of the output artifact** (a different tool re-reading the rendered file), or an **external / client-supplied spec**. This is writer != grader applied to the ANCHOR, not just the verifying model. (Worked tell: a video edit's `event.json` was proposed as the anchor for auditing the rendered video -- but `event.json` was the render's *input*; the real audit re-derives every check from a fresh transcription of the output, a direct `ffprobe`, the raw source media, and the client's own timecodes.)
 - **Treating anchor-finding as pre-work.** Insisting on a complete metric before the first turn. You discover the failure modes by running; let the loop find them.
 - **Anchoring everything or nothing.** Either pretending a taste call is mechanical, or refusing to anchor anything because *some* of it is taste. Split it: anchor what you can, surface the rest.
-- **Writer == grader on the leaf.** Once you have the anchor, the thing checking it should not be the thing producing the work (see `loop-engineering` part 3 and `skill-execution-hardening`).
+- **Writer == grader on the leaf.** Once you have the anchor, the thing checking it should not be the thing producing the work (see part 3 of the pattern above, and `skill-execution-hardening`).
 
 ### Worked example: video editing (where this method came from)
 

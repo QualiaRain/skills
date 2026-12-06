@@ -11,7 +11,7 @@ And pack-wide: README skill count and the issue-template dropdown match the fold
 
 Usage: python3 validate.py
 """
-import json, os, re, shutil, subprocess, sys
+import json, os, re, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 SKILLS = os.path.join(ROOT, "skills")
@@ -93,7 +93,19 @@ for name in names:
             elif f.endswith(".sh") and shutil.which("bash"):
                 cmd = ["bash", "-n", p]
             elif f.endswith(".js") and shutil.which("node"):
-                cmd = ["node", "--check", p]
+                src = open(p, encoding="utf-8").read()
+                if re.search(r"^export const meta\b", src, re.M):
+                    # A Workflow-tool script is a function body, not a module: it mixes
+                    # `export const meta`, top-level await and a top-level return, which no
+                    # standalone parse accepts (Node 24 rejects it). Check it the way the
+                    # runtime runs it: inside an async function, with `export` dropped.
+                    body = re.sub(r"^export (?=const meta\b)", "", src, flags=re.M)
+                    tmp = os.path.join(tempfile.mkdtemp(prefix="validate-"), "workflow.cjs")
+                    with open(tmp, "w", encoding="utf-8") as fh:
+                        fh.write("(async () => {\n" + body + "\n})()\n")
+                    cmd = ["node", "--check", tmp]
+                else:
+                    cmd = ["node", "--check", p]
             elif f.endswith(".json"):
                 try:
                     json.load(open(p, encoding="utf-8"))
@@ -102,7 +114,9 @@ for name in names:
             if cmd:
                 r = subprocess.run(cmd, capture_output=True, text=True)
                 if r.returncode:
-                    err(rel, "syntax check failed: " + (r.stderr or r.stdout).strip().splitlines()[-1])
+                    lines = (r.stderr or r.stdout).strip().splitlines()
+                    msg = next((ln for ln in lines if "Error" in ln), lines[-1] if lines else "no output")
+                    err(rel, "syntax check failed: " + msg.strip())
 
 readme = open(os.path.join(ROOT, "README.md"), encoding="utf-8").read()
 for n in re.findall(r"\b(\d+) (?:Claude Code )?skills\b", readme):

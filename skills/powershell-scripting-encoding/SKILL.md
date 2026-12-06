@@ -10,7 +10,7 @@ Windows ships Windows PowerShell 5.1 (`powershell`); PowerShell 7+ (`pwsh`) is a
 
 ## Writing a `.ps1` via the Write tool — stick to ASCII
 
-PS 5.1 reads script files as ANSI / UTF-16 unless a BOM says otherwise. An em-dash (`—`), smart quote (`"` `'`), or other non-ASCII character written without a BOM **mojibakes** when 5.1 executes the script. When authoring a `.ps1` with the Write tool, keep the content ASCII: use `-` not `—`, straight quotes not curly. (pwsh 7+ assumes UTF-8, so it's more forgiving — but ASCII is robust across both hosts. If a script genuinely needs non-ASCII text, save it as UTF-8 **with** a BOM; 5.1 honours the BOM.)
+PS 5.1 reads a script file without a BOM as ANSI (the system code page, e.g. cp1252); only a BOM makes it read UTF-8 or UTF-16. An em-dash (`—`), smart quote (`"` `'`), or other non-ASCII character written without a BOM **mojibakes** when 5.1 executes the script. When authoring a `.ps1` with the Write tool, keep the content ASCII: use `-` not `—`, straight quotes not curly. (pwsh 7+ assumes UTF-8, so it's more forgiving — but ASCII is robust across both hosts. If a script genuinely needs non-ASCII text, save it as UTF-8 **with** a BOM; 5.1 honours the BOM.) Check: `python -c "print(open('x.ps1','rb').read().isascii())"` prints `True`.
 
 ## PowerShell output another tool parses — choose the encoding explicitly
 
@@ -43,7 +43,9 @@ Use a full path for `$path`: .NET resolves relative paths against the process di
 pwsh -c 'Get-ChildItem | ForEach-Object { $_.Name }'   # single quotes: $_ reaches pwsh intact
 ```
 
-Double-quoting lets bash eat `$_` first, handing pwsh a broken snippet.
+Double-quoting lets bash eat `$_` first, handing pwsh a broken snippet. (No `pwsh` installed? The same applies to `powershell -NoProfile -Command '...'`.)
+
+Single quotes do NOT protect backslashes from the Bash tool's backslash-halving (see `bash-on-windows`, in this pack). If the snippet has a Windows path or regex, use forward slashes (`C:/Users/...`) or write it to a `.ps1` with the Write tool and run `pwsh -File`.
 
 ## Feedback (optional)
 

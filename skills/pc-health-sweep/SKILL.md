@@ -11,8 +11,9 @@ which is what makes this cheap to repeat and safe to hand to subagents.
 
 ## Procedure
 
-1. **Collect.** `pwsh -File scripts/collect.ps1 -OutDir <scratchpad>\diag`
-   Read-only, unelevated, roughly 2-4 minutes. Writes one `.txt` per section plus `_index.txt`
+1. **Collect.** `pwsh -File <this skill's folder>/scripts/collect.ps1 -OutDir <scratchpad>\diag`
+   (no PowerShell 7? `powershell -NoProfile -ExecutionPolicy Bypass -File ...` works; the script targets 5.1).
+   Read-only, unelevated, roughly 2-4 minutes. Done when it prints `COLLECTION COMPLETE -> <dir>`. Writes one `.txt` per section plus `_index.txt`
    (section, line count, runtime). Narrow it with `-Sections 05_events_hardware_stability,09_gpu`
    when you already know where to look. Output is redacted before it is written (see *Redaction*
    below); add `-RedactDirs 'D:/Private','C:/Users/<you>/Documents/Taxes'` for any folder the owner
@@ -128,7 +129,8 @@ in the question. The one exception is a session where ultracode is already on, w
 opt-in - even then, say what you are launching and the rough cost as you launch it. If the owner is
 close to a usage limit, say so before asking: a 2M-token run can use a large share of it.
 
-To launch: set `DIR` in the script (or export `PC_HEALTH_DIAG_DIR`) to the sweep folder, fill in
+To launch: set `DIR` in the script (or export `PC_HEALTH_DIAG_DIR`) to the sweep folder (the script
+throws if it is still `SET_ME`), fill in
 `CONTEXT` with the hardware, the OS build, this boot, what the owner actually reported, and any ongoing
 investigation the analysts must not re-derive - vague context is the difference between a ranked
 verdict and six pages of shrugging - then run it with the Workflow tool.

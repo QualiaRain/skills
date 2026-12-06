@@ -36,6 +36,10 @@ hand-roll the `gh api` PATCH each time.
 
 ## Use it
 
+Needs Python 3 and an authenticated `gh` (`gh auth status` exits 0). Use `python`
+on Windows, `python3` on macOS/Linux. `SKILL` is wherever this skill folder was
+installed (for Claude Code usually `~/.claude/skills/gh-safe-comment-edit`).
+
 ```
 SKILL=~/.claude/skills/gh-safe-comment-edit/ghsafe.py
 
@@ -49,12 +53,22 @@ python "$SKILL" set     --repo OWNER/REPO --kind pr --id 4936 --body-file body.m
 python "$SKILL" prepend --repo OWNER/REPO --kind comment --id 123 \
        --note-file note.md --if-absent "Edit (clarification)"
 
+# append text to the end of a body (--sep defaults to a blank line)
+python "$SKILL" append  --repo OWNER/REPO --kind issue --id 42 --text-file more.md
+
 # post a NEW comment on an issue/PR
 python "$SKILL" post    --repo OWNER/REPO --issue 4936 --body-file comment.md
 ```
 
 `--kind`: `comment` (conversation comment) | `review-comment` (inline code
-comment) | `issue` (issue body) | `pr` (PR body).
+comment) | `issue` (issue body) | `pr` (PR body). `--id` is the comment's numeric
+id for the two comment kinds (the number after `#issuecomment-` or
+`#discussion_r` in its URL), and the issue/PR number for `issue`/`pr`.
+
+**How you know it worked:** each write prints a line ending `(verified: ...)` and
+exits 0 (`prepend` with `--if-absent` may instead print that it skipped because the
+marker is already there). Any failure raises (traceback, non-zero exit) - read it,
+don't retry blindly. `post` prints the new comment id; keep it.
 
 **Author body files with `\n` endings and UTF-8.** The tool normalizes anyway, but
 don't paste through a tool that injects CRLF. A leading UTF-8 byte-order mark (what
@@ -67,7 +81,7 @@ render is at risk; investigate before trusting it.
 
 GitHub's "edited" marker sits on a comment permanently, but the history view does
 NOT show a line diff — it renders the old and new bodies as two stacked markdown
-blocks (observed 2026-07-01: two `<details>` blocks), so a replaced body is
+blocks, so a replaced body is
 unauditable even for a reader who opens the history. The edit note is what makes
 the edit auditable at all — it is not just courtesy to prior readers. So ANY edit
 that changes substance (adds/removes claims, rows, corrections) carries a

@@ -1,6 +1,6 @@
 ---
 name: skill-execution-hardening
-description: "Stress-test a skill. EXECUTION - run it blind on a cheap weak subagent, find where the weak model stumbles, fix, re-test on a FRESH one. TRIGGERING - measure whether the description fires on the right prompts, using the bundled scripts/trigger_probe.py, since skill-creator's Unix-only run_eval.py and run_loop.py mis-measure here. Triggers - harden or pressure-test a skill, optimize a description, WinError 10038. Not authoring (skill-creator)."
+description: "Stress-test a skill. EXECUTION - run it blind on a cheap weak subagent, find where the weak model stumbles, fix, re-test on a FRESH one. TRIGGERING - measure whether the description fires on the right prompts, using the bundled scripts/trigger_probe.py, since skill-creator's run_eval.py and run_loop.py mis-measure on Windows. Triggers - harden or pressure-test a skill, optimize a description, WinError 10038. Not authoring (skill-creator)."
 ---
 
 # Hardening a skill's execution with a weak-model stress test
@@ -8,7 +8,7 @@ description: "Stress-test a skill. EXECUTION - run it blind on a cheap weak suba
 A skill's description controls whether it *fires*; its body controls whether the work is done *correctly* once it fires. This skill optimizes the body. The method: a weak/cheap model (Haiku) is a cheap proxy for "will fast inference read these instructions and do the right thing?" Where the weak model improvises badly, the skill is under-specified -- that gap is the bug, not the model.
 
 Pairs with, does not replace:
-- `anthropic-skills:skill-creator` -- authoring a skill, general improvement, benchmarking, and TRIGGERING/description eval.
+- `skill-creator` (Anthropic's skill; may be listed as `anthropic-skills:skill-creator`) -- authoring a skill, general improvement, benchmarking, and TRIGGERING/description eval.
 
 ## Reactive entry: a skill mis-guided you mid-task
 
@@ -73,8 +73,10 @@ Net: 4 of 5 failure classes fixed cleanly; the 5th (coverage honesty) took three
 
 ## Testing a skill's TRIGGERING (description), not its execution
 
-The skill-creator's triggering harness does not work on Windows. This skill explains why and
-ships a working replacement so you get a real measurement instead of a silently-wrong one.
+When last checked, the skill-creator's triggering harness did not work on Windows. This section
+explains why and ships a working replacement so you get a real measurement instead of a
+silently-wrong one. skill-creator's scripts may have changed since; if you see neither symptom
+below, its own harness is fine to use.
 
 ### The bug (recognize it fast)
 `skill-creator/scripts/run_eval.py` (and `run_loop.py`, which calls it for the Description
@@ -105,13 +107,14 @@ process early** so a genuine trigger doesn't run the whole task. It tests the **
 skill by name** (no synthetic command file, no moving the skill) — so it measures exactly what the
 user experiences.
 
-**Run it from a NEUTRAL cwd** (a dir with no project `CLAUDE.md`), so only the skill's own
-name+description in `available_skills` drive the decision — not a project's instructions:
+**Neutral cwd is automatic.** The script runs every probe (and its preflight) inside one fresh
+empty temp dir, so no project `CLAUDE.md` or project settings can change what is measured — only
+the skill's own name+description in the skill listing drive the decision. You can launch it from
+anywhere:
 
 ```bash
-PY="C:/path/to/any/python.exe"            # stdlib only; any 3.8+ works
-mkdir -p /c/tmp/neutral && cd /c/tmp/neutral
-PYTHONUTF8=1 "$PY" /path/to/trigger_probe.py \
+# stdlib only; Python 3.8+. On Windows use your python.exe path and keep PYTHONUTF8=1.
+PYTHONUTF8=1 python3 /path/to/skill-execution-hardening/scripts/trigger_probe.py \
   --eval-set eval.json \
   --skill-name <the-installed-skill-name> \
   --runs 3 --workers 6 --model <session-model-id> --timeout 70
@@ -123,11 +126,21 @@ make them substantive multi-step asks — trivial one-step queries don't trigger
 description). Output: a per-query `[PASS|FAIL] hits/runs fired=… expected=…` table to stdout plus a
 JSON summary. A query "fired" if it triggered in ≥ half the runs (majority of 3).
 
+Flags: `--eval-set` and `--skill-name` are required; `--runs` (default 3), `--workers` (default 6),
+`--model` (default: the CLI's default model), `--timeout` seconds per probe (default 70),
+`--only-id N` (run just one eval, 1-based).
+
+**Check validity before reading any score.** Exit code 2 with `PREFLIGHT FAILED` means the CLI
+could not answer a trivial prompt (not on PATH, or an expired login -- run `claude`, then `/login`);
+nothing was measured. Otherwise, the JSON summary's `"valid"` must be `true`; if it is `false` (a
+`RESULTS VOID` banner), some probe runs died before producing output and the pass/fail table is
+not a measurement -- fix the cause and re-run.
+
 **Smoke-test first**: run one obvious should-trigger and one obvious should-NOT with `--only-id N`
 (1-based) before spending the full set. If an obvious trigger reads 0, something's off (wrong
 `--skill-name`, skill not installed, model id wrong) — fix before the full run. The probe finds
 `claude` on PATH (on Windows that includes npm's `claude.cmd` shim); if it reports it can't find the
-executable, fix PATH. If probes fail with an auth error, run `claude /login` in a terminal.
+executable, fix PATH. If probes fail with an auth error, run `claude` in a terminal and use `/login`.
 
 **Start small — a full trigger eval is many sessions.** 20 queries × `--runs 3` is ~60 `claude -p`
 sessions per eval, and every description edit means another eval. Smoke-test, then run a subset,
@@ -139,7 +152,7 @@ decision (~a few k tokens). A cheaper model is fine for clear-cut cases if cost 
 caveat that triggering can be model-dependent.
 
 ### Where this fits in the skill-creator flow
-Use the skill-creator (`anthropic-skills:skill-creator`) for everything else — designing the skill,
+Use `skill-creator` for everything else — designing the skill,
 writing eval queries, the qualitative output viewer. Substitute **this shim for Step-3
 `run_loop.py` / `run_eval.py`** when you're on Windows and just need the triggering numbers. The
 shim does NOT auto-rewrite the description; if you want optimization, read the failures and edit the

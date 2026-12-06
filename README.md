@@ -5,7 +5,7 @@ They are Markdown instruction files (plus a few small scripts) that Claude Code 
 
 ## Install
 
-Option A (one command, idempotent — copies each skill folder into `~/.claude/skills/`, skipping any folder you already have):
+Option A (one command, idempotent — copies each skill folder into `~/.claude/skills/`, skipping any folder you already have; `-Force` / `FORCE=1` replaces installed copies and keeps `mouse-dpi`'s personal `baseline.md`):
 
     # Windows (PowerShell)
     .\install.ps1
@@ -37,7 +37,7 @@ Windows practical:
 - `bash-on-windows` — the Bash tool (Git Bash/MSYS2) silently halves doubled backslashes; quoting and capture traps.
 - `powershell-scripting-encoding` — PS 5.1 reads BOM-less `.ps1` as ANSI; encoding and cross-shell quoting gotchas.
 - `gh-safe-comment-edit` — post or edit GitHub comments from Windows without cp1252 mojibake or CRLF doubling.
-- `gh-comment-watch` — after posting to an upstream issue or PR, watch for replies and state changes and follow up until resolved.
+- `gh-comment-watch` — after posting to an upstream issue or PR, watch for replies and state changes and draft follow-ups; it posts only on your go unless you opt a thread into auto-replies.
 - `upstream-submission-walkthrough` — step-by-step for pushing fix branches to your fork and opening upstream PRs, gated on your go at each step.
 - `windows-elevation-uac` — elevated commands and system mutations (RunAs, `.reg` imports, BCDEDIT, drivers) that fail silently under UAC.
 - `windows-display-fault-triage` — find WHY a display looks wrong by measuring the colour stack, not guessing.
@@ -50,20 +50,25 @@ Utility:
 
 ## Read before running (budget)
 
-Context size, not "effort", is what makes an agent expensive: cost ≈ turns × context per turn. Five skills here can spawn subagents or headless runs and spend a lot if pointed at a big target: `workflow-cost-discipline`, `loop-engineering`, `headless-instruction-selftest`, `token-efficiency-sweep`, and `pc-health-sweep`'s optional analysis workflow (the sweep itself is cheap; the workflow is not). Each carries its own launch gate and budget warnings in the body — read them first, start on something small.
+Context size, not "effort", is what makes an agent expensive: cost ≈ turns × context per turn. Six skills here can spawn subagents or headless runs and spend a lot if pointed at a big target: `workflow-cost-discipline`, `loop-engineering`, `headless-instruction-selftest`, `token-efficiency-sweep`, `skill-execution-hardening` (a trigger eval runs dozens of `claude -p` sessions), and `pc-health-sweep`'s optional analysis workflow (the sweep itself is cheap; the workflow is not). Each carries its own launch gate and budget warnings in the body — read them first, start on something small.
 
 ## Not everything is read-only
 
-Installing is a pure file copy. Running is mostly read-only, but a few scripts change live state and are gated behind explicit flags: `mouse-dpi` (`--set`, `--yes`), `windows-display-fault-triage` (`-FixRange`, `set_hz.ps1`), and everything in `windows-elevation-uac`. Read the flag before you pass it.
+Installing is a pure file copy. Running is mostly read-only, but a few scripts change live state and are gated behind explicit flags: `mouse-dpi` (`--set`, `--yes`) and `windows-display-fault-triage` (`-FixRange`, which also switches the output to RGB, and `set_hz.ps1`). `windows-elevation-uac` ships no scripts; it is guidance for the elevated commands you run yourself. Read the flag before you pass it.
+
+Two skills act in public: `upstream-submission-walkthrough` pushes branches and opens PRs, and `gh-comment-watch` can post replies. Both wait for your explicit go before anything is posted.
+
+`pc-health-sweep` always redacts your profile path, user name, computer name and domain from its output. To hide more (client folders, a private drive), pass `-RedactDirs` or create the config file its SKILL.md describes.
 
 ## What might clash with your setup
 
-- Skill names referenced but not shipped are marked `(not included in this pack)` inline. Ignore those pointers or drop them.
+- Some skills mention optional companions you may not have: a project's pre-submit check script, a hook, a CLAUDE.md rule. Each says what to do without it.
 - "the owner" in a skill means you, the person running Claude Code.
 - Seven skills are Windows-specific (the Windows list above, minus the two GitHub ones). They are noise on macOS/Linux; skip them.
 - A few skills mention the Claude Desktop app, scheduled routines, or hooks. If you don't use those, ignore that section.
 - If you already have a folder with the same name under `~/.claude/skills/`, the installer skips it — rename one of them.
-- Numbers quoted inside the skills (token savings, timings) were measured on the author's machine. Don't take them on trust; run the skill and see.
+- Numbers quoted inside the skills (token savings, timings, costs) were measured on one machine. Don't take them on trust; run the skill and see.
+- `gh-safe-comment-edit`'s self-test is a plain script: run `python test_ghsafe.py` (pytest will find no tests in it).
 
 ## How skills work on each surface
 

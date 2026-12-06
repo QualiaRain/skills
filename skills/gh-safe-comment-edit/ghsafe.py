@@ -137,9 +137,13 @@ def post_comment(repo, issue_number, body, verify=True):
 
 
 def _read(path):
-    """Read a body/note file as BYTES + utf-8 (text-mode reads would re-add CRs)."""
+    """Read a body/note file as BYTES + utf-8 (text-mode reads would re-add CRs).
+
+    utf-8-sig drops a leading BOM: Windows PowerShell 5.1 writes one with `-Encoding utf8`,
+    and posted as-is it lands as an invisible U+FEFF at the top of the GitHub body.
+    """
     with open(path, "rb") as f:
-        return f.read().decode("utf-8")
+        return f.read().decode("utf-8-sig")
 
 
 def main(argv=None):

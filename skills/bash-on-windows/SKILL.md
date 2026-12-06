@@ -6,7 +6,7 @@ description: >-
 
 # Bash tool on Windows — sharp edges
 
-This machine is Windows 11; the Bash tool here is Git Bash (MSYS2, bash 5.2). The dedicated **PowerShell tool (`pwsh` 7.6.2) is the default** for most work on this machine — reach for Bash only when a task is genuinely POSIX-shaped (a pipeline of Unix text tools, an existing shell script). When you do use Bash, two things bite.
+On Windows, Claude Code's Bash tool runs Git Bash (MSYS2). If the PowerShell tool is available, prefer it for most Windows work, and reach for Bash only when a task is genuinely POSIX-shaped (a pipeline of Unix text tools, an existing shell script). When you do use Bash, two things bite.
 
 ## The backslash-halving bug (the big one)
 
@@ -40,7 +40,7 @@ When the halving breaks something it *usually* breaks **loudly**: `"\\Users"` be
 
 - **Python (non-raw) — LOUD half:** `"\\Users"` → `\U` SyntaxError; `b"\\n"`, `re.compile("\\d+")` shift meaning or warn.
 - **Python (non-raw) — SILENT half, and the one that actually costs time:** when the letter after the halved backslash forms a *valid* Python escape, there is no error at all — just wrong bytes. `'scripts\\auto_resume.py'` becomes `scripts\x07uto_resume.py` (BEL); `\\test` → tab, `\\new` → newline, `\\bin` → backspace. The corrupting letters are `a b f n r t v x u U N` and `0-7`; every other letter is inert and survives, so `'scripts\\hue_guard.py'` works perfectly **in the same command that silently mangles `\\auto_resume.py`**. That letter-dependence is the trap: the technique looks reliable because most paths happen to be fine. A string-match patch built this way does not throw — it just matches nothing, and a naive "0 rows changed" reads as "already done". **Assert the match count on every string patch, and prefer the Write-tool route for anything containing a Windows path.** (Receipt: 2026-08-09, two failed `.ps1` patches in a private project; the Write-tool rewrite of the same edit worked first try.)
-- **DATED paths — the same silent half, via the octal branch, and the shape this workspace hits most:** `0-7` are in the corrupting set, so a date folder is a live grenade. `'3z\\logs\\2026-08-18-meeting'` halves to `\2026-...`, Python reads `\202` as an octal escape, and you get `3z\logs\x826-08-18-meeting`. No error. Every `logs\2026-*`, every dated event folder, every `Z:\Work\...\2026-07-30` is this shape, and a doc patched through one ships mangled paths that read fine in the diff. `\3z` does it too (`\3` → `\x03`). **A date or a digit right after a backslash means Write-tool route, no exceptions.** (Receipt: 2026-08-21, a `python - <<'PY'` heredoc patching a reconciliation doc corrupted all three of its Windows paths; the Write-a-.py-file rewrite fixed them first try.)
+- **DATED paths — the same silent half, via the octal branch, and a very common shape:** `0-7` are in the corrupting set, so a date folder is a live grenade. `'notes\\logs\\2026-08-18-meeting'` halves to `\2026-...`, Python reads `\202` as an octal escape, and you get `notes\logs\x826-08-18-meeting`. No error. Every `logs\2026-*`, every dated event folder, every `C:\Work\...\2026-07-30` is this shape, and a doc patched through one ships mangled paths that read fine in the diff. `\3z` does it too (`\3` → `\x03`). **A date or a digit right after a backslash means Write-tool route, no exceptions.** (Receipt: 2026-08-21, a `python - <<'PY'` heredoc patching a reconciliation doc corrupted all three of its Windows paths; the Write-a-.py-file rewrite fixed them first try.)
 - **Windows paths in non-raw strings:** SyntaxError on `\U`, `\W`, etc.
 - **sed/grep:** `s/\\n/X/g`, `\\d`, `\\b` quietly change what they match.
 - **PowerShell-via-Bash:** literals with `\\Windows\\System32` get mangled.
@@ -76,7 +76,7 @@ For regex, the same trick plus character classes: `"[" + BS + "]"` for a literal
 
 ### The two 2026-08-28 failures, worked
 
-Both were committed by a session that **had this skill available** and still walked in, ten minutes apart. That is why there is now a hook (below) and not just this paragraph.
+Both were committed by a session that **had this skill available** and still walked in, ten minutes apart. That is why a warning hook (see *Optional: a warning hook* below) is worth having, not just this paragraph.
 
 **Case 1 — the lucky one, because it threw.** Inside `python - <<'PYEOF'`, intending to count two literal backslashes in a file:
 
@@ -109,11 +109,10 @@ hits = re.findall(pat, seg)
 
 **The generalisation:** a backslash bug that RAISES is self-correcting and not worth much fear. A backslash bug that changes what a pattern MEANS produces a plausible empty result. Any command in this shape — a count, a `findall`, a `sed` substitution, a grep — must have its match count asserted, or must not go through Bash at all.
 
-Past damage from this bug is catalogued at `~/.claude/plans/heredoc-bug-audit.md`.
 
 ## `grep -i` with MULTIPLE `-e` patterns ABORTS — and returns a silent zero
 
-`grep` here is GNU grep 3.0 (MSYS2). Combining `-i` with **more than one `-e`** crashes the process (SIGABRT, `rc=134`, no output). Measured 2026-08-25, every combination:
+`grep` in Git for Windows has been GNU grep 3.0 (MSYS2); check yours with `grep --version`. Combining `-i` with **more than one `-e`** crashes the process (SIGABRT, `rc=134`, no output). Measured 2026-08-25, every combination:
 
 | form | result |
 |---|---|
@@ -132,11 +131,11 @@ Pattern length and count do not matter; `-i` plus two or more `-e` is the whole 
 
 **Do not redirect stderr on a multi-pattern grep.** If you must keep `-e`, drop `2>/dev/null` so the abort is visible, and check the exit code — `rc=134` means the search never ran.
 
-(Receipt: 2026-08-25, one session hit this twice. A `grep -ril -e term1 -e term2 ...` scan of the Notion mirror reported clean, and a `grep -i -e heredoc -e "Write tool"` check of *this file* reported the heredoc rule absent when it was present in seven places — nearly producing a duplicate edit to a skill that already had the rule. Both were caught only by reading the file directly. The generic ISSUE-WATCH line "0 results with no error is not nothing exists" is the class; this is the specific mechanism on this machine.)
+(Receipt: 2026-08-25, one session hit this twice. A two-term `grep -ril -e ... -e ...` scan of a folder reported clean, and a `grep -i -e heredoc -e "Write tool"` check of *this file* reported the heredoc rule absent when it was present in seven places — nearly producing a duplicate edit to a skill that already had the rule. Both were caught only by reading the file directly. The general lesson: "0 results with no error" is not the same as "nothing exists"; this is one specific mechanism behind it.)
 
 ## Quoting and capture traps
 
-Moved here from `~/.claude/CLAUDE.md` 2026-08-20. These are the same class of problem as the backslash bug — text corrupted on its way through a shell or a tool argument — and they fire on ordinary work, not just exotic commands.
+These are the same class of problem as the backslash bug — text corrupted on its way through a shell or a tool argument — and they fire on ordinary work, not just exotic commands.
 
 ### Backticks and `$` inside a double-quoted bash string EXECUTE
 
@@ -146,7 +145,7 @@ A backtick is command substitution and `$VAR` is expansion, so this is not liter
 git commit -m "fix the `--force` flag handling in $BUILD_DIR"     # WRONG
 ```
 
-Bash tries to run `--force` as a command and expand `$BUILD_DIR`, and you get a confusing `unexpected EOF while looking for matching backquote` or a silently empty substitution. This recurs constantly because prose *about code* naturally carries backticks and dollar signs — commit messages most of all. It bit repeatedly through 2026-08-07.
+Bash tries to run `--force` as a command and expand `$BUILD_DIR`, and you get a confusing `unexpected EOF while looking for matching backquote` or a silently empty substitution. This recurs constantly because prose *about code* naturally carries backticks and dollar signs — commit messages most of all.
 
 **Never build multi-line or code-mentioning text with `-m "..."`.** Two safe routes:
 
@@ -158,10 +157,10 @@ The same trap lives in any `bash -c "…"` wrapper, so the rule is about the dou
 **The inverse bite, 2026-08-29: a Windows path ending in `\$var` does NOT expand.** In double quotes `\$` is an escaped literal dollar, so a loop written as
 
 ```
-for d in a b; do prog "C:\Users\<you>\Claude\logs\$d"; done     # WRONG — every iteration gets a path ending in the literal "$d"
+for d in a b; do prog "C:\Users\<you>\data\$d"; done     # WRONG — every iteration gets a path ending in the literal "$d"
 ```
 
-runs twice against the same nonexistent path. Both iterations failed instantly, **and the loop still exited 0** — a `for` loop reports the status of its LAST command (a trailing `echo`), so the harness's background-task notification said success. Silent no-op, reported as done. Use forward slashes and a variable for the base (`base="C:/Users/.../logs"; prog "$base/$d"`), and when a background loop's result matters, `|| rc=1` per iteration plus `exit $rc`, then READ the output file rather than the exit code.
+runs twice against the same nonexistent path. Both iterations failed instantly, **and the loop still exited 0** — a `for` loop reports the status of its LAST command (a trailing `echo`), so the harness's background-task notification said success. Silent no-op, reported as done. Use forward slashes and a variable for the base (`base="C:/Users/<you>/data"; prog "$base/$d"`), and when a background loop's result matters, `|| rc=1` per iteration plus `exit $rc`, then READ the output file rather than the exit code.
 
 ### Literal control characters in tool-call arguments
 
@@ -169,11 +168,11 @@ A control character, a literal newline, a literal tab, or a raw backslash escape
 
 ### Capturing gh/git output: the cp1252 mojibake trap
 
-When Python or any other tool **captures** the output of `gh` or `git` on this machine, never let it decode as the Windows default cp1252 — it silently mojibakes UTF-8 (an em dash becomes `â€"`). `subprocess.run(..., text=True)` with no `encoding=` is exactly this trap and is the common way in.
+When Python or any other tool **captures** the output of `gh` or `git` on Windows, never let it decode as the Windows default cp1252 — it silently mojibakes UTF-8 (an em dash becomes `â€"`). `subprocess.run(..., text=True)` with no `encoding=` is exactly this trap and is the common way in.
 
 Capture **bytes** and `.decode('utf-8')`, or set `encoding='utf-8'` / `PYTHONUTF8=1` explicitly.
 
-**Never round-trip fetched content through a misdecode before writing it back to an outward-facing place.** Fetch → misdecode → post has shipped corruption to live upstream GitHub content twice from this machine. For that specific case use the `gh-safe-comment-edit` skill, which handles both the mojibake and the CRLF-doubling corruption and does a round-trip verify.
+**Never round-trip fetched content through a misdecode before writing it back to an outward-facing place.** Fetch → misdecode → post has shipped corruption to live upstream GitHub content twice. For that specific case use the `gh-safe-comment-edit` skill, which handles both the mojibake and the CRLF-doubling corruption and does a round-trip verify.
 
 ### `nohup cmd &` backgrounds NOTHING — and reports success
 
@@ -197,36 +196,23 @@ Even setting the backslash bug aside, Git Bash is an MSYS layer over Windows, so
 - **...and the reverse bites SILENTLY: a `/c/Users/...` path handed to a native Windows `.exe` does not resolve.** `python script.py /c/Users/...` sees a path that `os.path.exists()` calls False, so a well-written program takes its "file missing" branch and exits 0 with no output — which reads exactly like the program being broken. Bit 2026-08-21 while testing a hook: the hook printed nothing and looked defective; it had correctly gone silent on a transcript it could not open. **When a bash command passes a path to python/node/any `.exe`, write it `C:/Users/...` (forward slashes, drive letter).** That form works in Git Bash builtins, MSYS coreutils, and native Windows programs alike, so it is the safe default everywhere.
 - **Windows-native queries** (CIM/WMI, the registry, services, .NET) aren't reachable directly — you shell out to `reg.exe`, `wmic.exe`, etc. and parse text.
 
-The dedicated PowerShell tool does all of that in-process with native paths and objects (`Get-CimInstance`, `HKLM:\...`), and has no backslash-halving issue. So for anything Windows-native — which is most work on this machine — prefer PowerShell, and keep Bash for the POSIX-shaped tasks where its tooling is the natural fit.
+The dedicated PowerShell tool does all of that in-process with native paths and objects (`Get-CimInstance`, `HKLM:\...`), and has no backslash-halving issue. So for anything Windows-native, prefer PowerShell, and keep Bash for the POSIX-shaped tasks where its tooling is the natural fit.
 
-## Guard hooks for this bug
+## Optional: a warning hook
 
-### LIVE since 2026-08-28 — `bash-backslash-guard.py`, a WARNER. Read the name carefully.
+Nothing in this pack installs a hook; by default the only defence is the rules above. If this bug keeps biting you, a small `PreToolUse` hook (matcher `Bash`) is worth writing — see `hook-engineering` in this pack for how. What worked for the author:
 
-**A hook now fires on this.** `~/.claude/hooks/bash-backslash-guard.py` is wired in the `PreToolUse` chain (between `claude-md-accretion-gate.py` and `context-router.py`). On any **Bash** command containing a run of two or more adjacent backslashes — the exact and only condition under which the transform bites — it emits the `ceil(N/2)` rule, the `chr(92)` recipe and the write-a-file route, on both channels (`additionalContext` so the session sees it, `systemMessage` so the owner does).
+- **Warn, never block.** Trigger on any Bash command containing a run of two or more adjacent backslashes — the exact and only condition under which the transform bites — and emit the `ceil(N/2)` rule, the `chr(92)` recipe and the write-a-file route as `additionalContext` (so the session sees it) and optionally `systemMessage` (so you do). No `permissionDecision`. An earlier blocking version was retired: a hard stop on a false positive is worse than the bug.
+- **Stay silent on lone backslashes** (`find … \;`, `grep '\.py'`, `sed 's/\./x/'`), which survive intact, and on the PowerShell and Write tools, which do not have the defect.
+- **Full recipe on the first hit of a session, a one-line reminder after.** `additionalContext` is re-billed on every later call, so a long block firing repeatedly costs more than the prose it replaces.
+- **Prove it fires on a live Bash call,** not only in a test harness.
 
-- **It WARNS, it never blocks.** No `permissionDecision`, ever. A false positive that stops legitimate work is worse than the bug.
-- **Silent on lone backslashes** (`find … \;`, `grep '\.py'`, `sed 's/\./x/'`), which measurably survive intact, and silent on the PowerShell and Write tools, which do not have the defect.
-- Full recipe on the first hit of a session, one-line reminder after — `additionalContext` is re-billed on every later call, so a long block firing repeatedly costs more than the prose it replaced.
-- Tests: `~/.claude/hooks/test_bash_backslash_guard.py`, 26 cases, driving the real subprocess. Proven firing on a **live** Bash call the day it was written, not just in the test harness.
+A hook can also *repair* drive-letter paths in place (swap `\` for `/` inside a `C:\…` token via `hookSpecificOutput.updatedInput`): forward slashes dodge both corruption layers, and Git Bash builtins, MSYS coreutils and Windows `.exe`s all accept `C:/…`. Two config traps if you build one:
 
-**NAME COLLISION, and it will mislead you.** A *different* hook with this *same filename* was retired in 2026-06 for blocking — see the last paragraph of this section. If you find a note saying `bash-backslash-guard.py` was retired as a bad idea, it is talking about the blocking one. This is not that hook; the whole design difference is warn-vs-block.
+- Emit `updatedInput` with **no `permissionDecision` field**. Observed on Claude Code 2.1.159: `permissionDecision: "defer"` alongside `updatedInput` made the harness abort the whole turn with `"[Tool result missing due to internal error]"` on every matching call. Omitting the field leaves the rewritten command to the normal permission flow.
+- **Never** use `"allow"` there — it bypasses permission checks.
 
-### The path-repair guards — still all retired. Nothing repairs a path today.
-
-The warner above tells you the command is about to be mangled. **It does not fix anything**, and nothing else does either: the halving still happens on the very call it warns about. Everything below stands.
-
-**No hook protects Bash paths on this machine.** Every guard described below is gone from `~/.claude/hooks/` (verified absent 2026-07-28: no `bash-winpath-guard.py`, no `d-drive-guard.py`, no `bash-backslash-guard.py`). `settings.json` wires exactly one `PreToolUse` hook, `privacy-fence.py`, which does not touch paths. *(Two corrections, 2026-08-28: the `PreToolUse` chain is now six hooks, not one — `privacy-fence`, `permission-gate`, `notion-destructive-gate`, `claude-md-accretion-gate`, `bash-backslash-guard`, `context-router`; and a `bash-backslash-guard.py` exists again, as the WARNER described above. Neither changes the sentence that matters: still nothing REPAIRS a path.)* **Write `C:/…` with forward slashes yourself, and prefer PowerShell for Windows-native work** — that is now the whole defense.
-
-**RETIRED — `bash-winpath-guard.py` (auto-repair; wired 2026-06-03, removed from live 2026-06-23, commit `f98cd70`).** A `PreToolUse` hook (matcher `Bash`) that *repaired* a Windows drive-letter path in a Bash command **in place**: inside a `C:\…` token it swapped `\` → `/` (so `cd C:\Users\me` actually ran as `cd C:/Users/me`) via `hookSpecificOutput.updatedInput`, with **no** `permissionDecision` so the normal permission flow still decided (never auto-approved). Forward slashes dodge both corruption layers (the tool's `\\`-halving and bash's `\X`-eating), and Git Bash builtins, MSYS coreutils, and Windows `.exe`s all accept `C:/…`. It only touched drive-letter paths — `\d`/`\n`, sed/grep patterns, escaped spaces were NOT rewritten. Its battery `test_bash-winpath-guard.py` was 23/23 green at the time; **both files are gone, so that result cannot be replayed** — do not cite it as current evidence.
-
-**RETIRED — `d-drive-guard.py` (removed from live 2026-06-23, commit `f98cd70`).** The winpath guard used to hand the off-limits drive to this hook. **No HOOK guards `D:` today, but the deny list still covers part of it:** `settings.json:441-445` denies `Read(D:/**)`, `Edit(D:/**)`, `Bash(cd D:*)` and `Bash(pushd D:*)`. What is NOT covered is the command-string vector, a `D:` path inside any other shell command (`cat D:/x`, `Get-Content D:\x`, an `xperf` target), which is exactly what `f98cd70`'s own commit message flagged as newly unguarded when it removed the hook. So the file-tool and `cd` forms fail mechanically; every other form is enforced **by instruction only**. Treat the hard rule in the global `CLAUDE.md` ("never read or write the `D:` drive") as absolute regardless, and do not assume the deny list will catch the command form. (Corrected 2026-07-28: this paragraph previously claimed no mechanical guard existed at all.)
-
-**CRITICAL config gotcha, kept for whoever rebuilds it (cost a chat to find — 2026-06-03, CC 2.1.159).** Such a hook MUST emit `updatedInput` with **NO `permissionDecision` field**. Emitting `permissionDecision: "defer"` alongside `updatedInput` makes the harness throw `"[Tool result missing due to internal error]"` and **abort the entire turn** on every drive-path Bash call (you must send a fresh message to resume) — far worse than the mangle it fixes. Omitting the field is documented-equivalent to `defer` (the rewritten command still goes through normal permissions). **Never** use `"allow"` (it bypasses permission checks). The `EMIT_PERMISSION_DECISION = ""` constant in the hook spells out all three states. A later CC version may fix the `defer` abort, but a working `""` needs no change.
-
-**There is no safety net now.** Even when the auto-repair hook was live it never fixed the non-path backslash cases above (regex/escape/sed). With it retired, the `C:\…` foot-gun is unguarded too, so **PowerShell is the default for Windows-native work** and forward slashes are mandatory when you do reach for Bash.
-
-**Retired — `bash-backslash-guard.py` (BLOCK variant; unwired 2026-05-27, deleted 2026-06-10). Not the live warner of the same name — see the top of this section.** An older `PreToolUse` hook that *blocked* any backslash-before-alphanumeric — retired because a hard block just trades a silent mangle for a hard stop (the auto-repair hook is the better answer for the path subset). The file is gone from disk; do NOT wire it expecting it to work. If the silent-data (sed/grep) subset ever recurs, recover it via `git -C ~/.claude show 966f609^:hooks/bash-backslash-guard.py`.
+A path-repair hook still does nothing for the non-path cases (regex, escapes, sed), so the rules above stand either way: **prefer PowerShell for Windows-native work, and write `C:/…` with forward slashes when you do reach for Bash.**
 
 ## Feedback (optional)
 

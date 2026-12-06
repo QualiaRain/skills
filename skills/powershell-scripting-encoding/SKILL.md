@@ -1,27 +1,39 @@
 ---
 name: powershell-scripting-encoding
 description: >-
-  Encoding and cross-shell quoting gotchas when writing PowerShell on this machine - PS 5.1 reads a BOM-less .ps1 as ANSI so em-dashes and smart quotes mojibake, and Out-File defaults break downstream parsers (Python csv, Import-Csv, jq). Use when generating a .ps1, when PowerShell output will be parsed by another tool, or when chaining Bash into pwsh.
+  Encoding and cross-shell quoting gotchas when writing PowerShell on Windows - PS 5.1 reads a BOM-less .ps1 as ANSI so em-dashes and smart quotes mojibake, and Out-File defaults break downstream parsers (Python csv, Import-Csv, jq). Use when generating a .ps1, when PowerShell output will be parsed by another tool, or when chaining Bash into pwsh.
 ---
 
 # PowerShell scripting: encoding & cross-shell quoting on Windows
 
-This machine runs `pwsh` 7.6.2 (the default shell tool) and `powershell` 5.1 (only for 5.1-only modules). Three things bite when a script crosses an encoding or shell boundary.
+Windows ships Windows PowerShell 5.1 (`powershell`); PowerShell 7+ (`pwsh`) is a separate install, and many machines have both. Check which one will run a script (`$PSVersionTable.PSVersion`) before relying on its defaults. Three things bite when a script crosses an encoding or shell boundary.
 
 ## Writing a `.ps1` via the Write tool — stick to ASCII
 
-PS 5.1 reads script files as ANSI / UTF-16 unless a BOM says otherwise. An em-dash (`—`), smart quote (`"` `'`), or other non-ASCII character written without a BOM **mojibakes** when 5.1 executes the script. When authoring a `.ps1` with the Write tool, keep the content ASCII: use `-` not `—`, straight quotes not curly. (pwsh 7+ assumes UTF-8, so it's more forgiving — but ASCII is robust across both hosts.)
+PS 5.1 reads script files as ANSI / UTF-16 unless a BOM says otherwise. An em-dash (`—`), smart quote (`"` `'`), or other non-ASCII character written without a BOM **mojibakes** when 5.1 executes the script. When authoring a `.ps1` with the Write tool, keep the content ASCII: use `-` not `—`, straight quotes not curly. (pwsh 7+ assumes UTF-8, so it's more forgiving — but ASCII is robust across both hosts. If a script genuinely needs non-ASCII text, save it as UTF-8 **with** a BOM; 5.1 honours the BOM.)
 
-## PowerShell output another tool parses — pass `-Encoding utf8` explicitly
+## PowerShell output another tool parses — choose the encoding explicitly
 
-PS 5.1 defaults to **UTF-16 LE with BOM** for `Out-File`, `>`, and `Tee-Object`, and **ANSI** for `Set-Content`. Both break downstream parsers that expect UTF-8 (Python `csv.reader` / `open`, `Import-Csv`, `jq`). Whenever PowerShell writes a file or stream that another tool will read, pass `-Encoding utf8`:
+PS 5.1 defaults to **UTF-16 LE with BOM** for `Out-File`, `>`, and `Tee-Object`, and **ANSI** for `Set-Content`. Both break downstream parsers that expect UTF-8 (Python `csv.reader` / `open`, `jq`). Whenever PowerShell writes a file that another tool will read, pass an encoding — but know that **`utf8` means different things in the two hosts**:
+
+| Host | `-Encoding utf8` writes | BOM-less UTF-8 |
+|---|---|---|
+| Windows PowerShell 5.1 | UTF-8 **with** a BOM | not available via `-Encoding`; use .NET (below) |
+| PowerShell 7+ | UTF-8 **without** a BOM (also the default) | `utf8` or `utf8NoBOM`; `utf8BOM` adds one |
 
 ```powershell
-$rows | Export-Csv out.csv -Encoding utf8 -NoTypeInformation
+$rows | Export-Csv out.csv -Encoding utf8 -NoTypeInformation   # 5.1: UTF-8 + BOM; 7+: no BOM
 "data" | Out-File log.txt -Encoding utf8
 ```
 
-pwsh 7+ defaults to UTF-8 no-BOM (so it bites less), but `-Encoding utf8` is correct on both — be explicit rather than relying on which host runs the script.
+A BOM is fine for many readers (`Import-Csv`, most editors), but not all: Python's `utf-8` codec leaves `\ufeff` glued to the first field or line (read with `encoding='utf-8-sig'` to strip it), some tools reject it, and text posted onward (e.g. a GitHub comment body) can carry it along. When the consumer needs BOM-less UTF-8 and the script may run on 5.1, write through .NET, which works the same on both hosts:
+
+```powershell
+$text = $rows | ConvertTo-Csv -NoTypeInformation | Out-String
+[IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding $false))   # $false = no BOM
+```
+
+Use a full path for `$path`: .NET resolves relative paths against the process directory, not the PowerShell location.
 
 ## Chaining Bash → pwsh — single-quote the PS snippet
 

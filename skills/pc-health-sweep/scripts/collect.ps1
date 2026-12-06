@@ -4,34 +4,65 @@
 #
 # Read-only and unelevated by design: nothing is changed or deleted, and no elevation is requested.
 #
-# Redaction: every fenced path / drive from ~/.claude/hooks/private_paths.json is replaced with
-# [FENCED] BEFORE anything is written to disk or printed, and the fenced drive letter is excluded
-# from volume queries entirely. private_paths.json is the single source of truth for that list -
-# do not hard-code a second copy of it anywhere.
+# Redaction happens BEFORE anything is written to disk or printed, in two layers:
+#   1. Always on (no setup): the user-profile path, the user name, the computer name and the domain
+#      name are replaced with %USERPROFILE% / [USER] / [HOST] / [DOMAIN].
+#   2. Optional: extra private folders and drives, from -RedactDirs and/or a JSON config file
+#      (-RedactConfig, default ~/.claude/hooks/private_paths.json):
+#        { "fenced_dirs": ["C:/Users/me/Private", "D:/Clients"], "fenced_drives": ["X:"] }
+#      Each fenced path is replaced with [FENCED]; a fenced drive letter is also excluded from
+#      volume queries. If the config file EXISTS but cannot be parsed, the sweep refuses to run
+#      (you asked for redaction it cannot apply). If it does not exist, layer 1 alone applies.
 #
 # Usage:
 #   collect.ps1 -OutDir <scratchpad>\diag
 #   collect.ps1 -OutDir <dir> -Sections 05_events_hardware_stability,09_gpu
+#   collect.ps1 -OutDir <dir> -RedactDirs 'C:/Users/me/Clients','D:/Private'
 [CmdletBinding()]
-param([string]$OutDir, [string[]]$Sections)
+param([string]$OutDir, [string[]]$Sections, [string[]]$RedactDirs, [string]$RedactConfig)
 $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
 if (-not $OutDir) { $OutDir = Join-Path $env:TEMP ('pc-health-' + (Get-Date -Format 'yyyyMMdd-HHmmss')) }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 
-# ---------------- redaction (single source of truth: private_paths.json) ----------------
+# ---------------- redaction ----------------
+if (-not $RedactConfig) { $RedactConfig = Join-Path $HOME '.claude\hooks\private_paths.json' }
 $cfg = $null
-try { $cfg = Get-Content (Join-Path $HOME '.claude\hooks\private_paths.json') -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop } catch { $cfg = $null }
-# FAIL CLOSED: with no config there is no redaction list, and the sweep would write unredacted output silently.
-if (-not $cfg -or -not $cfg.fenced_dirs -or @($cfg.fenced_dirs).Count -eq 0) { throw 'private_paths.json unreadable or empty - refusing to run an unredacted sweep.' }
+if (Test-Path -LiteralPath $RedactConfig) {
+    # FAIL CLOSED: a config that exists but cannot be read means redaction was wanted and cannot be applied.
+    try { $cfg = Get-Content -LiteralPath $RedactConfig -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop }
+    catch { throw "Redaction config '$RedactConfig' exists but could not be parsed - refusing to run a sweep without the redaction you configured." }
+    Write-Host "Redaction: built-in (profile path, user, host, domain) + $RedactConfig"
+} else {
+    Write-Host "Redaction: built-in only (profile path, user, host, domain). Add private folders with -RedactDirs or a config file at $RedactConfig."
+}
+$fencedDirs = @()
+if ($cfg -and $cfg.fenced_dirs) { $fencedDirs += @($cfg.fenced_dirs) }
+if ($RedactDirs) { $fencedDirs += $RedactDirs }
+$fencedDirs = @($fencedDirs | Where-Object { $_ } | ForEach-Object { ($_ -replace '^~', ($HOME -replace '\\', '/')) -replace '\\', '/' } | Sort-Object -Unique)
+$fencedDrives = @()
+if ($cfg -and $cfg.fenced_drives) { $fencedDrives += @($cfg.fenced_drives) }
+
 $patterns = New-Object System.Collections.Generic.List[string]
-foreach ($d in $cfg.fenced_dirs) {
-    $parts = $d -split '/'
+foreach ($d in $fencedDirs) {
+    $parts = @($d -split '/' | Where-Object { $_ })
     $esc = ($parts | ForEach-Object { [regex]::Escape($_) }) -join '[\\/]+'
     $patterns.Add('(?i)' + $esc + '[^\s"''<>|]*')
 }
+# Built-in layer: applied after the fenced paths (which may sit under the profile), longest value first.
+$builtin = New-Object System.Collections.Generic.List[object]
+if ($env:USERPROFILE) {
+    $up = @(($env:USERPROFILE -replace '\\', '/') -split '/' | Where-Object { $_ })
+    $builtin.Add(@('(?i)' + (($up | ForEach-Object { [regex]::Escape($_) }) -join '[\\/]+'), '%USERPROFILE%'))
+}
+foreach ($pair in @(@($env:USERNAME, '[USER]'), @($env:COMPUTERNAME, '[HOST]'), @($env:USERDOMAIN, '[DOMAIN]'))) {
+    # Bare names only when 3+ characters, so a two-letter user name does not shred ordinary words.
+    if ($pair[0] -and $pair[0].Length -ge 3) {
+        $builtin.Add(@('(?i)(?<![A-Za-z0-9])' + [regex]::Escape($pair[0]) + '(?![A-Za-z0-9])', $pair[1]))
+    }
+}
 $excludedLetters = @()
-foreach ($drv in $cfg.fenced_drives) {
+foreach ($drv in $fencedDrives) {
     $letter = $drv.TrimEnd(':').ToUpper()
     $excludedLetters += $letter
     $patterns.Add('(?i)\b' + [regex]::Escape($drv) + '[\\/][^\s"''<>|]*')
@@ -40,7 +71,7 @@ foreach ($drv in $cfg.fenced_drives) {
 # Bare folder names are DERIVED from the same config, never hard-coded here: a second copy of the
 # fenced list living in a script is exactly the drift this redaction exists to prevent.
 $leafNames = @()
-foreach ($d in $cfg.fenced_dirs) { $leaf = @($d -split '[\\/]+' | Where-Object { $_ }) | Select-Object -Last 1; if ($leaf -and $leaf.Length -ge 4) { $leafNames += $leaf } }
+foreach ($d in $fencedDirs) { $leaf = @($d -split '[\\/]+' | Where-Object { $_ }) | Select-Object -Last 1; if ($leaf -and $leaf.Length -ge 4) { $leafNames += $leaf } }
 $leafNames = @($leafNames | Sort-Object -Unique)
 function Redact([string]$text) {
     if ([string]::IsNullOrEmpty($text)) { return $text }
@@ -48,6 +79,7 @@ function Redact([string]$text) {
     # Leaf names match only in path context (after a slash; before a slash, whitespace, quote or end).
     # A bare substring match over-redacts ordinary words that equal a fenced folder name (e.g. a Private_MB column).
     foreach ($n in $leafNames) { $text = [regex]::Replace($text, '(?i)[\\/]' + [regex]::Escape($n) + '(?=[\\/\s"''<>|]|$)', '\[FENCED-NAME]') }
+    foreach ($b in $builtin) { $text = [regex]::Replace($text, $b[0], $b[1]) }
     return $text
 }
 function Trunc([string]$s, [int]$n) {

@@ -1,7 +1,7 @@
 ---
 name: windows-display-fault-triage
 description: >-
-  Find WHY a Windows display looks wrong by MEASURING the colour stack instead of guessing. Triggers: colours look off, washed out, too dark, a green or purple tint, fringing on text, blurry or pixelated text, scaling looks weird, HDR looks wrong, my monitor might be dying, something looks off on my screen. Not for FPS (game-perf-tuning-windows) or mouse feel (mouse-dpi).
+  Find WHY a Windows display looks wrong by MEASURING the colour stack instead of guessing. Triggers: colours look off, washed out, too dark, a green or purple tint, fringing on text, blurry or pixelated text, scaling looks weird, HDR looks wrong, my monitor might be dying, something looks off on my screen. Not for FPS or stutter tuning, or mouse feel (mouse-dpi).
 ---
 
 # Windows display fault triage
@@ -67,8 +67,10 @@ Run everything from `scripts/`. Steps 1-4 are read-only and unelevated. Writes, 
 3. **NVIDIA driver output state** - `pwsh -File scripts/nvapi_color.ps1`
    Look for `dynamicRange = LIMITED` (crushed blacks, grey-looking whites - the classic "washed
    out"), a non-RGB `format`, or a digital vibrance `currentLevel` above 0 (oversaturation).
-   `-FixRange` sets Full if it is Limited; that is the only persistent write in this skill, so say
-   what it will do before running it.
+   `-FixRange` acts only when the range is Limited, and then it writes more than the range: it sets
+   **Full range, RGB output format, colorimetry 0 and selection policy USER** (bpc unchanged). On a
+   TV or display deliberately running YCbCr, that changes the output format too. It is the only
+   persistent write in this skill, so tell the owner exactly that before running it, and get a go.
    Struct-version probing is deliberate - driver 616.56 rejects v3 and accepts v2/size 12. The
    script tries 12/2, 12/3, 16/4, 16/5 in order; do not hard-code one.
 
@@ -78,8 +80,10 @@ Run everything from `scripts/`. Steps 1-4 are read-only and unelevated. Writes, 
    exactly like "pixelation"), night light, NVIDIA per-display registry values, NVCP profile
    database write times, monitor vendor tooling, and any running gamma-bending process.
 
-5. **Refresh-rate A/B** - `pwsh -File scripts/set_hz.ps1 -Hz 120`, look, then `-Hz 240`
-   Not saved to the registry, reverts at next sign-in. If the fault disappears at the lower rate the
+5. **Refresh-rate A/B** - `pwsh -File scripts/set_hz.ps1 -Hz 120`, look, then set it back.
+   The script prints the `Current:` mode before changing anything - note that refresh rate and
+   restore it with `-Hz <that rate>` (the script does not remember it for you). Not saved to the
+   registry; also reverts at next sign-in. If the fault disappears at the lower rate the
    link is at fault (cable, DSC, negotiated version). If it is identical at both, the link is
    cleared and so is most of the PC.
 
@@ -108,13 +112,13 @@ recent driver installs and the dxdiag Display Devices block. Slower (dxdiag up t
 | vibrance currentLevel > 0 | oversaturation explained | - |
 | ClearType off, or orientation wrong for the panel | text fringing / blur explained | - |
 | Magnifier RunningState on, colour filter Active | "pixelation" / wrong colours explained | - |
-| same fault at 120 Hz and 240 Hz | monitor or panel | cable, DSC, link negotiation |
+| same fault at the lower rate and the normal rate | monitor or panel | cable, DSC, link negotiation |
 | all of the above clean | the monitor | the whole PC side |
 
 The real case this came from (2026-09-05) walked steps 1-6 in this order: wire RGB 4:4:4 10 bpc
 HDR off, gamma ramp identity, suspect ICC without vcgt, NVAPI Full range RGB vibrance 0, ClearType
-and filters normal, 120 Hz identical to 240 Hz, monitor power-cycled and factory reset. The verdict
-"it is the monitor" was wrong. the owner then opened NVIDIA App, saw Color accuracy mode = Enhanced, ticked
+and filters normal, 120 Hz identical to the normal rate, monitor power-cycled and factory reset. The verdict
+"it is the monitor" was wrong. The owner then opened NVIDIA App, saw Color accuracy mode = Enhanced, ticked
 reference mode, and the colours were fixed. That is why step 0 exists and runs first. Also: an ASUS
 OLED goes dark for several minutes (status light off) after a factory reset while it runs a pixel
 refresh; that is normal, not a fault.
@@ -122,11 +126,11 @@ refresh; that is normal, not a fault.
 ## Two things that waste the owner's time
 
 A full-window screenshot cannot show subpixel colour fringing - the resampling destroys the very
-thing being judged. If ClearType or fringing is suspected, ask him for a 100% crop of a small patch
+thing being judged. If ClearType or fringing is suspected, ask the owner for a 100% crop of a small patch
 of text, not a screenshot of the desktop.
 
-Do not narrate the layers to him. Run the probes, then tell him what is true now, what you ruled
-out, and the one thing he does next.
+Do not narrate the layers to the owner. Run the probes, then tell them what is true now, what you
+ruled out, and the one thing they do next.
 
 ## Feedback (optional)
 

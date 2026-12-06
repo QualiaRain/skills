@@ -11,15 +11,24 @@
 # so we don't 404 every cycle).
 #
 # When launched under the `Monitor` tool, each emitted line becomes a chat
-# notification that re-invokes the agent to analyze and (per the gh-comment-watch
-# autonomy) auto-post an in-scope reply.
+# notification that re-invokes the agent to analyze and draft a reply (posting
+# follows the gh-comment-watch autonomy rules: the owner's go by default).
 #
-# Loop-safety: the authenticated account's OWN items are excluded, so an
-# auto-posted reply never re-triggers the watch. Dedup is by (channel,id) via a
+# Baseline: the FIRST launch for a thread records every existing item as seen and
+# reports nothing for them, so an old discussion is not replayed as NEW. Only
+# items that arrive after that are reported. Dedup is by (channel,id) via a
 # persistent seen-file, so an edited/old item never re-fires and a RESTARTED
-# monitor auto-catches anything posted while it was down. Conversation-comment
-# keys stay BARE for backward-compat with pre-existing seen-files; the two PR
-# channels are prefixed so their separate id-spaces can never collide.
+# monitor (seen-file already present) still catches anything posted while it was
+# down. Conversation-comment keys are bare; the two PR channels are prefixed so
+# their separate id-spaces can never collide.
+#
+# Loop-safety: the authenticated account's OWN items are excluded, so a reply you
+# post never re-triggers the watch. If that account cannot be resolved the
+# script exits instead of watching with nothing excluded.
+#
+# Health: every API call is paginated. Errors are appended to gcw-<slug>.err and
+# the gcw-<slug>.alive heartbeat is touched ONLY after a fully successful poll,
+# so a stale heartbeat means "failing", not "quiet".
 #
 # Required env:
 #   GCW_REPO     owner/repo  -- for a FORK PR this is the UPSTREAM repo, because
@@ -27,19 +36,26 @@
 #   GCW_NUMBER   issue or PR number    (e.g. 4939)
 # Optional env:
 #   GCW_ME       account to exclude    (default = gh authenticated login)
-#   GCW_DIR      state dir for seen/alive files (default = $TMPDIR or /tmp)
+#   GCW_DIR      state dir for seen/alive/err files (default = $TMPDIR or /tmp)
 #   GCW_INTERVAL poll seconds          (default 60; keep >=30 for remote APIs)
 set -u
 : "${GCW_REPO:?set GCW_REPO=owner/repo}"
 : "${GCW_NUMBER:?set GCW_NUMBER=issue-or-pr-number}"
-ME="${GCW_ME:-$(gh api user --jq .login 2>/dev/null)}"
-export ME
 DIR="${GCW_DIR:-${TMPDIR:-/tmp}}"
 INT="${GCW_INTERVAL:-60}"
 mkdir -p "$DIR"
 slug="${GCW_REPO//\//_}-${GCW_NUMBER}"
 SEEN="$DIR/gcw-$slug.seen"
 ALIVE="$DIR/gcw-$slug.alive"
+ERR="$DIR/gcw-$slug.err"
+ME="${GCW_ME:-$(gh api user --jq .login 2>>"$ERR" | tr -d '\r\n ')}"
+if [ -z "$ME" ]; then
+  echo "gh-comment-watch: cannot resolve the account to exclude (gh api user failed; see $ERR). Set GCW_ME or fix gh auth." >&2
+  exit 1
+fi
+export ME
+baseline=0
+[ -f "$SEEN" ] || baseline=1
 touch "$SEEN"
 
 # Detect once whether this number is a PR, so we skip pulls/* (404 on an issue).
@@ -48,11 +64,12 @@ if gh api "repos/$GCW_REPO/pulls/$GCW_NUMBER" --jq .number >/dev/null 2>&1; then
   is_pr=1
 fi
 
-get_state(){ gh api "repos/$GCW_REPO/issues/$GCW_NUMBER" --jq .state 2>/dev/null | tr -d '\r\n '; }
+get_state(){ gh api "repos/$GCW_REPO/issues/$GCW_NUMBER" --jq .state 2>>"$ERR" | tr -d '\r\n '; }
 state="$(get_state)"; [ -z "$state" ] && state=open
 
 # Dedup a stream of "id<TAB>author<TAB>body" lines and emit the new ones.
 #   $1 = seen-key prefix ("" = bare), $2 = human label
+# In baseline mode new keys are recorded silently.
 emit_new(){
   local pfx="$1" label="$2" id author body key
   while IFS=$'\t' read -r id author body; do
@@ -61,37 +78,57 @@ emit_new(){
     key="$pfx$id"
     if ! grep -qxF "$key" "$SEEN" 2>/dev/null; then
       printf '%s\n' "$key" >> "$SEEN"
+      [ "$baseline" = 1 ] && continue
       printf 'NEW %s on %s#%s by %s (id %s): %s\n' "$label" "$GCW_REPO" "$GCW_NUMBER" "$author" "$id" "$body"
     fi
   done
 }
 
+# Fetch every page of one endpoint, then dedup. Returns non-zero (and emits
+# nothing) if the API call failed, so a half-read channel is never reported.
+poll(){
+  local url="$1" jq="$2" pfx="$3" label="$4" out
+  if ! out="$(gh api --paginate "$url" --jq "$jq" 2>>"$ERR")"; then
+    printf '%s poll failed: %s\n' "$(date -u +%FT%TZ)" "$url" >> "$ERR"
+    return 1
+  fi
+  [ -n "$out" ] && printf '%s\n' "$out" | emit_new "$pfx" "$label"
+  return 0
+}
+
 while true; do
-  : > "$ALIVE"   # liveness heartbeat (mtime checked by the ScheduleWakeup backstop)
+  ok=1
 
   # 1) Conversation comments (issue + PR conversation tab). Keys stay bare.
-  gh api "repos/$GCW_REPO/issues/$GCW_NUMBER/comments?per_page=100" \
-    --jq '.[] | select(.user.login != env.ME) | "\(.id)\t\(.user.login)\t\(.body | gsub("[\n\r]+"; " ") | .[0:300])"' 2>/dev/null \
-  | emit_new "" "COMMENT"
+  poll "repos/$GCW_REPO/issues/$GCW_NUMBER/comments?per_page=100" \
+    '.[] | select(.user.login != env.ME) | "\(.id)\t\(.user.login)\t\(.body | gsub("[\n\r]+"; " ") | .[0:300])"' \
+    "" "COMMENT" || ok=0
 
   if [ "$is_pr" = 1 ]; then
     # 2) Inline review comments (line notes in the "Files changed" tab). Prefix rc:
-    gh api "repos/$GCW_REPO/pulls/$GCW_NUMBER/comments?per_page=100" \
-      --jq '.[] | select(.user.login != env.ME) | "\(.id)\t\(.user.login)\t\(.path // "?"):\(.line // .original_line // 0) \(.body | gsub("[\n\r]+"; " ") | .[0:300])"' 2>/dev/null \
-    | emit_new "rc:" "REVIEW COMMENT"
+    poll "repos/$GCW_REPO/pulls/$GCW_NUMBER/comments?per_page=100" \
+      '.[] | select(.user.login != env.ME) | "\(.id)\t\(.user.login)\t\(.path // "?"):\(.line // .original_line // 0) \(.body | gsub("[\n\r]+"; " ") | .[0:300])"' \
+      "rc:" "REVIEW COMMENT" || ok=0
 
     # 3) Review submissions (APPROVED / CHANGES_REQUESTED / a review summary body).
     #    Skip the empty "COMMENTED" wrapper GitHub auto-creates to hold inline notes.
-    gh api "repos/$GCW_REPO/pulls/$GCW_NUMBER/reviews?per_page=100" \
-      --jq '.[] | select(.user.login != env.ME) | select((.body | length > 0) or (.state == "APPROVED") or (.state == "CHANGES_REQUESTED") or (.state == "DISMISSED")) | "\(.id)\t\(.user.login)\t[\(.state)] \(.body | gsub("[\n\r]+"; " ") | .[0:300])"' 2>/dev/null \
-    | emit_new "rv:" "REVIEW"
+    poll "repos/$GCW_REPO/pulls/$GCW_NUMBER/reviews?per_page=100" \
+      '.[] | select(.user.login != env.ME) | select((.body | length > 0) or (.state == "APPROVED") or (.state == "CHANGES_REQUESTED") or (.state == "DISMISSED")) | "\(.id)\t\(.user.login)\t[\(.state)] \(.body | gsub("[\n\r]+"; " ") | .[0:300])"' \
+      "rv:" "REVIEW" || ok=0
   fi
 
   # 4) State flip (closed / merged / reopened).
-  cur="$(get_state)"; [ -z "$cur" ] && cur="$state"
-  if [ "$cur" != "$state" ]; then
+  cur="$(get_state)"
+  if [ -z "$cur" ]; then
+    ok=0
+  elif [ "$cur" != "$state" ]; then
     printf 'STATE changed on %s#%s: %s -> %s\n' "$GCW_REPO" "$GCW_NUMBER" "$state" "$cur"
     state="$cur"
+  fi
+
+  if [ "$ok" = 1 ]; then
+    : > "$ALIVE"   # heartbeat only after a fully successful poll (mtime checked by the backstop)
+    baseline=0     # baseline ends after the first complete read of every channel
   fi
 
   sleep "$INT"

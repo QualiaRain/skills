@@ -10,9 +10,11 @@ import sys
 import ghsafe
 
 fails = []
+count = [0]
 
 
 def check(name, cond):
+    count[0] += 1
     print(("ok  " if cond else "FAIL") + " - " + name)
     if not cond:
         fails.append(name)
@@ -51,8 +53,21 @@ def cmp(a, b):  # mirrors _verify's interior-content comparison
 check("verify tolerates a stripped trailing newline", cmp("body text\n", "body text"))
 check("verify still rejects a real interior diff", not cmp("line A\nline B", "line A\nline X"))
 
+# --- _read drops a UTF-8 BOM (PowerShell 5.1 `-Encoding utf8` writes one) ---
+import os
+import tempfile
+fd, tmp = tempfile.mkstemp(suffix=".md")
+with os.fdopen(fd, "wb") as f:
+    f.write(b"\xef\xbb\xbfhello \xe2\x80\x94 world\r\n")
+try:
+    got = ghsafe._read(tmp)
+finally:
+    os.remove(tmp)
+check("_read strips a leading BOM", not got.startswith("\ufeff"))
+check("_read keeps non-ASCII text", "\u2014" in got)
+
 print()
 if fails:
     print("FAILED: " + ", ".join(fails))
     sys.exit(1)
-print("ALL %d ghsafe tests passed." % 13)
+print("ALL %d ghsafe tests passed." % count[0])

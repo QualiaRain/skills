@@ -1,6 +1,6 @@
 ---
 name: youtube-transcript-captions
-description: "Get the text of a YouTube video - yt-dlp caption download in seconds, no media download, no GPU, no browser - falling back to downloading audio plus local Whisper/WhisperX for a word-for-word, optionally DIARIZED transcript when captions are missing or speakers must be separated. Use on any YouTube URL - transcribe this video, summarize this link, what does he say in, I need to quote from this, analyze this video. Not for local audio/video files."
+description: "Get the text of a YouTube video - yt-dlp caption download in seconds, no media download, no GPU, no browser - falling back to downloading audio plus local Whisper/WhisperX for a word-for-word, optionally DIARIZED transcript when captions are missing or speakers must be separated. Use on any YouTube URL - transcribe this video, summarize this link, what do they say in, I need to quote from this, analyze this video. Not for local audio/video files."
 ---
 
 # YouTube transcript via captions
@@ -39,14 +39,17 @@ open('transcript.txt', 'w', encoding='utf-8').write(text)
 
 4. Sanity-check: word count ÷ duration. **Do NOT treat a high rate as a bug.** Real ranges: 120–170 wpm unedited speech, 200–270 wpm for jump-cut tutorial/YouTube content (every pause removed in the edit). Under ~110 → dedup ate real content or captions are partial. Over ~280 → probably duplicated text.
 
-   In the 170–280 band, don't guess — the word-level timestamps settle it in one command. Median inter-word gap ≥0.30s means genuine fast speech; a much smaller gap than the apparent rate implies means the text is duplicated:
+   In the 170–280 band, don't guess — the word-level timestamps settle it in one command. They count each spoken word once, so duplicated text cannot inflate this rate. If it is close to the step-4 rate, the speech is genuinely fast; if the step-4 rate is well above it, the text is duplicated:
 
 ```python
 import re
 raw = open('OUTNAME.en.vtt', encoding='utf-8').read()
 st = sorted({int(h)*3600+int(m)*60+float(s) for h,m,s in re.findall(r'<(\d\d):(\d\d):(\d\d\.\d\d\d)>', raw)})
 gaps = [b-a for a, b in zip(st, st[1:]) if 0 < b-a <= 2.0]   # >2s = cut point, not a pause
-print('%.0f wpm actual speaking rate' % (60/(sum(gaps)/len(gaps))))
+if not gaps:
+    print('no word-level timestamps (manual captions carry none) - use the auto-caption file, e.g. OUTNAME.en-orig.vtt')
+else:
+    print('%.0f wpm actual speaking rate' % (60/(sum(gaps)/len(gaps))))
 ```
 
    Measured example: a jump-cut tutorial channel at 226 wpm (0.24s median gap) vs a narration channel at 135 wpm (0.36s) — both transcripts clean. The old 120–170 band false-alarmed on five of six videos and cost several turns chasing a non-existent dedup bug.

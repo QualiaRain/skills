@@ -101,19 +101,19 @@ while true; do
 
   # 1) Conversation comments (issue + PR conversation tab). Keys stay bare.
   poll "repos/$GCW_REPO/issues/$GCW_NUMBER/comments?per_page=100" \
-    '.[] | select(.user.login != env.ME) | "\(.id)\t\(.user.login)\t\(.body | gsub("[\n\r]+"; " ") | .[0:300])"' \
+    '.[] | select(.user.login != env.ME) | "\(.id)\t\(.user.login)\t\((.body // "") | gsub("[\n\r]+"; " ") | .[0:300])"' \
     "" "COMMENT" || ok=0
 
   if [ "$is_pr" = 1 ]; then
     # 2) Inline review comments (line notes in the "Files changed" tab). Prefix rc:
     poll "repos/$GCW_REPO/pulls/$GCW_NUMBER/comments?per_page=100" \
-      '.[] | select(.user.login != env.ME) | "\(.id)\t\(.user.login)\t\(.path // "?"):\(.line // .original_line // 0) \(.body | gsub("[\n\r]+"; " ") | .[0:300])"' \
+      '.[] | select(.user.login != env.ME) | "\(.id)\t\(.user.login)\t\(.path // "?"):\(.line // .original_line // 0) \((.body // "") | gsub("[\n\r]+"; " ") | .[0:300])"' \
       "rc:" "REVIEW COMMENT" || ok=0
 
     # 3) Review submissions (APPROVED / CHANGES_REQUESTED / a review summary body).
     #    Skip the empty "COMMENTED" wrapper GitHub auto-creates to hold inline notes.
     poll "repos/$GCW_REPO/pulls/$GCW_NUMBER/reviews?per_page=100" \
-      '.[] | select(.user.login != env.ME) | select((.body | length > 0) or (.state == "APPROVED") or (.state == "CHANGES_REQUESTED") or (.state == "DISMISSED")) | "\(.id)\t\(.user.login)\t[\(.state)] \(.body | gsub("[\n\r]+"; " ") | .[0:300])"' \
+      '.[] | select(.user.login != env.ME) | select(((.body // "") | length > 0) or (.state == "APPROVED") or (.state == "CHANGES_REQUESTED") or (.state == "DISMISSED")) | "\(.id)\t\(.user.login)\t[\(.state)] \((.body // "") | gsub("[\n\r]+"; " ") | .[0:300])"' \
       "rv:" "REVIEW" || ok=0
   fi
 

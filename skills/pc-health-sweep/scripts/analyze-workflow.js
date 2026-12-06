@@ -31,6 +31,8 @@ const CONTEXT = `MACHINE / OWNER CONTEXT (established by the main session, treat
 <known or in-progress investigations the analysts should relate findings to but NOT re-derive>
 <any recent change already established: a driver update, a registry rewrite, a config change, with its date>`
 
+if (DIR.startsWith('SET_ME')) throw new Error('Set DIR (or export PC_HEALTH_DIAG_DIR) to the collect.ps1 output folder before launching.')
+
 const FILES = ['00_system.txt','01_reliability.txt','02_events_system_errors.txt','03_events_warnings.txt','04_events_application_errors.txt','05_events_hardware_stability.txt','06_crash_dumps_wer.txt','07_storage.txt','08_memory_cpu_power.txt','09_gpu.txt','10_devices_drivers.txt','11_services_startup_tasks.txt','12_processes.txt','13_network.txt','14_security_updates.txt','15_installed_apps_recent.txt','16_display_session_misc.txt']
 const FILELIST = FILES.map(f => DIR + '\\' + f).join('\n')
 

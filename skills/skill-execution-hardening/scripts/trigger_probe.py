@@ -19,6 +19,7 @@ import argparse
 import json
 import os
 import queue
+import re
 import shutil
 import subprocess
 import tempfile
@@ -216,7 +217,8 @@ def preflight(model):
     except Exception as ex:
         return False, "could not run claude: %s" % ex
     out = (r.stdout or "") + (r.stderr or "")
-    if "READY" in out.upper():
+    # Whole-word match: a plain substring test would accept error text such as "ALREADY".
+    if re.search(r"\bREADY\b", out.upper()):
         return True, ""
     first = next((ln.strip() for ln in out.splitlines()
                   if ln.strip() and not ln.strip().startswith("Warning:")), "no output")
@@ -245,6 +247,8 @@ def main():
 
     evals = json.loads(Path(args.eval_set).read_text(encoding="utf-8"))
     if args.only_id is not None:
+        if not 1 <= args.only_id <= len(evals):
+            raise SystemExit("--only-id must be between 1 and %d" % len(evals))
         evals = [evals[args.only_id - 1]]
 
     tasks = [(i, e) for i, e in enumerate(evals)]

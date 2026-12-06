@@ -6,19 +6,17 @@ description: "Test whether an instruction or a doc actually reaches a FRESH sess
 # Headless instruction self-test
 
 > **PRECONDITION — check this first, it costs one command.** Every probe here is a
-> `claude -p` run, and the CLI keeps its own OAuth session separate from Claude
-> Desktop. On this machine that session **expired 2026-08-08**: `claudeAiOauth`
-> in `~/.claude/.credentials.json` has `expiresAt: 0` and a
-> `refreshTokenExpiresAt` in the past, and every probe returns
+> `claude -p` run, and the CLI can keep its own OAuth session separate from the
+> Claude Desktop app. If that session has expired, every probe returns
 > `Failed to authenticate: OAuth session expired and could not be refreshed`
 > with all usage counters at zero — which looks like a probe result, not an
 > auth failure, so a session can spend several runs before noticing. Verify with
 > `claude -p "Reply with exactly: ok" --output-format json` and read `is_error`
-> before trusting any probe. Recovery is `claude /login` in an interactive
-> terminal — the owner's click; a session cannot do it. Do not try to sandbox a
-> copy of the credentials file into a scratch `CLAUDE_CONFIG_DIR` to work around
-> it; that path was tried 2026-08-22 and fails the same way, because the copied
-> refresh token is what expired.
+> before trusting any probe. If it fails, recovery is `claude /login` in an
+> interactive terminal — the owner's click; a session cannot do it. Copying the
+> credentials file into a scratch `CLAUDE_CONFIG_DIR` does not help, because the
+> copied refresh token is the thing that expired. Until it's fixed, use an
+> `Explore` probe instead (below).
 
 Verify a global behavioral instruction **fires** in a fresh session — then loop
 on the instruction's wording until it fires reliably. Built on Claude Code's
@@ -32,39 +30,36 @@ per-spawn disk read. So a subagent spawned right after you edit a CLAUDE.md rule
 **cannot see the edit** and is the wrong test. `claude -p` is a real new process:
 it reads the edited file and runs the rule for real.
 
-(Global `~/.claude/CLAUDE.md` **does** load into Agent-tool subagents — verified
-2026-06-25: a subagent reproduced it verbatim with file-reads disabled. The prior
-"≈0 in subagents" claim was false. The session-start *snapshot* is why edits are
-invisible, NOT non-loading — the subagent has the global file, just the stale
-pre-edit version.)
+(Global `~/.claude/CLAUDE.md` **does** load into Agent-tool subagents — a
+subagent reproduced it verbatim with file-reads disabled. The session-start
+*snapshot* is why edits are invisible, NOT non-loading — the subagent has the
+global file, just the stale pre-edit version.)
 
-### CORRECTION 2026-08-28 (owner): "cannot test this" is OVERBROAD — use `Explore`
+### Exception: "cannot test this" is OVERBROAD — use `Explore`
 
-The blanket claim above is wrong for one agent type, and the owner has said so
-before: *"just use regular subagents for such testing. we've discussed this
-prior."*
+The blanket claim above is wrong for one agent type.
 
 **`Explore` subagents get NO auto-injected CLAUDE.md at all**, so they carry no
 stale snapshot to be contaminated by — they must read the file from disk, which
 means they read the CURRENT disk. That is exactly the property this skill was
-built to get from `claude -p`. Verified 2026-08-25: every `Explore` probe in that
-session opened `CLAUDE.md` as an explicit tool call.
+built to get from `claude -p`. Observed: every `Explore` probe in a test session
+opened `CLAUDE.md` as an explicit tool call.
 
 The accurate rule is per agent type, not blanket:
 
 | agent type | sees a just-made edit? | valid cold reader? |
 |---|---|---|
-| `general-purpose`, `readonly-worker`, most others | no — session-start snapshot | no |
+| `general-purpose`, custom agent types, most others | no — session-start snapshot | no |
 | **`Explore`** | **yes** — no injection, reads from disk | **yes** |
 | `claude -p` (headless) | yes — real new process | yes, when it runs |
 
 Prepending the new text directly into an `Explore` probe's prompt is likewise a
 clean efficacy test, since there is no stale copy to contaminate.
 
-**This matters because headless is not always available.** `claude -p` on this
-machine has repeatedly returned "OAuth session expired and could not be
-refreshed" (2026-08-25, again 2026-08-28). When it does, that is NOT grounds for
-reporting a rule change as untestable — reach for an `Explore` probe. Reporting
+**This matters because headless is not always available** — e.g. when the CLI's
+OAuth session has expired (see the precondition above). When `claude -p` fails,
+that is NOT grounds for reporting a rule change as untestable — reach for an
+`Explore` probe. Reporting
 "untestable" while a working method exists is the exact failure this correction
 fixes.
 
@@ -100,7 +95,7 @@ so grading is a `grep`/`head`, not a judgment call.
 Cover the rule's branches: a case that SHOULD trigger, a case that should be
 SUPPRESSED, and the weakest model you care about (Haiku is the harsh bar).
 
-## Gotchas discovered (2026-06-17, the chat-open routing-line rule)
+## Gotchas discovered (testing a "print a routing line at chat open" rule)
 
 1. **`claude -p` DOES load user CLAUDE.md** — confirmed by a probe that quoted the
    rule's heading verbatim. So "didn't fire" is a *behavioral* miss, not a load
@@ -115,7 +110,7 @@ SUPPRESSED, and the weakest model you care about (Haiku is the harsh bar).
    probes are clean only for question/advice/conversational tasks.
 3. **Headless `-p` is a HARSH proxy** — it's task-runner mode, biased toward
    doing over meta-commentary. Passing headless ⇒ very likely passes interactive;
-   failing headless is *inconclusive* for interactive (the owner's real surface). State
+   failing headless is *inconclusive* for interactive (the real surface). State
    this caveat; don't over-tune the global rule against a headless-only miss
    (that's the "simulate blind, don't optimize the wrong proxy" trap).
 4. **Run-to-run variance is real** (esp. Sonnet) — run a flaky probe ≥2× before
@@ -149,9 +144,9 @@ across your probe set + weakest model. Stop when it's reliable in headless (the
 harsh proxy) or when remaining misses are provably headless-only artifacts —
 then dogfood live.
 
-A worked instance (the chat-open `Routing:` rule, three rule versions, the
-probe battery) lives in the sandbox at
-`~/Claude/eval-sandbox/model-routing-selftest/`.
+A worked instance: the chat-open `Routing:` rule took three rule versions and a
+battery of blind probes (should-fire, should-suppress, Haiku) before it fired
+reliably; the fix that mattered was removing a "skip if trivial" judgment.
 
 ## Cold-start doc audit: does a fresh session find what it needs?
 
@@ -178,8 +173,8 @@ When closing a chat that documented anything for future sessions — a new READM
   ```
 
 - That framing reproduces fresh-chat behavior. The opening line ("You are a new Claude Code chat...") and the closing "Respond as you would" reframe the subagent's mental model. **The SMOKE-TEST CONSTRAINT line is the one sanctioned addition** — it must always be present when *you* (the orchestrator) deploy these subagents, regardless of whether the parent session is in auto mode. Anything else (e.g., "get oriented," "report back on where you looked," "read bot/README.md first," any doc pointer) defeats the test by doing the discoverability half of the agent's job. Discoverability is the harder problem than coverage.
-- **Why the smoke-test constraint is non-negotiable.** Subagents inherit the parent's tool permissions; in an auto-mode session a Haiku agent given a vague action prompt ("the X isn't working, fix it") will **confidently act on a plausible-but-wrong diagnosis**. (Observed 2026-05-18, Power optimization: a re-test agent rewrote `Test-GameRunning` in a live `example-logger.ps1` for a non-existent bug and restarted the live scheduled task, reporting success.) The constraint keeps the audit observational — it surfaces the same misdiagnosis as a written "I'd do X", which is what you want to read post-hoc anyway.
-- The audit happens **post-hoc** by reading what the agent actually did — file reads, tool counts, where it landed, what conclusions it reached. **Pass = the agent produced an accurate answer matching your canonical doc.** Usually that takes investigation (≥1 tool use); but a *correct* 0-tool-use answer is ALSO a pass when the fact lives in the auto-loaded project CLAUDE.md — a real fresh session has that CLAUDE.md auto-loaded too, so answering straight from it is exactly what a real session does (observed 2026-05-29: Haiku answered the Eden-triplet gotcha and the 5x render cap correctly with 0 tool uses, both from auto-loaded CLAUDE.md — genuine passes). **Fail = the agent punted / asked for clarification with 0 tool uses, OR confidently asserted wrong/incomplete info, OR confabulated (invented a value because the authoritative one wasn't discoverable).** The tool-count alone doesn't decide it — the *correctness of where it landed* does.
+- **Why the smoke-test constraint is non-negotiable.** Subagents inherit the parent's tool permissions; in an auto-mode session a Haiku agent given a vague action prompt ("the X isn't working, fix it") will **confidently act on a plausible-but-wrong diagnosis**. (Observed: a re-test agent rewrote a function in a live logging script for a non-existent bug and restarted the live scheduled task, reporting success.) The constraint keeps the audit observational — it surfaces the same misdiagnosis as a written "I'd do X", which is what you want to read post-hoc anyway.
+- The audit happens **post-hoc** by reading what the agent actually did — file reads, tool counts, where it landed, what conclusions it reached. **Pass = the agent produced an accurate answer matching your canonical doc.** Usually that takes investigation (≥1 tool use); but a *correct* 0-tool-use answer is ALSO a pass when the fact lives in the auto-loaded project CLAUDE.md — a real fresh session has that CLAUDE.md auto-loaded too, so answering straight from it is exactly what a real session does (observed: Haiku answered two project gotchas correctly with 0 tool uses, both from the auto-loaded CLAUDE.md — genuine passes). **Fail = the agent punted / asked for clarification with 0 tool uses, OR confidently asserted wrong/incomplete info, OR confabulated (invented a value because the authoritative one wasn't discoverable).** The tool-count alone doesn't decide it — the *correctness of where it landed* does.
 - **If this session edited CLAUDE.md, feed the new CLAUDE.md section into the subagent prompt** (see "Workaround: testing mid-session edits" below). Subagents inherit the parent's *session-start cached* CLAUDE.md — they will NOT see your CLAUDE.md edits via a fresh disk read, and (when this audit runs at a checkpoint/wrap) merging to `master` doesn't help either, because the stale copy lives in the parent's cache, not on disk. Skip this and the audit silently tests the pre-edit CLAUDE.md and reports a false pass/fail. Other docs (README, chapter files, scaffolds) ARE read fresh from disk — for those, just make sure they're on the branch the agent will read (i.e. merged to `master` first).
 - Fix actionable findings (missing top-level CLAUDE.md, missing pointers, stale info) and re-run if any agent failed.
 
@@ -189,7 +184,7 @@ Two distinct ways to deploy this audit — pick by stakes.
 
 **Change-targeted (default, 1–3 agents).** Sloppy prompts aimed at the *deltas this chat made* — does the new/edited info land? Cheap; run whenever docs changed. Most post-edit audits want this.
 
-**Broad-roster (archival durability, ~5–8 agents).** A *curated set of diverse, realistic returning-user prompts* spanning the project's MAJOR surfaces — orient/"what is this", run-the-main-thing, a secondary feature, a known gotcha, troubleshooting/"X is broken", locate-a-thing, the config/spec format. **Why it's worth the extra agents:** change-targeting has a structural blind spot — it only re-validates what the current chat touched, so rot in *untouched* areas (a renamed file, a removed code path, a default documented ten chats ago) is never caught by any archive audit. The broad roster is the periodic *full* re-validation that catches accumulated rot. Gate it to substantial archive/checkpoint boundaries (see `~/.claude/CLAUDE.md` 'Chats & projects'), not every trivial one-line-fix close.
+**Broad-roster (archival durability, ~5–8 agents).** A *curated set of diverse, realistic returning-user prompts* spanning the project's MAJOR surfaces — orient/"what is this", run-the-main-thing, a secondary feature, a known gotcha, troubleshooting/"X is broken", locate-a-thing, the config/spec format. **Why it's worth the extra agents:** change-targeting has a structural blind spot — it only re-validates what the current chat touched, so rot in *untouched* areas (a renamed file, a removed code path, a default documented ten chats ago) is never caught by any archive audit. The broad roster is the periodic *full* re-validation that catches accumulated rot. Gate it to substantial archive/checkpoint boundaries, not every trivial one-line-fix close.
 
 - **Scale the roster to the project's surface diversity** (small → 4–5 prompts; feature-rich → 8–10). Do NOT do literal one-agent-per-feature: past ~8 the marginal agent just re-confirms orientation, and per-feature prompts ("how do I use feature X") drift into artificial doc-existence checks that lose the discoverability realism that makes the audit valid. A handful of *genuinely different intents* beats exhaustive narrow probes.
 - **Completeness-critic (the coverage net).** After the roster, spawn ONE agent that — given the roster prompts — inventories the project's major surfaces (reads CLAUDE.md/STATUS/README) and reports which surfaces *no* prompt exercised; then a small targeted second round on the gaps. Coverage-of-everything without per-feature scripting.
@@ -198,22 +193,22 @@ Two distinct ways to deploy this audit — pick by stakes.
 #### Doc gap vs model noise — don't fix clear docs
 
 A broad sweep surfaces two different things; treat them differently.
-- **Doc gap (fix it):** the agent lands on wrong/incomplete info, OR *confabulates* an authoritative value because it isn't discoverable/inline (observed 2026-05-29: an agent invented sweep-scene names and a Ryujinx key format because the valid values lived in prose elsewhere, not inline in the example it copied). Fix by making the authoritative info **discoverable and inline** — valid-values as comments in the example a cold session copies; a troubleshooting-order entry; a bolded one-line takeaway — not merely by adding more prose somewhere else.
-- **Model noise (leave it):** a dumb model garbles a *summary* while the detail/conclusion it read from a *clear* doc is correct (observed 2026-05-29: Haiku mis-stated a multiplier in its preamble but the doc's table + bolded takeaway were right, and it cited them). Don't "fix" a correct, clear doc to chase model wobble — that's over-fitting to one weak run.
+- **Doc gap (fix it):** the agent lands on wrong/incomplete info, OR *confabulates* an authoritative value because it isn't discoverable/inline (observed: an agent invented config values and a key format because the valid values lived in prose elsewhere, not inline in the example it copied). Fix by making the authoritative info **discoverable and inline** — valid-values as comments in the example a cold session copies; a troubleshooting-order entry; a bolded one-line takeaway — not merely by adding more prose somewhere else.
+- **Model noise (leave it):** a dumb model garbles a *summary* while the detail/conclusion it read from a *clear* doc is correct (observed: Haiku mis-stated a multiplier in its preamble but the doc's table + bolded takeaway were right, and it cited them). Don't "fix" a correct, clear doc to chase model wobble — that's over-fitting to one weak run.
 
 **The broad sweep only earns its keep if you FIX the gaps it surfaces** — the real cost is the doc work, not the Haiku tokens. Budget for it.
 
 ### Why the minimal-but-nonzero scaffolding matters
 
-Subagents (`Agent` tool) are instruction-tuned to defer to the delegating agent — given a verbatim sloppy prompt with no framing, they default to asking for clarification regardless of how discoverable the project is (empirically: 0 tool uses across three Haiku subagents on three different sloppy prompts in a well-documented project). The "you are a new Claude Code chat" line reframes the subagent's mental model to match what a real fresh session does: investigate cwd, read CLAUDE.md if present, follow pointers. Validated 2026-05-17: the same three Haiku subagents that produced 0 tool uses with zero scaffolding produced 1, 5, and 19 tool uses with the minimal framing — and one of them executed a full feature change correctly from the prompt "the dms should be friendlier."
+Subagents (`Agent` tool) are instruction-tuned to defer to the delegating agent — given a verbatim sloppy prompt with no framing, they default to asking for clarification regardless of how discoverable the project is (empirically: 0 tool uses across three Haiku subagents on three different sloppy prompts in a well-documented project). The "you are a new Claude Code chat" line reframes the subagent's mental model to match what a real fresh session does: investigate cwd, read CLAUDE.md if present, follow pointers. Validated: the same three Haiku subagents that produced 0 tool uses with zero scaffolding produced 1, 5, and 19 tool uses with the minimal framing — and one of them executed a full feature change correctly from the prompt "the dms should be friendlier."
 
 **Failure mode to watch for:** if a minimal-scaffold agent still defaults to asking for clarification, the project lacks self-description at first contact. The fix is usually a top-level project CLAUDE.md (not just `subfolder/README.md` — at the *project root*) containing a one-paragraph "this is what this project is, and here's where the canonical docs live." Save-memory files at the project level also auto-load and reinforce standing protocols.
 
 **Project-level CLAUDE.md is the highest-leverage discoverability artifact.** Even one paragraph at the root telling future sessions what the project is and where to look next dramatically improves cold-start.
 
-**User's exact framing:** "I should be able to phrase my request very sloppily and it can still get established."
+**The bar:** a request phrased very sloppily should still get established.
 
-Applies to documentation hand-offs in any project — bot README rewrites, investigation-folder scaffolds, plan-file finalization, CLAUDE.md updates. For high-stakes hand-offs where extra rigor is warranted, you can also drive a real fresh Claude Code chat in the project's cwd (Haiku for strictness), type a verbatim sloppy prompt, and read its transcript via `mcp__ccd_session_mgmt__list_sessions` + `mcp__ccd_session_mgmt__search_session_transcripts`. The minimal-scaffold subagent protocol is the cheap default; the real-chat protocol is the belt-and-suspenders.
+Applies to documentation hand-offs in any project — bot README rewrites, investigation-folder scaffolds, plan-file finalization, CLAUDE.md updates. For high-stakes hand-offs where extra rigor is warranted, you can also drive a real fresh Claude Code chat in the project's cwd (Haiku for strictness), type a verbatim sloppy prompt, and read its transcript (in the Desktop app, session-management tools can list sessions and search their transcripts). The minimal-scaffold subagent protocol is the cheap default; the real-chat protocol is the belt-and-suspenders.
 
 ### Workaround: testing mid-session edits
 
@@ -239,9 +234,9 @@ This is functionally equivalent to the auto-load case for the change-in-question
 
 Caveat: this tests efficacy only. Discoverability testing still needs the bare minimal-scaffolding form (no doc pointers, no fed content) because fed content does the discoverability half for the agent. The two tests are complementary: discoverability proves "the agent finds the doc," efficacy proves "the doc moves the agent" — both matter, and together they cover the cold-start-quality question end-to-end.
 
-**The prepend workaround adds context — it can't subtract it, so removals/migrations need a different test.** If this session *removed* or *migrated* content out of CLAUDE.md (e.g. into a skill, leaving a pointer), every subagent still carries the OLD full text in its session-start cache: (1) a with-vs-baseline comparison is contaminated (both arms have the old content, baseline "passes" on cached knowledge); (2) prepending can't help — the problem is present-but-stale context, not missing context. Test cleanly with a process that reads current disk with no parent cache: a fresh `claude -p` invocation (e.g. `skill-creator`'s description optimizer spawns fresh `claude -p` processes) or a genuinely fresh chat. **`general-purpose` and `readonly-worker` subagents cannot validate a this-session removal — don't try. `Explore` CAN** (2026-08-25): `Explore` gets no auto-injected CLAUDE.md at all, so it has no stale copy to be contaminated by and must read the file from disk. Confirmed on a root-router split — every `Explore` probe opened `CLAUDE.md` as an explicit tool call, and the probes disagreed with each other in exactly the way a real cold reader would. Prepending the new text to an `Explore` probe is likewise a clean efficacy test for the same reason. Two caveats: `Explore` reads excerpts rather than whole files, and it UNDERSTATES discoverability, because a real chat gets CLAUDE.md auto-loaded for free while `Explore` only sees it if it chooses to read it — so a probe that never opens any doc is INCONCLUSIVE, not a fail. (Learned 2026-05-27: a skill-migration audit came back all-pass because every subagent still had the pre-migration CLAUDE.md cached — meaningless until re-run in fresh processes.)
+**The prepend workaround adds context — it can't subtract it, so removals/migrations need a different test.** If this session *removed* or *migrated* content out of CLAUDE.md (e.g. into a skill, leaving a pointer), every subagent still carries the OLD full text in its session-start cache: (1) a with-vs-baseline comparison is contaminated (both arms have the old content, baseline "passes" on cached knowledge); (2) prepending can't help — the problem is present-but-stale context, not missing context. Test cleanly with a process that reads current disk with no parent cache: a fresh `claude -p` invocation (e.g. `skill-creator`'s description optimizer spawns fresh `claude -p` processes) or a genuinely fresh chat. **`general-purpose` and custom-type subagents cannot validate a this-session removal — don't try. `Explore` CAN:** `Explore` gets no auto-injected CLAUDE.md at all, so it has no stale copy to be contaminated by and must read the file from disk. Confirmed on a root-router split — every `Explore` probe opened `CLAUDE.md` as an explicit tool call, and the probes disagreed with each other in exactly the way a real cold reader would. Prepending the new text to an `Explore` probe is likewise a clean efficacy test for the same reason. Two caveats: `Explore` reads excerpts rather than whole files, and it UNDERSTATES discoverability, because a real chat gets CLAUDE.md auto-loaded for free while `Explore` only sees it if it chooses to read it — so a probe that never opens any doc is INCONCLUSIVE, not a fail. (Learned the hard way: a skill-migration audit came back all-pass because every subagent still had the pre-migration CLAUDE.md cached — meaningless until re-run in fresh processes.)
 
-Validated 2026-05-28: a Haiku subagent given a sloppy prompt about granting AppData access without the new CLAUDE.md text in context referenced only `permissions.deny` / `permissions.allow` direct edits (0 tool uses, no disk read). The same prompt with the new text prepended as auto-load context correctly named `~/.claude/skills/deny-list-rebuild/gen_deny_list.py` and the regenerator workflow. Efficacy of the edit confirmed; the bare-prompt result reflected pre-edit cached context, not a docs failure.
+Validated: a Haiku subagent given a sloppy prompt about granting a folder access, without the new CLAUDE.md text in context, suggested only direct `permissions.deny` / `permissions.allow` edits (0 tool uses, no disk read). The same prompt with the new text prepended as auto-load context correctly named the project's deny-list generator script and its regenerate workflow. Efficacy of the edit confirmed; the bare-prompt result reflected pre-edit cached context, not a docs failure.
 
 ## Feedback (optional)
 

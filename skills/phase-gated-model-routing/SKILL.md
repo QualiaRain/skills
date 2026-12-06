@@ -24,7 +24,7 @@ Spend Fable's intelligence where it's uniquely valuable (planning, synthesis, mi
 - Effort caveat: `xhigh` exists at the API but may not be in the Desktop picker — only recommend effort levels the owner can actually click.
 
 ## The flow
-In a coordination/orchestrator chat, do NOT run §2–§5 inline — spawn a track chip that carries this flow and stay available (the orchestrator no-long-loops rule).
+In a coordination/orchestrator chat, do NOT run §2–§5 inline — spawn a track chip that carries this flow and stay available — a coordinating chat that disappears into a long loop stops answering everything else.
 
 **Scope limit:** §3 (delegate a batch) and §5's fresh-agent verifier need the Agent tool, available from a **top-level session or a track chip** but **not from inside an already-spawned subagent/workflow agent** (no nested agents in this harness). From within a subagent, fall back to inline execution + a script-based check (§5 first branch).
 
@@ -34,7 +34,7 @@ On Fable (low is usually enough for planning): clarify load-bearing assumptions,
 - recommended model + effort
 - a rough tool-call budget (powers the tripwires below)
 
-Writing it to a file matters: the downswapped model and the final verifier must not depend on chat history to know what success means. At wrap, fold anything durable into the project's real docs (HANDOFF.md etc.) and delete the plan file (clean-up-scratch rule).
+Writing it to a file matters: the downswapped model and the final verifier must not depend on chat history to know what success means. At wrap, fold anything durable into the project's real docs (HANDOFF.md etc.) and delete the plan file, so stale scratch plans don't mislead the next session.
 
 ### 2. Downswap early
 At the end of the opener — while the conversation is short and the swap is cheap — present the ask for the first execution phase. Defaults:
@@ -79,7 +79,7 @@ If the verifier finds problems: emit a new mini phase-plan with a model rec per 
 ### The question this answers
 
 "What is the *cheapest* model that **reliably** does this task?" — across a ladder of
-models ordered cheap→expensive (the canonical one is Haiku < Sonnet < Opus 4.8, but
+models ordered cheap→expensive (the usual one is Haiku < Sonnet < Opus, but
 any cost-ordered set works). The deliverable is a per-task verdict: the cheapest model
 that clears the reliability bar, plus the tasks where *no* model does.
 
@@ -123,8 +123,7 @@ answer is known" logic recursively, at the trial level. It trades wall-clock par
 for token cost — the right trade when the goal is the cheapest possible run, and "more
 trials survived without a fail" is exactly what earns the higher confidence.
 
-Sketch of the control flow (real one lives in
-`eval-sandbox/model-escalation-eval/eval.workflow.js`):
+Sketch of the control flow:
 
 ```js
 const LADDER = ['haiku', 'sonnet', 'opus']        // cheap → expensive
@@ -150,7 +149,7 @@ sequential, because that's where the early-exit savings live.)
 
 ### Keep the judge cheap — it's the dominant cost
 
-The **strong-model judge is the most expensive part of the eval** (observed on the sandbox run: Opus grading dwarfed solver spend), so save on the *number* of judge calls, not the judge's strength. Main lever: the sequential early-exit loop above — a model that's going to fail gets graded ~once instead of K times. Secondary lever: if several verdicts must happen together, batch them into one judge call with structured per-candidate output.
+The **strong-model judge is the most expensive part of the eval** (observed on one 8-task run: Opus grading dwarfed solver spend), so save on the *number* of judge calls, not the judge's strength. Main lever: the sequential early-exit loop above — a model that's going to fail gets graded ~once instead of K times. Secondary lever: if several verdicts must happen together, batch them into one judge call with structured per-candidate output.
 
 Do **not** economize by swapping the judge down to a weak model — the verdict is what the user acts on, and a wrong "Haiku is sufficient" is the costliest error this eval can make.
 
@@ -197,14 +196,13 @@ than no eval.
 
 ### Worked reference
 
-A complete, runnable instance — 8 real bugs, the cascade workflow, the leak-proof fixture
-split, the Opus judge — lives in this machine's eval sandbox at
-`~/Claude/eval-sandbox/model-escalation-eval/`
-(`README.md` for the method, `eval.workflow.js` for the cascade). Read it when you need a
-concrete template to adapt rather than building from this sketch.
+The method above was validated on 8 real bugs (each with its fix commit as the answer key),
+the cascade workflow sketched above, a leak-proof solver/grader fixture split, and an Opus
+judge. To build your own, start from the sketch and the step list: the fixtures and the
+answer key are the real work; the workflow itself is ~100 lines.
 
 ## Exceptions — never downswap these
-Per the global "spend intelligence in proportion to blast surface" rule, these always run at max intelligence however mechanical they look: **self-modification** (CLAUDE.md, skills, hooks, settings, deny list), **security-relevant changes**, and anything whose failure is expensive to unwind (wide refactors, until verified). The Ferrari always drives these.
+Spend intelligence in proportion to blast surface: these always run at max intelligence however mechanical they look: **self-modification** (CLAUDE.md, skills, hooks, settings, deny list), **security-relevant changes**, and anything whose failure is expensive to unwind (wide refactors, until verified). The Ferrari always drives these.
 
 ## Quick self-check before any phase transition
 1. Is the next phase's difficulty different from the current one? If not, don't ask — continue.

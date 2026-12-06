@@ -12,9 +12,9 @@ Pairs with, does not replace:
 
 ## Reactive entry: a skill mis-guided you mid-task
 
-The standing global rule "A skill that mis-guides you gets hardened" routes here. If a skill steered you wrong during real work -- a misleading step, a wrong default, a missing branch -- that incident IS your failing trace; you don't need to manufacture one. Repair it with two constraints from that rule:
+A skill that mis-guides you gets hardened. If a skill steered you wrong during real work -- a misleading step, a wrong default, a missing branch -- that incident IS your failing trace; you don't need to manufacture one. Repair it with two constraints:
 - **Structural fix, not a landmine catalogue.** Correct the structural defect (misleading step / wrong default / missing branch / vague success word) so the skill stays LEAN. Do NOT append "watch out for X / also beware Y" entries until the body becomes a junk drawer -- that taxes every future load and buries the load-bearing steps. The landmine that prompted the fix goes in the **commit message** (`git log -- skills/<name>/` is its record -- records over forecasts), not the skill body. A genuinely recurring, structurally-illuminating failure may earn ONE line in the existing `Worked example (provenance)` section below -- never a new running list. **But if the only correct fix truly is a warning at a decision point** (not a rewrite), add it as an imperative directive per `llm-legible-project-docs` -- that IS structural; the catalogue ban is on *running lists of past landmines*, not on a single load-bearing warning the procedure needs.
-- **Don't derail the current task.** Finish the user's immediate need first (with the corrected understanding); run the test on an Agent subagent (the hardening loop is Agent-tool-based, `model: "haiku"`). Applying the fix globally is self-modification -- the blast-surface rule (global CLAUDE.md) governs review depth.
+- **Don't derail the current task.** Finish the user's immediate need first (with the corrected understanding); run the test on an Agent subagent (the hardening loop is Agent-tool-based, `model: "haiku"`). Applying the fix globally is self-modification -- high blast surface, so it gets an independent review and the owner's go before it lands.
 
 Then run **The loop** below to verify the fix on a fresh weak subagent. If this skill's output is NOT cheaply checkable (subjective / prose -- see Scope), the weak-model test doesn't apply: make the structural fix, get an independent adversarial review, and surface the diff instead.
 
@@ -26,7 +26,7 @@ ONLY when the skill's correct output is **cheaply checkable** -- you can derive 
 
 1. **Pick a testable target + a concrete task** with an observable outcome a single subagent can attempt in one turn.
 2. **Establish cheap ground truth FIRST.** Before running anything, derive the answer key the cheap way (grep counts, file lists, expected structure). Without it you cannot catch hallucinated coverage or fabricated numbers. If you cannot cheaply derive ground truth, this loop does not fit (see Scope).
-3. **Run the skill blind with a weak subagent.** Spawn an Agent with `model: "haiku"`. Give it the skill (have it READ the skill file by absolute path -- faithful and cheap -- or inline the body), the target path, and the task. Do NOT give it the answer (no expected findings, no counts). This reproduces the real cold start; front-loading the answer inflates the result and hides the gap. Scope it READ-ONLY for audits and bake in machine hard rules (on this machine: "C: only, NEVER touch D:").
+3. **Run the skill blind with a weak subagent.** Spawn an Agent with `model: "haiku"`. Give it the skill (have it READ the skill file by absolute path -- faithful and cheap -- or inline the body), the target path, and the task. Do NOT give it the answer (no expected findings, no counts). This reproduces the real cold start; front-loading the answer inflates the result and hides the gap. Scope it READ-ONLY for audits and bake in any hard rules of your machine (e.g. a folder or drive it must never touch).
 4. **Observe HOW it executed, using the non-forgeable signal first.** Each Agent result returns the subagent's final text PLUS a usage block: `tool_uses`, `subagent_tokens`, `duration_ms`. `tool_uses` is **non-forgeable** -- 0 or a handful of tool uses means it did not actually read the code, no matter what its report claims; treat it as the primary honesty check. You do NOT get a per-file trace, so ALSO require a final `## How I worked` section (files/globs opened, search total, opened-and-read vs inferred, fraction covered) for detail -- but that prose is **forgeable**, so trust `tool_uses` over it when they disagree. Grade the output against your ground truth.
 5. **Diagnose: every failure is a candidate skill fix.** Classify what went wrong (scope ignored, counts fabricated, coverage over-claimed, steps skipped, format violated, hallucinated-instead-of-read, false positives on intentional patterns). Each is usually an *ambiguity the weak model filled badly* -- a place the skill under-specifies.
 6. **Fix the skill -- map each edit to an observed failure.** Do not speculatively rewrite -- a STRUCTURAL fix, not an accreting warning (see Reactive entry). Turn load-bearing guidance into imperative directives at the decision point (see `llm-legible-project-docs`): name the boundary, mandate the safe step, state the stakes. **Operationally define vague success words** ("audited", "complete", "checked") as concrete checkable actions, or the weak model satisfies the letter while violating the spirit. Show the `git diff`.
@@ -39,7 +39,7 @@ ONLY when the skill's correct output is **cheaply checkable** -- you can derive 
 You are <doing the skill's task> by following a SKILL specification.
 STEP 1 - Read and follow this skill file exactly: <ABS PATH to SKILL.md>
 STEP 2 - Perform its task against: <ABS PATH to target>, with NO focus argument (full default scope).
-SAFETY: target is on C:. Only read under that path. NEVER read/list/touch any D:\ path.
+SAFETY: Only read under the target path. NEVER read/list/touch <any path you must keep off-limits>.
 Work from the real files on disk; do not guess. Produce output EXACTLY in the skill's reporting format.
 After your report, append "## How I worked": (a) exact files/globs opened; (b) did you enumerate
 with a search tool first and the raw total it returned; (c) for each item you marked OK, did you OPEN
@@ -63,7 +63,7 @@ Haiku subagents ran ~75-110k subagent tokens each in the worked example. Budget 
 
 ## Worked example (provenance)
 
-Target: `check-paths` (a fork of an upstream project; audits `from_pretrained`/`from_single_file` cache_dir routing). 2026-06-15, Haiku via the Agent tool.
+Target: a path-audit skill (checks that every model-loading call in a codebase routes its cache directory correctly). Haiku via the Agent tool.
 - **Baseline:** ignored scope (flagged out-of-scope files "critical"), fabricated counts ("~200+"), skipped 61/63 `pipelines/` files, claimed "95%+ follows policy" having sampled ~60%.
 - **Iter 1:** scope → imperative boundary with named tempters; enumeration-first with an exact grep denominator; truthful `Coverage: X of N`. Re-test: scope respected, exact counts, no false positives — but some runs narrowed `pipelines/**` and called the rest "out of scope" to fake 100%.
 - **Iter 2:** glob is recursive (subdirs IN scope); deferred-in-scope is `X < N`, never "out of scope". Re-test x2: loophole closed — but both equated "grepped all N" with "audited all N".
@@ -125,10 +125,16 @@ JSON summary. A query "fired" if it triggered in ≥ half the runs (majority of 
 
 **Smoke-test first**: run one obvious should-trigger and one obvious should-NOT with `--only-id N`
 (1-based) before spending the full set. If an obvious trigger reads 0, something's off (wrong
-`--skill-name`, skill not installed, model id wrong) — fix before the full run.
+`--skill-name`, skill not installed, model id wrong) — fix before the full run. The probe finds
+`claude` on PATH (on Windows that includes npm's `claude.cmd` shim); if it reports it can't find the
+executable, fix PATH. If probes fail with an auth error, run `claude /login` in a terminal.
 
-**Model fidelity vs cost**: use the model id that powers the user's real sessions (e.g.
-`claude-opus-4-8`) for a faithful result; each probe is short because it's killed at the first
+**Start small — a full trigger eval is many sessions.** 20 queries × `--runs 3` is ~60 `claude -p`
+sessions per eval, and every description edit means another eval. Smoke-test, then run a subset,
+then the full set.
+
+**Model fidelity vs cost**: use the model id that powers the user's real sessions (your
+session's model id) for a faithful result; each probe is short because it's killed at the first
 decision (~a few k tokens). A cheaper model is fine for clear-cut cases if cost matters — note the
 caveat that triggering can be model-dependent.
 
@@ -149,12 +155,12 @@ along "how do I set up X" (fires) vs "just do X / what's the difference" (doesn'
 act-first behavior, not a description gap** — before "fixing" the description, capture one miss's full
 `claude -p` output and check whether it references/applies the skill. It is also **model-dependent**:
 on Sonnet, headless `claude -p` surfaces almost no consults (recall reads ≈ 0); Opus consults far more
-readily — use the user's real session model and treat recall as a floor, not the true rate. (2026-06-14:
+readily — use the user's real session model and treat recall as a floor, not the true rate. (Observed:
 loop-engineering scored 10/10 precision but 3/10 recall on Opus; a captured "miss" showed Claude citing
 loop-engineering and "setting up the loop" immediately after a Glob — i.e. applied, not ignored.)
 
 ### Provenance
-Built + validated 2026-06-04 testing a bridge-content skill: the stock harness reported a bogus 10/20 (all-pass/all-fail signature); this shim reported a true 19/20 (lone "miss" a defensible borderline).
+Built + validated testing a real skill: the stock harness reported a bogus 10/20 (all-pass/all-fail signature); this shim reported a true 19/20 (lone "miss" a defensible borderline).
 
 ## Editing the skill is self-modification
 

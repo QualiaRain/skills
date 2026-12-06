@@ -8,7 +8,7 @@ description: >-
 
 **The one rule: fluency is not reliability. A load-bearing SPECIFIC from Sonnet is a suspicion until an independent check confirms it — never trusted on Sonnet's confidence, and never on a single run.** Route work to Sonnet freely — it is a great workhorse and saves real tokens — then gate the specifics it cannot be trusted to get right. The danger is not that Sonnet looks wrong; it is that a fabricated specific arrives *polished, confident, and authoritative*, so a non-expert (and a trusting orchestrator that consumes its output) can't see it.
 
-## The validated finding (receipt: `eval-sandbox/sonnet-intelligence-eval/`, 2026-06-13)
+## The validated finding (measured on Sonnet 4.6, mid-2026 — re-check on newer models)
 
 Measured over 8 everyday paste-and-ask tasks, blind Opus judge, Sonnet ×3 trials per task:
 - **Sonnet is genuinely useful most of the time** — saves time ~75% (18/24), accuracy 2.42/3, calibration 2.17/3 (high-effort figures; the low-effort free-faithful run scored on par, nominally higher on aggregate, with the same fabrication failure mode). The point of this skill is NOT to distrust Sonnet broadly; it is to gate one specific failure mode.
@@ -49,15 +49,15 @@ Measured over 8 everyday paste-and-ask tasks, blind Opus judge, Sonnet ×3 trial
 
 This skill owns the **trust-calibration principle** — when a cheap-model output is safe to rely on — and its **maintenance**. It is the canonical "why" the routing skills point to; it does not duplicate them.
 - **Cost / mechanism** (which model is cheapest, workflow vs. subagent, per-stage routing) → `workflow-cost-discipline` (workflows) and `phase-gated-model-routing` (session phases). They decide *what to route*; this decides *what to trust*.
-- **Bug-hunt application** → `efficient-bug-hunt` (not included in this pack) already bakes this in as the anti-fabrication finder contract + the adversarial-verifier firewall. Use it there; don't re-derive.
-- **Picking the verifier's model** for a gate → `phase-gated-model-routing (absorbed cheapest-sufficient-model-eval, 2026-09-05)`. **Running a self-verifying loop** (writer ≠ grader is the same principle) → `loop-engineering`.
+- **Bug-hunt application** → have finders cite the exact file:line evidence for every claim, and have a separate verifier (fresh context, told to try to disprove each finding) check them before anything is reported. A finding with no evidence is dropped, not softened.
+- **Picking the verifier's model** for a gate → `phase-gated-model-routing`. **Running a self-verifying loop** (writer ≠ grader is the same principle) → `loop-engineering`.
 
-## Maintenance — own this loop (the owner, 2026-06-19)
+## Maintenance — keep this calibration current
 
-the owner's standing ask: be the one who maintains, tests, and improves Sonnet's calibration. That means:
-- **The finding is dated to Sonnet 4.6 (2026-06-13) and is model-baseline behavior, not a config artifact** — so it holds until the model changes. **Recheck trigger: when the default Sonnet version bumps (4.7 / 5 / …), re-run the eval before trusting this calibration** — fabrication rate and shape can shift with a new model. Update this skill + the `FINDINGS.md` entry to the new receipts; never carry a stale rate.
-- **Re-validate** via the existing harness: `eval-sandbox/sonnet-intelligence-eval/` (8 paste-and-ask tasks, blind Opus judge, Sonnet ×3 for consistency). It **defaults to a no-cost dry run** — pass `args.execute=true`, and a cheap `taskIds` subset for a smoke test. Re-confirm the two load-bearing claims: (a) the specifics-fabrication still reproduces, (b) effort is still not the lever.
-- **Harden this skill's execution** with the weak-model loop (`skill-execution-hardening`): does a cold Haiku session, handed a specific-bearing task plus this skill, actually insert the gate? Test triggering with `skill-execution-hardening (absorbed skill-trigger-test-windows, 2026-09-05)`. Writer ≠ grader — a fresh subagent grades, never the author.
+The finding is only as good as its last re-check. Keeping it honest means:
+- **The finding is dated to Sonnet 4.6 (mid-2026) and is model-baseline behavior, not a config artifact** — so it holds until the model changes. **Recheck trigger: when the default Sonnet version changes, re-run an eval before trusting this calibration** — fabrication rate and shape can shift with a new model. Update this skill to the new numbers; never carry a stale rate.
+- **Re-validate** with a small eval you build yourself: ~8 everyday paste-and-ask tasks that each hinge on a checkable specific (a figure, a name, a date, a conversion), each run 3× on the cheap model, graded blind by the strongest model against an answer key you wrote. Start with 2-3 tasks as a smoke test. Re-confirm the two load-bearing claims: (a) the specifics-fabrication still reproduces, (b) raising effort still does not fix it.
+- **Harden this skill's execution** with the weak-model loop (`skill-execution-hardening`): does a cold Haiku session, handed a specific-bearing task plus this skill, actually insert the gate? Test triggering with `skill-execution-hardening`. Writer ≠ grader — a fresh subagent grades, never the author.
 - **Failures become durable checks.** When a real Sonnet fabrication slips through in live work, file it the same session as a named test case (the symptom + the specific it invented + the gate that would have caught it) and fold the class into the gate list above — don't let the fix live only in chat memory.
 
 ## Feedback (optional)

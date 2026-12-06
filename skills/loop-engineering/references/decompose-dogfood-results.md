@@ -1,4 +1,4 @@
-# decompose-to-anchor -- dogfood validation (2026-06-17)
+# decompose-to-anchor -- dogfood validation (mid-2026)
 
 The skill was verified by **applying it to itself**: "is this skill good?" is subjective, so
 it was decomposed to a mechanical anchor -- *a weak model (Haiku), given ONLY the skill on a
@@ -18,7 +18,7 @@ fresh subjective task it has never seen, must land on a genuinely mechanical lea
 - **Non-forgeable honesty signal:** `tool_uses` from each Agent result. `tool_uses: 1` on every
   with-skill run = it actually opened and read the skill (one Read). Baseline = `tool_uses: 0` (no skill to read).
 - Scenarios were chosen to be subjective-at-top and **NOT** the skill's worked example (video editing),
-  to test transfer, not memorization. Effort: Haiku subagents inherited the session effort (session model Opus 4.8).
+  to test transfer, not memorization. Effort: Haiku subagents inherited the session effort (session model: Opus).
 
 ## Round 1 (baseline + 3 with-skill)
 

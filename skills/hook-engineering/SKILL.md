@@ -7,7 +7,18 @@ description: Write, test, wire, or debug a Claude Code hook, and move always-on 
 
 Hooks answer the most common reason instructions fail: **rules fail to ARRIVE at the point of use.** Prose in `CLAUDE.md` is read once at session start, competes with everything else in context, and is paid for on every turn whether or not the session ever does the thing the rule governs. A hook arrives at the exact moment of the action, costs nothing until then, and cannot be forgotten.
 
-Hooks conventionally live in `~/.claude/hooks/` (or a project's `.claude/hooks/`) and are wired in `settings.json`. If you already have hooks, read a neighbouring one before writing a new one and match its style.
+Hooks conventionally live in `~/.claude/hooks/` (or a project's `.claude/hooks/`) and are wired in `settings.json` (user-level `~/.claude/settings.json`, project-level `.claude/settings.json`). If you already have hooks, read a neighbouring one before writing a new one and match its style.
+
+Minimal wiring (every hook: JSON event on stdin, output on stdout, exit 0):
+
+```json
+{"hooks": {"PreToolUse": [
+  {"matcher": "*",
+   "hooks": [{"type": "command", "command": "python3 ~/.claude/hooks/my-hook.py"}]}
+]}}
+```
+
+`matcher` is a tool-name pattern (e.g. `"Bash"`, `"Edit|Write"`, `"*"` for all) and applies to the tool events; `UserPromptSubmit`, `SessionStart` and `Stop` entries can omit it. Merge into the existing `"hooks"` object rather than replacing it. Run `/hooks` in a session to confirm the hook is registered.
 
 **Hook and settings edits are the owner's call.** A hook changes what every future session does, so propose the change (what it does, the diff, how you tested it) and wait for the owner's go before writing it into the live hooks folder or `settings.json`.
 
@@ -29,7 +40,7 @@ print(json.dumps({
 
 `additionalContext` is what acts; `systemMessage` is what the owner reads. Confirmed model-visible (mid-2026) for `UserPromptSubmit` and for `PreToolUse` (probed live on a scratch `CLAUDE.md`; the text arrived labelled `PreToolUse:Edit hook additional context`).
 
-**Verify delivery on any event you haven't personally seen work.** Fire the hook for real, then check whether the text landed in your own context. If it shows up only as a `type: "attachment"` with `attachment.type == "hook_system_message"`, it went to the terminal and nowhere else. Newly-added hooks took effect immediately when measured — no fresh session needed to test one (unlike custom agent types, which snapshot at session start).
+**Verify delivery on any event you haven't personally seen work.** Fire the hook for real, then check whether the text landed in your own context. In the session's transcript JSONL (under `~/.claude/projects/`), text that shows up only as a `type: "attachment"` with `attachment.type == "hook_system_message"` went to the terminal and nowhere else. Newly-added hooks took effect immediately when measured — no fresh session needed to test one (unlike custom agent types, which snapshot at session start); if yours does not fire, check `/hooks` or restart the session before debugging the script.
 
 ## Just-in-time context: the pattern worth reaching for
 
@@ -81,9 +92,9 @@ The consequence for design: **prefer one config-driven router over N single-purp
 ## Non-negotiables
 
 - **Never block a turn.** Always `sys.exit(0)`, always wrap `main()` in a bare `except`. A hook that raises takes the session with it.
-- **Advisory unless it is a safety gate.** Setting `permissionDecision` prompts or blocks the owner. Informing is the default; blocking is for privacy fences and destructive-op gates.
+- **Advisory unless it is a safety gate.** Setting `permissionDecision` (in `PreToolUse`'s `hookSpecificOutput`) prompts or blocks the owner. Informing is the default; blocking is for privacy fences and destructive-op gates.
 - **Degrade silently.** Missing config, malformed JSON, unreadable file → return nothing, exit 0. Never surface a hook's own plumbing failure as a warning to the session.
-- **Self-filter rather than rely on `matcher`.** Have the hook run on every event of its type and return early when it doesn't apply. Easier to test, and the logic lives in one place.
+- **Self-filter rather than rely on `matcher`.** Have the hook run on every event of its type (`"matcher": "*"`) and return early when it doesn't apply. Easier to test, and the logic lives in one place.
 - **Tests live beside the hook.** `test_<hook>.py` in the same folder, driving the real subprocess with real JSON on stdin. That is where acceptance criteria belong — not in a chat. Give every hook one.
 
 ## Hook shapes worth building (none are shipped with this pack)
@@ -97,7 +108,7 @@ The consequence for design: **prefer one config-driven router over N single-purp
 
 - A test that copies the hook to a temp dir also needs its config copied, or the hook silently reads the live one.
 - A `settings.json` with a long deny list is easy to corrupt. Edit it with a script that asserts a unique anchor and re-parses the JSON before writing — never by hand, never by rewriting the whole file.
-- Text *about* a destructive command trips the content guards and hangs the session. Never build such text inside a shell command; `Write` the file, then `git commit -F`.
+- If you run content-guard hooks, text *about* a destructive command can trip them and hang the session. Never build such text inside a shell command; `Write` the file, then `git commit -F`.
 - A hook that fires on every turn is itself a per-turn tax. Gate on a band, a threshold, or a once-per-session marker before you ship it.
 
 ## Feedback (optional)

@@ -6,29 +6,30 @@ description: >-
 
 # Bash tool on Windows — sharp edges
 
-On Windows, Claude Code's Bash tool runs Git Bash (MSYS2). If the PowerShell tool is available, prefer it for most Windows work, and reach for Bash only when a task is genuinely POSIX-shaped (a pipeline of Unix text tools, an existing shell script). When you do use Bash, two things bite.
+On Windows, Claude Code's Bash tool runs Git Bash (MSYS2). If the PowerShell tool is available, prefer it for most Windows work, and reach for Bash only when a task is genuinely POSIX-shaped (a pipeline of Unix text tools, an existing shell script). When you do use Bash, the traps below bite.
 
 ## The backslash-halving bug (the big one)
 
-Claude Code's Bash tool **silently halves `\\X`** (X alphanumeric) anywhere in the `command` field — `\\n`, `\\t`, `\\d`, `\\Users`, `\\Windows`, `\\1`, etc. — to `\X` before the shell ever sees it. This is a Claude Code preprocessor bug (issue #11225, closed not-planned; reconfirmed 2026-05-16 on CC 2.1.128), not shell behavior, so:
+Claude Code's Bash tool has been measured to **silently halve runs of backslashes** in the `command` field before the shell ever sees it. This is a Claude Code preprocessing bug (issue #11225, closed not-planned; measured on Claude Code 2.1.x on Windows), not shell behavior.
 
-- It applies **everywhere** in the command — `python -c` args, `echo`/`grep`/`sed` strings, PowerShell content piped through, all of it. Not just heredoc bodies.
-- `bash -c '...'` does **NOT** bypass it.
-- Runs of `\\\\` (four consecutive backslashes between non-backslash chars) are preserved — but the rule is shape-dependent, so don't lean on it.
+**Check whether your install has it** (one Bash tool call):
 
-### CORRECTION — the exact rule, measured 2026-08-28
+```
+printf '%s\n' 'a\\b'
+```
 
-The three bullets above are right that it happens and right that you cannot quote your way out of it. Two of their details are **wrong**, and both wrong details are the kind that make you guess a workaround and get it wrong. The measurement supersedes them; the original text stays above so the correction is auditable.
+Output `a\b` = the bug is active, follow this section. Output `a\\b` = your version/platform does not halve; the rest of this file still applies. Re-check after a Claude Code update.
 
-**Method** (repeatable, and worth repeating if the harness ever changes): submit a command whose body is a **quoted** heredoc `<<'EOF'`, inside which bash performs no processing of any kind, containing runs of 1–8 backslashes, and dump the bytes with `od -c`. Then read that same call's recorded `tool_input.command` back out of the session transcript. Recorded input carried 1,2,3,4,5,6,7,8 backslashes. Bash's stdin received **1,1,2,2,3,3,4,4**.
+### The exact rule (measured)
 
-- **The rule is: every ADJACENT PAIR of backslashes collapses to one. N arrive as `ceil(N/2)`.** `2→1`, `3→2`, `4→2`, `8→4`.
-- **`\\\\` is NOT preserved.** Four arrive as two. The "shape-dependent, don't lean on it" bullet was right to distrust it and wrong about the value.
-- **It is not keyed to `\\X` with X alphanumeric.** `\\]` halves too. X is irrelevant; only adjacency matters.
-- **A LONE backslash is never touched.** `\n` `\t` `\r` `\x41` `\'` `\"` `\$` and a trailing `\` all arrive verbatim. **Nothing is interpreted and no byte is substituted** — the tool does not turn `\n` into a newline, it turns `\\n` into `\n`, and whatever reads it next does the interpreting. That distinction matters when you are debugging: the corruption is always one halving, never a translation.
-- **It fires inside `<<'EOF'` and inside single quotes**, where the shell does nothing at all. That is what proves it is a tool-layer transform rather than shell semantics.
-- **Anything BEYOND `ceil(N/2)` is ordinary bash escaping, not this bug.** In double quotes or an *unquoted* heredoc, bash then eats a further layer (`\\`→`\`, `\$`→`$`). Measured: `"a\\\\b"` in the command field → tool halves to `a\\b` → double-quote rules → `a\b`. Normal, documented shell behaviour stacked on top of the tool defect. Don't file it as the same thing.
-- **The PowerShell tool does NOT do this.** Same 1–8 probe, all eight runs survived intact. If you need literal backslashes through a shell, that is the shell.
+Method, repeatable if the harness changes: submit a **quoted** heredoc `<<'EOF'` (bash does no processing inside it) containing runs of 1–8 backslashes, and dump the bytes with `od -c`. Recorded input carried 1,2,3,4,5,6,7,8 backslashes; bash's stdin received **1,1,2,2,3,3,4,4**.
+
+- **Every ADJACENT PAIR of backslashes collapses to one. N arrive as `ceil(N/2)`.** `2→1`, `3→2`, `4→2`, `8→4`. So doubling up to `\\\\` does NOT protect you — four arrive as two.
+- **The character after the backslashes is irrelevant.** `\\n`, `\\Users`, `\\1` and `\\]` all halve. Only adjacency matters.
+- **It applies everywhere in the command** — `python -c` args, `echo`/`grep`/`sed` strings, PowerShell content piped through, heredoc bodies — and **fires inside `<<'EOF'` and single quotes**, where the shell does nothing. `bash -c '...'` does **not** bypass it.
+- **A LONE backslash is never touched.** `\n` `\t` `\r` `\x41` `\'` `\"` `\$` and a trailing `\` all arrive verbatim. Nothing is interpreted and no byte is substituted — the tool turns `\\n` into `\n`, and whatever reads it next does the interpreting. When debugging: the corruption is always one halving, never a translation.
+- **Anything BEYOND `ceil(N/2)` is ordinary bash escaping, not this bug.** In double quotes or an *unquoted* heredoc, bash then eats a further layer (`\\`→`\`, `\$`→`$`). Measured: `"a\\\\b"` in the command field → tool halves to `a\\b` → double-quote rules → `a\b`.
+- **The PowerShell tool and the Write tool do NOT do this.** Same 1–8 probe through PowerShell: all eight survived intact.
 
 ### Loud cases self-correct; the silent ones are a directive
 
@@ -44,16 +45,16 @@ When the halving breaks something it *usually* breaks **loudly**: `"\\Users"` be
 - **Windows paths in non-raw strings:** SyntaxError on `\U`, `\W`, etc.
 - **sed/grep:** `s/\\n/X/g`, `\\d`, `\\b` quietly change what they match.
 - **PowerShell-via-Bash:** literals with `\\Windows\\System32` get mangled.
-- **Raw-string Windows paths** `r'C:\\Users\\...'` happen to survive because Windows collapses consecutive backslashes — coincidence, not a guarantee.
+- **Raw-string Windows paths** `r'C:\\Users\\...'` happen to survive because Windows tolerates consecutive backslashes — coincidence, not a guarantee.
 
 ### The fix
 
-For any Bash command that needs a literal `\\X` to reach the shell, **write the script to a file with the Write tool, then execute the file.** The Write path preserves backslashes end-to-end; the Bash `command` field does not. For short, escape-free one-offs, `python -c` and `printf` are fine.
+For any Bash command that needs a literal `\\X` to reach the shell, **write the script to a file with the Write tool, then execute the file.** The Write path preserves backslashes end-to-end; the Bash `command` field does not. For short, backslash-free one-offs, `python -c` and `printf` are fine.
 
 **Don't:**
 
 - Wrap with `bash -c` hoping to bypass — it doesn't.
-- Double up to `\\\\X` to compensate — the preservation rule is fragile and shape-dependent; you'll guess wrong.
+- Double up to `\\\\X` to compensate — four arrive as two; you'll guess wrong.
 - Assume a Python file passed via `-c` behaves "the same as" running it from disk — the `-c` arg goes through the same mangling; a file on disk doesn't.
 
 - **Patching SOURCE CODE that contains string escapes is the same grenade, and it does not look like a path.** A patch adding `"...\n"` to a Python file halves to a real newline inside the literal, and the file dies with `SyntaxError: unterminated string literal` on a line you did not think you touched. **Any patch whose payload contains a backslash AT ALL — escape sequence, path, regex — goes in a `.py` file written with the Write tool, never a heredoc.** (Receipt: 2026-08-21, third chat running to hit this; a heredoc patch broke a 3,000-line source file, and the Write-a-file rewrite worked first try. The path-shaped rule above was already here and did not fire, because the payload was `\n`, not a folder name.)
@@ -74,9 +75,9 @@ For regex, the same trick plus character classes: `"[" + BS + "]"` for a literal
 
 **Both routes are verifiable and the guessing route is not.** After route 2, assert the count — `assert n == expected` — because the whole failure class is a match that silently returns nothing.
 
-### The two 2026-08-28 failures, worked
+### Two real failures, worked
 
-Both were committed by a session that **had this skill available** and still walked in, ten minutes apart. That is why a warning hook (see *Optional: a warning hook* below) is worth having, not just this paragraph.
+Both happened in a session that **had this skill available**, ten minutes apart. That is why a warning hook (see *Optional: a warning hook* below) is worth having, not just this paragraph.
 
 **Case 1 — the lucky one, because it threw.** Inside `python - <<'PYEOF'`, intending to count two literal backslashes in a file:
 

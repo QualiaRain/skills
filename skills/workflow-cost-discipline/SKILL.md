@@ -32,7 +32,7 @@ The cascade above picks between the two you launch yourself; this is the full se
 
 - **Dynamic WORKFLOW** (`Workflow` tool) — fans out subagents and returns synthesized results here automatically. **Non-blocking:** returns a task id at once, runs in the background, fires a `<task-notification>` on completion, so you stay available to the owner. Use only when the first gate clears.
 - **Background subagent** (`Agent`, `run_in_background: true`) — same async auto-notify for one delegated job, or a small parallel fan-out you read and synthesize yourself. Works in auto mode; **its final text IS the result**, so no shared file is needed for anything you can spawn this way. Default workhorse — use it instead of asking the owner to open a chat tab themselves.
-- **`spawn_task` CHIP** (`mcp__ccd_session__spawn_task`) — a SEPARATE session behind a chip the owner clicks, with **no memory of this chat**: the prompt must be fully self-contained. Reports back only via a shared file.
+- **`spawn_task` CHIP** (`mcp__ccd_session__spawn_task`, Claude Desktop app only) — a SEPARATE session behind a chip the owner clicks, with **no memory of this chat**: the prompt must be fully self-contained. Reports back only via a shared file.
 - **Scheduled task** (`notifyOnCompletion: true`) — recurring or deferred work; every run is fresh and self-contained, and notifies this session on completion.
 - **A genuinely separate project chat** the owner runs themselves — reports back only via a shared file.
 

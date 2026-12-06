@@ -5,7 +5,7 @@ description: "Get the text of a YouTube video - yt-dlp caption download in secon
 
 # YouTube transcript via captions
 
-Captions beat local transcription for YouTube sources: a ~75 KB download vs. a media download plus a Whisper run.
+Captions beat local transcription for YouTube sources: a ~75 KB download vs. a media download plus a Whisper run. Needs `yt-dlp` on PATH (`yt-dlp --version`; install with `pip install -U yt-dlp` if missing, after asking).
 
 ## Steps
 
@@ -15,11 +15,13 @@ Captions beat local transcription for YouTube sources: a ~75 KB download vs. a m
 yt-dlp "ytsearch5:SEARCH TERMS" --print "%(id)s | %(title)s | %(channel)s | %(duration)s | %(view_count)s" --no-download
 ```
 
-2. Download captions only (into the session scratchpad):
+2. Download captions only (into the session scratchpad; `OUTNAME` is any base name you pick):
 
 ```
 yt-dlp --skip-download --write-subs --write-auto-subs --sub-langs "en.*" --sub-format vtt -o "OUTNAME" "https://www.youtube.com/watch?v=VIDEO_ID"
 ```
+
+   Done when at least one `OUTNAME.*.vtt` file exists. Several can appear (`OUTNAME.en.vtt`, `OUTNAME.en-orig.vtt`, `OUTNAME.en-US.vtt`); prefer `OUTNAME.en.vtt`, else use whichever exists, and put that name in the scripts below. No `.vtt` at all = no English captions: go to the fallback.
 
 3. Strip VTT markup to plain text (handles rolling auto-captions, which repeat each line — the consecutive-dedup is load-bearing):
 
@@ -124,7 +126,7 @@ summary. Present the summary plus the path to the full transcript.
 
 ## Landmines
 
-- yt-dlp prints a loud "No supported JavaScript runtime" deprecation WARNING — ignorable, captions still download fine (observed 2026-07-08, yt-dlp 2026.06.09).
+- yt-dlp prints a loud "No supported JavaScript runtime" deprecation WARNING — ignorable, captions still download fine (seen on yt-dlp 2026.06.09).
 - Official channels retitle uploads (e.g. a channel that prefixes "Article:"); a mirror/response video's duration can confirm which upload is canonical.
 - `OUTNAME.en.vtt` (manual or best) and `OUTNAME.en-orig.vtt` (auto) may both appear; prefer `en.vtt`.
 - **A watch page returning HTTP 429 does NOT mean the transcript is unobtainable — the captions endpoint is a separate path and often still works.** Never record "no transcript available" on the strength of a watch-page/oEmbed failure; run step 2 first. (In one case a source had been filed for days as permanently unretrievable after persistent 429s and "not indexed in any secondary source"; `yt-dlp --write-auto-subs` returned the full transcript first try. The 429 was a property of one retrieval path, not of the video.)

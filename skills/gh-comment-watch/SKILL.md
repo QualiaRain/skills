@@ -16,7 +16,7 @@ watch** that wakes you the moment there's a reply, then analyze and draft the fo
   own — the disclosed, Claude-authored kind that can draw a follow-up.
 - **SKIPS:** a comment drafted in the account owner's own voice that they review and send; a terminal
   sign-off that expects no reply ("thanks, confirmed fixed"); non-GitHub messages (Slack/email);
-  PR branch-push/open mechanics (that's `upstream-submission-walkthrough`).
+  PR branch-push/open mechanics (that's `upstream-submission-walkthrough`, in this pack).
 
 ## The autonomy boundary
 
@@ -44,7 +44,8 @@ owner's explicit go.** Drafting is automatic; posting is gated. On a watched-thr
 ### 1. Post the comment
 Use `gh-safe-comment-edit` (`ghsafe.py post`) — never hand-roll a `gh api` write (mojibake/CRLF
 risk). If the project expects AI-assisted comments to say so, make sure the content does before
-posting. Capture the numeric comment id and the issue/PR number.
+posting. Capture the numeric comment id (printed by
+`ghsafe.py post`) and the issue/PR number.
 
 ### 2. Arm the event-driven monitor
 The watcher script is `scripts/watch_issue.sh` (in this skill). It polls every 60s and emits one
@@ -86,6 +87,10 @@ across a restart but never gets committed). On Windows/Git-Bash use forward-slas
 - `gcw-<slug>.err` — `gh api` errors (auth expired, rate limit, network). Read it whenever the
   heartbeat is stale or the watch has been suspiciously quiet.
 
+`Monitor`, `ScheduleWakeup` and `TaskStop` are Claude Code tools; which ones you have depends on your
+version and surface. If `Monitor` is missing, use the `run_in_background` pattern in "Watching a
+thread you did NOT just comment on" below.
+
 ### 3. Arm a liveness backstop (optional but recommended)
 A long `ScheduleWakeup` (~30 min) whose ONLY job is to relaunch the monitor if it died — it checks
 the heartbeat file `GCW_DIR/gcw-<slug>.alive` (touched after each successful poll, ~60s):
@@ -98,7 +103,7 @@ it still reports anything that arrived during the downtime.
 
 ### 4. Handle each emitted event
 When a `NEW COMMENT …` or `STATE changed …` event lands, act per the autonomy boundary above. Record
-what you drafted and posted in the project's notes/handoff. Then the monitor keeps running (no re-arm needed —
+what you drafted and posted in the project's notes/handoff file (e.g. `next.md`), if it has one. Then the monitor keeps running (no re-arm needed —
 it's persistent).
 
 ### 5. Stop when resolved
@@ -145,7 +150,8 @@ Verified empirically (don't re-run these — the answers are stable):
 - **A GitHub MCP server, if you have one, doesn't change this** — it's request/response, not a push
   channel.
 
-So every real option is **polling**. The skill below is the cheapest correct way to poll.
+So for a local session every real option is **polling**. (Exception: some hosted surfaces, e.g.
+Claude Code on the web, offer a PR-activity subscription tool. If you have one, use it instead.) The skill below is the cheapest correct way to poll.
 
 ### The right answer: a hybrid (primary signal + long backstop)
 
@@ -189,7 +195,7 @@ change. App closed → the watch **pauses**, and resumes when you reopen. No mec
 without cloud infrastructure.
 
 And a cloud cron **cannot** substitute: the follow-on work — run a verifier, push a fix from a
-**local** clone, run local reproducers — needs **this machine's local files**. A cloud routine could
+**local** clone, run local reproducers — needs **your local files**. A cloud routine could
 detect the change but couldn't do the thing you actually wake up to do. Don't propose one as the fix.
 
 ### Copy-paste watcher template
@@ -272,7 +278,8 @@ exit 0
   For a plain issue the pulls/* channels are detected-absent once and skipped (no per-cycle 404).
 - **`GCW_REPO` is the UPSTREAM repo for a fork PR.** A fork→upstream PR object lives on the upstream
   repo, so point the watch at e.g. `OWNER/REPO`, never `yourfork/REPO`, or it watches nothing.
-- Authenticated GitHub rate limit is 5000/hr; 60s polling (~4 calls/cycle for a PR) is well under it.
+- Authenticated GitHub rate limit is 5000/hr; 60s polling (~4 calls/cycle for a PR, more only on
+  threads with over 100 items per channel, since every page is read) is well under it.
 - The project's own rules (CLAUDE.md, CONTRIBUTING) still bind every action the watch takes —
   re-tests stay local, and anything the project forbids stays forbidden while watching.
 

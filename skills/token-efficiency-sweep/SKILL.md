@@ -42,6 +42,10 @@ def measure(f):
     cc    = sum(u.get("cache_creation_input_tokens", 0) for u in seen.values())
     out   = sum(u.get("output_tokens", 0) for u in seen.values())
     return calls, out, cc, read, read // max(calls, 1)
+
+import glob
+for f in sorted(glob.glob("*.jsonl")):
+    print(f, "calls=%d out=%d cache_create=%d read=%d read_per_call=%d" % measure(f))
 ```
 
 `output + cache_creation` are the expensive tokens; `cache_read` bills at roughly a tenth the rate but is the biggest raw number and the one that responds to standing cuts.
@@ -71,6 +75,8 @@ for line in open(sys.argv[1], encoding="utf-8", errors="replace"):
         print(a.get("skillCount"), "skills,", len(a.get("content", "")), "chars"); break
 ```
 
+Field names are as observed in mid-2026; check one record before trusting a parser. Plugin skills may be listed and budgeted differently from local ones, so split local (`~/.claude/skills`) from plugin entries before judging a result.
+
 The rest of turn 1 is the base system prompt plus built-in tool schemas, which is fixed and not worth attacking.
 
 ### Census an instruction file before editing it
@@ -85,11 +91,13 @@ Long unwrapped lines make `wc -l` useless here (rendered prose is one line per p
 
 ## The levers, cheapest first
 
-**1. Cap the skill listing where descriptions do nothing.** Descriptions exist to make a skill *auto-trigger*. A scheduled routine follows a fixed SKILL.md and names the skill it wants, so every description is dead weight re-read on every call. Two settings, both scoped per directory in `.claude/settings.local.json`:
+**0. Delete the work before optimising it.** The cheapest turn is the one that never runs. Example: cutting a set of scheduled routines from 5 runs a day to 2 dwarfed every per-turn saving available anywhere else. Before censusing a surface, ask whether the thing that reads it needs to run at all, or that often. This lever is first because it is the only one that removes whole sessions rather than shaving their floor.
 
-- `"skillListingBudgetFraction": 0.0005` — fraction of the context window (in characters) reserved for the listing; over budget, descriptions are shortened to fit. Default 0.01.
+**1. Cap the skill listing where descriptions do nothing (routines only).** Descriptions exist to make a skill *auto-trigger*. A scheduled routine follows a fixed SKILL.md and names the skill it wants, so every description is dead weight re-read on every call. Settings, scoped per directory in `.claude/settings.local.json` (full key table under *Measuring the skill listing* below):
+
+- `"skillListingBudgetFraction": 0.0005` — fraction of the context window (in characters) reserved for the listing; over budget, descriptions are dropped (lowest-priority skills first) to fit. Default 0.01.
 - `env.SLASH_COMMAND_TOOL_CHAR_BUDGET: "1000"` — the same budget as a hard char number, and it overrides the fraction. (A generous user-level value such as 100000 keeps interactive chats from silently losing descriptions — see "The budget is a ceiling" below.)
-- `"skillOverrides": {"<skill>": "name-only"}` — the surgical form: `on` | `name-only` | `user-invocable-only` | `off`. `name-only` lists the skill without its description, so `Skill(<name>)` still resolves. Prefer it when you need a few skills to keep triggering.
+- `"skillOverrides": {"<skill>": "name-only"}` — the surgical form: `on` | `name-only` | `user-invocable-only` | `off`. `name-only` lists the skill without its description, so `Skill(<name>)` still resolves. Use this instead of a budget in any **interactive** project: a tight budget silences skills you cannot choose (see *The budget is a ceiling* below).
 
 **Names stay listed at any budget.** That is what makes this safe: nothing loses the ability to be invoked, only the ability to fire on its own. Before applying it anywhere, grep the routine's SKILL.md for skill names it calls, and confirm none of them depends on description-triggering.
 
@@ -110,8 +118,6 @@ print([l[:120] for l in orig if l.strip() and l not in new])   # must be []
 
 **4. Move payloads out of the always-on path.** Lookup tables, maps, history, receipts -> a pointed-at file. Bulk payloads for another model -> a file it reads once, never a page body fetched through an MCP tool (a fetched page body lands in the transcript and is re-billed on every later call).
 
-**0. Delete the work before optimising it.** The cheapest turn is the one that never runs. Example: cutting a set of scheduled routines from 5 runs a day to 2 dwarfed every per-turn saving available anywhere else. Before censusing a surface, ask whether the thing that reads it needs to run at all, or that often. This lever is first because it is the only one that removes whole sessions rather than shaving their floor.
-
 **5. Fewer calls beats fewer chars.** One call at 150k context costs more than 3k chars of standing text does across a whole session. Batch independent tool calls into one message; do not re-derive what a log already says; do not spawn a subagent for a two-call job.
 
 ### Two things that look like levers and are not
@@ -127,7 +133,7 @@ print([l[:120] for l in orig if l.strip() and l not in new])   # must be []
 
 ## Before you close: write the finding back
 
-Append one dated line to `references/findings-ledger.md` — what you measured, what you changed, what it saved, and whether it is verified or still waiting on a run. A finding that only exists in a closed chat's scrollback is not a finding.
+Append one dated line to `references/findings-ledger.md` — what you measured, what you changed, what it saved, and whether it is verified or still waiting on a run. A finding that only exists in a closed chat's scrollback is not a finding. If this skill is installed as a read-only copy (e.g. synced from claude.ai/Cowork), append to the source copy instead, or give the user the line to add.
 
 Bound it: past ~25 entries, keep the newest ~15 and fold anything that has held three separate times up into this skill body as a rule. An unbounded ledger becomes the waste it was written to prevent.
 
@@ -154,17 +160,17 @@ not a budget measurement. Startup context is snapshotted at session start, so
 **no settings edit is ever visible to the session that made it**; probe a session
 that opened *after* the change, or you are measuring the old state.
 
-**2. What the harness will accept.** The installed CLI is a large PE with its JS
-bundle embedded, and it carries its own settings schema as literal strings. This
-outranks the docs, because it is the code that will actually run:
+**2. What the harness will accept.** The installed CLI binary has its JS bundle
+embedded and carries its own settings schema as literal strings. This outranks the
+docs, because it is the code that will actually run. The binary's path varies by
+install (`which claude` / `where claude`; a native install is usually
+`~/.local/bin/claude`, an npm install has a `cli.js` instead — grep that):
 
 ```
-grep -a -o ".\{0,160\}skillOverrides.\{0,400\}" ~/.local/bin/claude | head
+grep -a -o ".\{0,160\}skillOverrides.\{0,400\}" "$(which claude)" | head
 ```
 
-(`~/.local/bin/claude` is the native installer's path; point it at wherever your `claude` binary lives.)
-
-Verified this way on v2.1.233, and cross-checked against code.claude.com/docs/en/skills:
+Verified this way on v2.1.233, and cross-checked against code.claude.com/docs/en/skills; re-run the grep on your version:
 
 | key | effect |
 |---|---|
@@ -200,7 +206,19 @@ wc -c ~/.claude/CLAUDE.md <project>/CLAUDE.md \
 ```
 
 plus the total length of the `description:` fields across your installed
-`SKILL.md` files (a few lines of Python with a YAML parser).
+`SKILL.md` files:
+
+```python
+# description chars per installed personal skill, largest first
+import glob, os, re
+rows = []
+for f in glob.glob(os.path.expanduser("~/.claude/skills/*/SKILL.md")):
+    fm = open(f, encoding="utf-8").read().split("---")[1]
+    m = re.search(r"^description:(.*?)(?=^\S|\Z)", fm, re.S | re.M)
+    if m: rows.append((len(m.group(1).strip()), f))
+print("total", sum(n for n, _ in rows))
+for n, f in sorted(rows, reverse=True)[:15]: print(n, f)
+```
 
 Also count the SessionStart hook's injection - read it out of the session's own
 transcript rather than re-running the hook, which can block. On one setup the
@@ -227,8 +245,8 @@ Personal skills outrank project ones of the same name, so a leftover copy in
 
 A fresh-session probe via `claude -p` is the cleanest way to see a settings change
 take effect. If it fails with "OAuth session expired and could not be refreshed",
-the CLI's login has lapsed: run `claude /login` in an interactive terminal (the
-owner's step, not the session's). Until then, measure from the transcripts of real
+the CLI's login has lapsed: run `claude` in an interactive terminal and use
+`/login` (the owner's step, not the session's). Until then, measure from the transcripts of real
 sessions opened after the change instead.
 
 ## Feedback (optional)

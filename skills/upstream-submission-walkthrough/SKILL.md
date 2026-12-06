@@ -25,7 +25,8 @@ duplicate them:
   pre-submit check script, contribution standards doc, or pre-push hook (fresh base,
   no submodule pollution, LF line endings, lint clean, leak scan). **If one exists,
   this skill runs it at the right moments; it does not replace it.** If none exists,
-  run the project's own lint/test commands from CONTRIBUTING instead, and say that's
+  run the project's own lint/test commands from CONTRIBUTING instead, plus
+  `git diff <base>..<branch> --stat` showing only the intended files, and say that's
   what you did.
 
 ---
@@ -127,7 +128,9 @@ Generalize the mechanics to the repo at hand. Gate each step per §1.
   it's confirmed good, open the remaining PRs. A wrong render → halt and report.
 - **Step 8 — Report + record + clean up.** Report all PR URLs, update any durable
   notes the owner keeps (mark "submitted", record the URLs), delete the scratch body
-  files, and commit the notes if they live in a repo.
+  files, and commit the notes if they live in a repo. A shape that works well: one
+  notes file holding the drafted bodies plus a "Push sequence" section recording each
+  step's outcome and the final PR URLs, so an interrupted run can resume from it.
 
 **Stop conditions (halt and report, never push through):** a gate or hook failure;
 a branch that won't cleanly rebase; PR #1 rendering wrong; or the owner asking to stop.

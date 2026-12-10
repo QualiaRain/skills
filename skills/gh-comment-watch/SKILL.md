@@ -40,7 +40,7 @@ review is claimed and none is needed for routine answers. On a watched-thread ev
 
 ### 1. Post the comment
 Use `gh-safe-comment-edit` (`ghsafe.py post`) — never hand-roll a `gh api` write (mojibake/CRLF
-risk). Run `ai-authorship-disclosure` on the CONTENT first. Capture the numeric comment id and the
+risk). Run `ai-authorship-disclosure` (not included in this pack) on the CONTENT first. Capture the numeric comment id and the
 issue/PR number.
 
 ### 2. Arm the event-driven monitor
@@ -92,7 +92,7 @@ owner says stop. Then `TaskStop` the monitor and omit the backstop re-arm. Until
 - **Session-bound** — Monitor and ScheduleWakeup both die when the session ends. To keep watching
   across sessions, the project's `next.md`/handoff must say how to re-arm (relaunch the Monitor with
   the same env + command); leave a watch entry there.
-- **Disclosure + posting mechanics are delegated** — content goes through `ai-authorship-disclosure`,
+- **Disclosure + posting mechanics are delegated** — content goes through `ai-authorship-disclosure` (not included in this pack),
   posting through `gh-safe-comment-edit`. This skill owns only the watch + the autonomy routing.
 
 ## Watching a thread you did NOT just comment on

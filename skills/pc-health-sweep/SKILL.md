@@ -1,7 +1,7 @@
 ---
 name: pc-health-sweep
 description: >-
-  One read-only, privacy-redacted Windows sweep turned into a ranked verdict. Use when a symptom has no suspect: something is wrong with my computer, it's acting weird, feels slow, keeps rebooting or crashing, is my SSD dying, run a health check. Not for display-only (windows-display-fault-triage), audio (windows-audio-endpoints), or FPS (game-perf-tuning-windows).
+  One read-only, privacy-redacted Windows sweep turned into a ranked verdict. Use when a symptom has no suspect: something is wrong with my computer, it's acting weird, feels slow, keeps rebooting or crashing, is my SSD dying, run a health check. Not for display-only (windows-display-fault-triage), audio devices, or FPS/stutter tuning.
 ---
 
 # PC health sweep

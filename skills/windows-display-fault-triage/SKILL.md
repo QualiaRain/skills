@@ -1,7 +1,7 @@
 ---
 name: windows-display-fault-triage
 description: >-
-  Find WHY a Windows display looks wrong by MEASURING the colour stack instead of guessing. Triggers: colours look off, washed out, too dark, a green or purple tint, fringing on text, blurry or pixelated text, scaling looks weird, HDR looks wrong, my monitor might be dying, something looks off on my screen. Not for FPS (game-perf-tuning-windows) or mouse feel (mouse-dpi).
+  Find WHY a Windows display looks wrong by MEASURING the colour stack instead of guessing. Triggers: colours look off, washed out, too dark, a green or purple tint, fringing on text, blurry or pixelated text, scaling looks weird, HDR looks wrong, my monitor might be dying, something looks off on my screen. Not for FPS/stutter tuning or mouse feel (mouse-dpi).
 ---
 
 # Windows display fault triage

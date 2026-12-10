@@ -1,6 +1,6 @@
 ---
 name: youtube-transcript-captions
-description: "Get the text of a YouTube video - yt-dlp caption download in seconds, no media download, no GPU, no browser - falling back to downloading audio plus whispr for a word-for-word DIARIZED transcript when captions are missing or speakers must be separated. Use on any YouTube URL - transcribe this video, summarize this link, what does he say in, I need to quote from this, analyze this video. Not for local files (whispr-transcribe)."
+description: "Get the text of a YouTube video - yt-dlp caption download in seconds, no media download, no GPU, no browser - falling back to downloading audio plus whispr for a word-for-word DIARIZED transcript when captions are missing or speakers must be separated. Use on any YouTube URL - transcribe this video, summarize this link, what does he say in, I need to quote from this, analyze this video. Not for transcribing local audio/video files."
 ---
 
 # YouTube transcript via captions

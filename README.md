@@ -94,7 +94,7 @@ Docs: [Claude Code skills](https://code.claude.com/docs/en/skills) · [Use skill
 
 ## Changing a skill
 
-Run `python3 validate.py` before you commit (CI runs it too). It checks every `SKILL.md`: the frontmatter is valid, `name` matches the folder, the description is 1024 characters or less, no description names a skill this pack does not ship, and any body pointer to such a skill says `(not included in this pack)`. It also checks that relative links resolve, that bundled scripts pass a syntax check, and that this README and the issue template list every skill. Then run `python test_ghsafe.py` in `skills/gh-safe-comment-edit` if you touched that skill.
+Run `python3 validate.py` before you commit (CI runs it too). It checks every `SKILL.md`: the frontmatter is valid, `name` matches the folder, the description is 1024 characters or less, no description names a skill this pack does not ship, and any body pointer to such a skill says `(not included in this pack)`. It also checks that relative links resolve, that bundled scripts pass a syntax check, and that this README and the issue template list every skill. Then run the tests for any skill you touched (CI runs all of them): `python test_ghsafe.py` in `skills/gh-safe-comment-edit`, `python -m unittest test_sens_calc` in `skills/mouse-dpi/scripts`, `python -m unittest test_trigger_probe` in `skills/skill-execution-hardening/scripts`.
 
 ## Found a problem?
 

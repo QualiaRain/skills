@@ -1,6 +1,8 @@
 // Dynamic workflow: analyse a collect.ps1 sweep across six lenses, verify every finding
 // adversarially, then synthesise a ranked report. ~25 agents. MEASURED COST: about 2.0M subagent
-// tokens and about 16 minutes. It is opt-in only - never launch it without the owner saying so.
+// tokens and about 16 minutes (one run, one machine). It is opt-in only - never launch it without the owner saying so.
+// Agents run as the default agent type; read-only behaviour comes from RULES in every prompt, so run it
+// in a permission mode that still asks before writes if you want that enforced rather than instructed.
 //
 // Before launching, set the two constants below.
 //   DIR      the folder collect.ps1 wrote (the one holding 00_system.txt ... 16_*.txt)
@@ -25,9 +27,11 @@ const DIR = (typeof process !== 'undefined' && process.env && process.env.PC_HEA
 const CONTEXT = `MACHINE / OWNER CONTEXT (established by the main session, treat as given):
 <hardware: board, BIOS version and date, CPU, RAM, GPU and driver version + install date, monitor(s) and how connected>
 <OS: edition, version, build, last boot time, whether the sweep ran elevated>
-<what the owner actually reported today, in his words, numbered>
+<what the owner actually reported today, in their words, numbered>
 <known or in-progress investigations the analysts should relate findings to but NOT re-derive>
 <any recent change already established: a driver update, a registry rewrite, a config change, with its date>`
+
+if (DIR.startsWith('SET_ME')) throw new Error('Set DIR (or export PC_HEALTH_DIAG_DIR) to the collect.ps1 output folder before launching.')
 
 const FILES = ['00_system.txt','01_reliability.txt','02_events_system_errors.txt','03_events_warnings.txt','04_events_application_errors.txt','05_events_hardware_stability.txt','06_crash_dumps_wer.txt','07_storage.txt','08_memory_cpu_power.txt','09_gpu.txt','10_devices_drivers.txt','11_services_startup_tasks.txt','12_processes.txt','13_network.txt','14_security_updates.txt','15_installed_apps_recent.txt','16_display_session_misc.txt']
 const FILELIST = FILES.map(f => DIR + '\\' + f).join('\n')
@@ -84,12 +88,12 @@ function judgePrompt(l, findings) {
 phase('Analyze')
 const results = await pipeline(
   LENSES,
-  l => agent(analystPrompt(l), { label: `analyze:${l.key}`, phase: 'Analyze', schema: FINDINGS, model: 'sonnet', effort: 'medium', agentType: 'readonly-worker' }),
+  l => agent(analystPrompt(l), { label: `analyze:${l.key}`, phase: 'Analyze', schema: FINDINGS, model: 'sonnet', effort: 'medium' }),
   async (res, l) => {
     if (!res || !res.findings || !res.findings.length) return { lens: l.key, kept: [], dropped: [], coverage: res ? res.coverage : 'analyst returned nothing' }
     const [ev, jd] = await parallel([
-      () => agent(evidencePrompt(l, res.findings), { label: `evidence:${l.key}`, phase: 'Verify', schema: VERDICTS, model: 'sonnet', effort: 'low', agentType: 'readonly-worker' }),
-      () => agent(judgePrompt(l, res.findings), { label: `judge:${l.key}`, phase: 'Verify', schema: VERDICTS, model: 'opus', effort: 'high', agentType: 'readonly-worker' }),
+      () => agent(evidencePrompt(l, res.findings), { label: `evidence:${l.key}`, phase: 'Verify', schema: VERDICTS, model: 'sonnet', effort: 'low' }),
+      () => agent(judgePrompt(l, res.findings), { label: `judge:${l.key}`, phase: 'Verify', schema: VERDICTS, model: 'opus', effort: 'high' }),
     ])
     const evMap = new Map(((ev && ev.verdicts) || []).map(v => [v.index, v]))
     const jdMap = new Map(((jd && jd.verdicts) || []).map(v => [v.index, v]))
@@ -112,20 +116,20 @@ const dropped = lensResults.flatMap(r => r.dropped)
 log(`verified findings: ${kept.length}; dropped: ${dropped.length}`)
 
 phase('Synthesize')
-const synthPrompt = `${RULES}\n\n${CONTEXT}\n\nYou are writing the FINAL health report for the owner's machine. Inputs: (1) VERIFIED findings (each survived an evidence check and an adversarial judge), (2) DROPPED findings with the reason (do not resurrect them unless you re-verify against the files yourself and say so), (3) the raw sweep files (exact paths below) which you may re-read to resolve conflicts or fill detail.\n\nFiles:\n${FILELIST}\n\nVERIFIED:\n${JSON.stringify(kept, null, 1)}\n\nDROPPED:\n${JSON.stringify(dropped.map(d => ({ title: d.title, lens: d.lens, dropped_because: d.dropped_because })), null, 1)}\n\nWrite the report in Markdown, plain English, for a technically capable owner who reads short text. Structure exactly:\n# What is wrong (one paragraph, the single most important conclusion first)\n# Ranked issues (each: one-line title with severity; 2-4 sentences: what the evidence shows (quote + file), what it means, the cheapest confirming check, the fix or next step; note explicitly if it requires elevation, a reboot, a purchase, or the owner's hands)\n# The owner's reported symptoms, addressed directly, with the best-supported explanation for each and what would settle it\n# What is fine (short bullet list of checked areas with no problem, so he knows what NOT to worry about)\n# Noise you can ignore (benign event clusters, one line each)\n# Suggested order of operations (numbered, highest leverage first, each with expected time)\nBe concrete, cite files for every non-obvious claim, keep the whole report under ~900 words, no em dashes.`
-const report = await agent(synthPrompt, { label: 'synthesize', phase: 'Synthesize', effort: 'high', agentType: 'readonly-worker' })
+const synthPrompt = `${RULES}\n\n${CONTEXT}\n\nYou are writing the FINAL health report for the owner's machine. Inputs: (1) VERIFIED findings (each survived an evidence check and an adversarial judge), (2) DROPPED findings with the reason (do not resurrect them unless you re-verify against the files yourself and say so), (3) the raw sweep files (exact paths below) which you may re-read to resolve conflicts or fill detail.\n\nFiles:\n${FILELIST}\n\nVERIFIED:\n${JSON.stringify(kept, null, 1)}\n\nDROPPED:\n${JSON.stringify(dropped.map(d => ({ title: d.title, lens: d.lens, dropped_because: d.dropped_because })), null, 1)}\n\nWrite the report in Markdown, plain English, for a technically capable owner who reads short text. Structure exactly:\n# What is wrong (one paragraph, the single most important conclusion first)\n# Ranked issues (each: one-line title with severity; 2-4 sentences: what the evidence shows (quote + file), what it means, the cheapest confirming check, the fix or next step; note explicitly if it requires elevation, a reboot, a purchase, or the owner's hands)\n# The owner's reported symptoms, addressed directly, with the best-supported explanation for each and what would settle it\n# What is fine (short bullet list of checked areas with no problem, so the owner knows what NOT to worry about)\n# Noise you can ignore (benign event clusters, one line each)\n# Suggested order of operations (numbered, highest leverage first, each with expected time)\nBe concrete, cite files for every non-obvious claim, keep the whole report under ~900 words, no em dashes.`
+const report = await agent(synthPrompt, { label: 'synthesize', phase: 'Synthesize', effort: 'high' })
 
 phase('Critique')
-const critic = await agent(`${RULES}\n\n${CONTEXT}\n\nYou are a COMPLETENESS CRITIC. Read the draft report below, then re-read the sweep files (exact paths below) looking for what the report MISSED or got wrong: a file or section nobody used, a symptom left unexplained, a claim contradicted by a file line, a benign thing called a problem, a high-leverage fix omitted, an internal inconsistency in dates/numbers. Return up to 5 concrete gaps, each phrased as a question answerable from the named files, plus a one-paragraph verdict on the report's overall reliability.\n\nFiles:\n${FILELIST}\n\nDRAFT REPORT:\n${report}`, { label: 'critic', phase: 'Critique', schema: GAPS, model: 'opus', effort: 'medium', agentType: 'readonly-worker' })
+const critic = await agent(`${RULES}\n\n${CONTEXT}\n\nYou are a COMPLETENESS CRITIC. Read the draft report below, then re-read the sweep files (exact paths below) looking for what the report MISSED or got wrong: a file or section nobody used, a symptom left unexplained, a claim contradicted by a file line, a benign thing called a problem, a high-leverage fix omitted, an internal inconsistency in dates/numbers. Return up to 5 concrete gaps, each phrased as a question answerable from the named files, plus a one-paragraph verdict on the report's overall reliability.\n\nFiles:\n${FILELIST}\n\nDRAFT REPORT:\n${report}`, { label: 'critic', phase: 'Critique', schema: GAPS, model: 'opus', effort: 'medium' })
 
 let addenda = []
 if (critic && critic.gaps && critic.gaps.length) {
   const gaps = critic.gaps.slice(0, 4)
   if (critic.gaps.length > 4) log(`critic raised ${critic.gaps.length} gaps; filling the first 4`)
-  addenda = (await parallel(gaps.map((g, i) => () => agent(`${RULES}\n\n${CONTEXT}\n\nAnswer this ONE question from the sweep files, with verbatim quotes and file names, in under 200 words. If the files cannot answer it, say exactly what is missing.\n\nQUESTION: ${g.question}\nWHY IT MATTERS: ${g.why}\nSTART WITH THESE FILES: ${g.files.map(f => (f.includes('\\') ? f : DIR + '\\' + f)).join(', ')}\nAll files available:\n${FILELIST}`, { label: `gap:${i}`, phase: 'Critique', model: 'sonnet', effort: 'medium', agentType: 'readonly-worker' })
+  addenda = (await parallel(gaps.map((g, i) => () => agent(`${RULES}\n\n${CONTEXT}\n\nAnswer this ONE question from the sweep files, with verbatim quotes and file names, in under 200 words. If the files cannot answer it, say exactly what is missing.\n\nQUESTION: ${g.question}\nWHY IT MATTERS: ${g.why}\nSTART WITH THESE FILES: ${g.files.map(f => (f.includes('\\') ? f : DIR + '\\' + f)).join(', ')}\nAll files available:\n${FILELIST}`, { label: `gap:${i}`, phase: 'Critique', model: 'sonnet', effort: 'medium' })
     .then(a => ({ question: g.question, answer: a }))))).filter(Boolean)
 }
 
-const finalReport = await agent(`${RULES}\n\n${CONTEXT}\n\nRevise the draft report below using the critic's verdict and the gap answers. Keep the same section structure and length limit (~900 words), fix anything contradicted, add what is missing, keep every claim tied to a file quote, no em dashes. Output ONLY the final Markdown report.\n\nFiles (re-read if needed):\n${FILELIST}\n\nDRAFT:\n${report}\n\nCRITIC VERDICT:\n${critic ? critic.verdict : 'none'}\n\nGAP ANSWERS:\n${JSON.stringify(addenda, null, 1)}`, { label: 'final', phase: 'Critique', effort: 'high', agentType: 'readonly-worker' })
+const finalReport = await agent(`${RULES}\n\n${CONTEXT}\n\nRevise the draft report below using the critic's verdict and the gap answers. Keep the same section structure and length limit (~900 words), fix anything contradicted, add what is missing, keep every claim tied to a file quote, no em dashes. Output ONLY the final Markdown report.\n\nFiles (re-read if needed):\n${FILELIST}\n\nDRAFT:\n${report}\n\nCRITIC VERDICT:\n${critic ? critic.verdict : 'none'}\n\nGAP ANSWERS:\n${JSON.stringify(addenda, null, 1)}`, { label: 'final', phase: 'Critique', effort: 'high' })
 
 return { report: finalReport, draft: report, critic, addenda, kept_count: kept.length, dropped_count: dropped.length, dropped: dropped.map(d => ({ title: d.title, lens: d.lens, dropped_because: d.dropped_because })), coverage: lensResults.map(r => ({ lens: r.lens, coverage: r.coverage })) }

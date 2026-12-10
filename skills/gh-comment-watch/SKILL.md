@@ -1,59 +1,71 @@
 ---
 name: gh-comment-watch
-description: "After posting a Claude-authored comment to an external or upstream GitHub issue or PR, arm an event-driven watch that fires on a reply or state change, then analyze, re-test and auto-post follow-ups until resolved. Standard, not opt-in. Also for watching a thread you did NOT comment on - monitor this PR for replies, ping me when the maintainer responds, notify me when #NNNN changes. Not for comments in the owner's own voice."
+description: "After posting a Claude-authored comment to an external or upstream GitHub issue or PR, arm an event-driven watch that fires on a reply or state change, then analyze, re-test and draft follow-ups (posted on the owner's go) until resolved. Also for watching a thread you did NOT comment on - monitor this PR for replies, ping me when the maintainer responds, notify me when #NNNN changes. Not for comments in the owner's own voice."
 ---
 
-# Post-comment watch: arm an event-driven monitor, auto-resolve until done
+# Post-comment watch: arm an event-driven monitor, follow up until done
 
 When you post a Claude-authored comment to an upstream GitHub issue/PR, **posting is only half the
 job** — a maintainer or reporter will often reply, and an AI being slow to answer follow-ups on its
 own comment is the failure this skill prevents. So immediately after posting, **arm an event-driven
-watch** that wakes you the moment there's a reply, and resolve the thread autonomously.
-
-Established as standing process by the account owner 2026-06-17 (born from OWNER/REPO#123).
+watch** that wakes you the moment there's a reply, then analyze and draft the follow-up right away.
 
 ## When this fires
 
 - **TRIGGERS:** any comment you (Claude) post to a GitHub issue/PR the account owner does **not**
   own — the disclosed, Claude-authored kind that can draw a follow-up.
-- **SKIPS:** a comment drafted in the account owner's own voice that he reviews and sends; a terminal
+- **SKIPS:** a comment drafted in the account owner's own voice that they review and send; a terminal
   sign-off that expects no reply ("thanks, confirmed fixed"); non-GitHub messages (Slack/email);
-  PR branch-push/open mechanics (that's `upstream-submission-walkthrough`).
+  PR branch-push/open mechanics (that's `upstream-submission-walkthrough`, in this pack).
 
-## The standing autonomy boundary (account owner, 2026-06-17)
+## The autonomy boundary
 
-Each reply itself opens with the Claude disclosure line, so honesty is carried per-reply — no human
-review is claimed and none is needed for routine answers. On a watched-thread event:
+A public reply posts under the owner's GitHub account, so **by default nothing is posted without the
+owner's explicit go.** Drafting is automatic; posting is gated. On a watched-thread event:
 
-- **On-topic follow-up to my comment** (the bug, the workaround, the fix, a clarifying question I can
-  answer) → analyze, re-test locally if it needs evidence, draft per `ai-authorship-disclosure` (not included in this pack), and
-  **AUTO-POST it** via `gh-safe-comment-edit`. No go needed.
+- **On-topic follow-up to the comment** (the bug, the workaround, the fix, a clarifying question you
+  can answer) → analyze, re-test locally if it needs evidence, **draft the reply** (say it was
+  AI-assisted when the project expects that — check CONTRIBUTING or how earlier comments did it),
+  then **show the draft to the owner and post only on their go**, via `gh-safe-comment-edit`.
+- **Opt-in auto-posting.** If the owner explicitly says to auto-post routine follow-ups on *this*
+  thread (e.g. "you can answer their questions on #123 without asking"), post on-topic replies
+  without waiting, and report each one after posting. The opt-in is per thread and ends when the
+  watch stops; never assume it carries over to another thread or session.
 - **A new outward ACTION beyond replying** — the maintainer wants a PR opened (especially in a
-  *different* repo, e.g. another-org/another-repo), or wants a code change on the upstream project's side → post a brief
-  courteous ack if natural, then **SURFACE the bigger action to the account owner** with a ready
-  plan. Do not auto-open.
-- **Contentious / a disagreement with the maintainer / anything reputational** → **SURFACE, do not
-  auto-post.**
+  *different* repo), or wants a code change on the upstream project's side → **SURFACE the bigger
+  action to the owner** with a ready plan (and a draft ack if one is natural). Do not auto-open,
+  even with auto-posting on.
+- **Contentious / a disagreement with the maintainer / anything reputational** → **SURFACE, never
+  auto-post**, even with auto-posting on.
 - **No activity** → stay silent; the monitor keeps watching.
 
 ## Procedure
 
 ### 1. Post the comment
 Use `gh-safe-comment-edit` (`ghsafe.py post`) — never hand-roll a `gh api` write (mojibake/CRLF
-risk). Run `ai-authorship-disclosure` on the CONTENT first. Capture the numeric comment id and the
-issue/PR number.
+risk). If the project expects AI-assisted comments to say so, make sure the content does before
+posting. Capture the numeric comment id (printed by
+`ghsafe.py post`) and the issue/PR number.
 
 ### 2. Arm the event-driven monitor
 The watcher script is `scripts/watch_issue.sh` (in this skill). It polls every 60s and emits one
 line per NEW comment (anyone but the authenticated account) or state change, dedup'd by comment id.
-Smoke-test the core pipeline once (it should emit nothing right after you post — only your own
-comment exists, which is excluded), then launch it **persistent** under the `Monitor` tool:
+
+- **First launch records a baseline.** Every comment, review and the current state that already
+  exist when the watch starts are written to the seen-file and **not** reported. Only activity that
+  arrives after launch is NEW — so arming a watch on a long-running thread does not dump its history
+  on you as if it were fresh.
+- **All pages are read** (no 100-item cap), so busy threads are covered.
+- **It refuses to start without an account to exclude.** If `gh api user` fails (not logged in,
+  network down) and `GCW_ME` isn't set, it exits with an error instead of running with an empty
+  exclusion — which would make your own replies look like new comments.
+
+Smoke-test the two calls it depends on, then launch it **persistent** under the `Monitor` tool:
 
 ```
-# Smoke-test (expect no output = correct):
-GCW_REPO=OWNER/REPO GCW_NUMBER=123 \
-  bash -c 'gh api "repos/$GCW_REPO/issues/$GCW_NUMBER/comments?per_page=100" \
-    --jq ".[] | select(.user.login != \"$(gh api user --jq .login)\") | .id"'
+# Smoke-test: both must print a value with no error (your login; a comment count).
+gh api user --jq .login
+gh api --paginate "repos/OWNER/REPO/issues/123/comments" --jq length
 
 # Launch under Monitor (persistent=true, timeout_ms=3600000), description e.g.
 #   "new comments / state changes on OWNER/REPO#123":
@@ -61,20 +73,37 @@ GCW_REPO=OWNER/REPO GCW_NUMBER=123 GCW_DIR=<project>/tmp \
   bash "<this-skill>/scripts/watch_issue.sh"
 ```
 
-Set `GCW_DIR` to a writable, gitignored scratch dir (so the `.seen`/`.alive` state persists across a
-restart but never gets committed). On Windows/Git-Bash use forward-slash absolute paths.
+After launch, on a thread that already has discussion, **no output is correct** — the existing
+items went into the baseline. Within ~60s `gcw-<slug>.alive` should exist and `gcw-<slug>.err`
+should be empty or absent; if not, read the `.err` file.
+
+Set `GCW_DIR` to a writable, gitignored scratch dir (so the `.seen`/`.alive`/`.err` state persists
+across a restart but never gets committed). On Windows/Git-Bash use forward-slash absolute paths.
+
+**State files** in `GCW_DIR` (`<slug>` = `OWNER_REPO-<number>`):
+- `gcw-<slug>.seen` — ids already handled (the baseline plus everything reported since).
+- `gcw-<slug>.alive` — heartbeat, touched **only after a successful poll**. A stale heartbeat
+  therefore means the watch is dead *or* failing every poll — either way, look.
+- `gcw-<slug>.err` — `gh api` errors (auth expired, rate limit, network). Read it whenever the
+  heartbeat is stale or the watch has been suspiciously quiet.
+
+`Monitor`, `ScheduleWakeup` and `TaskStop` are Claude Code tools; which ones you have depends on your
+version and surface. If `Monitor` is missing, use the `run_in_background` pattern in "Watching a
+thread you did NOT just comment on" below.
 
 ### 3. Arm a liveness backstop (optional but recommended)
 A long `ScheduleWakeup` (~30 min) whose ONLY job is to relaunch the monitor if it died — it checks
-the heartbeat file `GCW_DIR/gcw-<repo>-<number>.alive` (touched every ~60s):
-`find "<GCW_DIR>/gcw-<slug>.alive" -mmin -5` → prints path = alive (re-arm, silent); prints nothing
-= dead → relaunch the Monitor and re-arm. The backstop **never polls or posts** — replies are driven
-only by the monitor's emitted events (prevents double-posting). The persistent seen-file means a
-relaunched monitor re-emits anything missed during downtime.
+the heartbeat file `GCW_DIR/gcw-<slug>.alive` (touched after each successful poll, ~60s):
+`find "<GCW_DIR>/gcw-<slug>.alive" -mmin -5` → prints path = healthy (re-arm, silent); prints
+nothing = dead or failing → read `gcw-<slug>.err`; if it shows an auth or network error, tell the
+owner (relaunching won't fix an expired login); otherwise relaunch the Monitor and re-arm. The
+backstop **never polls or posts** — replies are driven only by the monitor's emitted events
+(prevents double-posting). Because the seen-file persists, a relaunched monitor does not re-baseline:
+it still reports anything that arrived during the downtime.
 
 ### 4. Handle each emitted event
 When a `NEW COMMENT …` or `STATE changed …` event lands, act per the autonomy boundary above. Record
-what you posted in the project's notes/handoff. Then the monitor keeps running (no re-arm needed —
+what you drafted and posted in the project's notes/handoff file (e.g. `next.md`), if it has one. Then the monitor keeps running (no re-arm needed —
 it's persistent).
 
 ### 5. Stop when resolved
@@ -84,16 +113,16 @@ owner says stop. Then `TaskStop` the monitor and omit the backstop re-arm. Until
 
 ## Loop-safety invariants (do not break)
 
-- **Exclude the authenticated account** (`GCW_ME`, default `gh api user --jq .login`) — an auto-posted
-  reply must never re-trigger the watch.
+- **Exclude the authenticated account** (`GCW_ME`, default `gh api user --jq .login`; the script
+  exits if neither resolves) — a posted reply must never re-trigger the watch.
 - **Dedup by comment id** via the persistent seen-file — an edit or a re-fetch must not re-handle a
   comment (which would double-reply).
 - **Backstop never posts** — only the monitor's events drive replies.
 - **Session-bound** — Monitor and ScheduleWakeup both die when the session ends. To keep watching
   across sessions, the project's `next.md`/handoff must say how to re-arm (relaunch the Monitor with
   the same env + command); leave a watch entry there.
-- **Disclosure + posting mechanics are delegated** — content goes through `ai-authorship-disclosure`,
-  posting through `gh-safe-comment-edit`. This skill owns only the watch + the autonomy routing.
+- **Posting mechanics are delegated** — posting goes through `gh-safe-comment-edit`. This skill owns
+  only the watch + the autonomy routing.
 
 ## Watching a thread you did NOT just comment on
 
@@ -118,9 +147,11 @@ Verified empirically (don't re-run these — the answers are stable):
   `subscriptionType: null`. GitHub's GraphQL API has no streaming/subscription type.
 - **Notifications REST API is poll-only**, with a server-enforced `X-Poll-Interval` **floor of 60s**.
 - **`gh` has no `--watch` / event-stream subcommand.**
-- **No GitHub MCP server is connected by default** on this machine.
+- **A GitHub MCP server, if you have one, doesn't change this** — it's request/response, not a push
+  channel.
 
-So every real option is **polling**. The skill below is the cheapest correct way to poll.
+So for a local session every real option is **polling**. (Exception: some hosted surfaces, e.g.
+Claude Code on the web, offer a PR-activity subscription tool. If you have one, use it instead.) The skill below is the cheapest correct way to poll.
 
 ### The right answer: a hybrid (primary signal + long backstop)
 
@@ -164,7 +195,7 @@ change. App closed → the watch **pauses**, and resumes when you reopen. No mec
 without cloud infrastructure.
 
 And a cloud cron **cannot** substitute: the follow-on work — run a verifier, push a fix from a
-**local** clone, run local reproducers — needs **this machine's local files**. A cloud routine could
+**local** clone, run local reproducers — needs **your local files**. A cloud routine could
 detect the change but couldn't do the thing you actually wake up to do. Don't propose one as the fix.
 
 ### Copy-paste watcher template
@@ -227,20 +258,19 @@ exit 0
 - **Max-cycle safety bound.** The loop self-exits after ~48h (`exit 0`) so a forgotten watcher
   becomes a re-check, not an immortal process; the backstop relaunches if the threads still matter.
 
-### Relationship to sibling skills
+### Which half of this skill to use
 
-- **`gh-comment-watch`** — the narrower companion: *you just posted a disclosed, Claude-authored
-  comment to an upstream issue/PR and want to auto-resolve the reply thread* (its own monitor +
-  auto-post-the-reply autonomy boundary). If that's the situation, use it; it owns the reply policy.
-  This skill owns the **general** "watch any external thread/resource and wake on change" mechanism
-  and the push-impossibility result.
-- **`loop-engineering`** — iterate-until-green / writer≠grader, watching **your own** work toward a
-  measurable finish. This skill is its outward-facing sibling: watching an **external** resource you
-  don't control and waking on its change. Cross-link, don't duplicate.
+- **You just posted a comment and want to handle the replies** → the first half (`watch_issue.sh`
+  under `Monitor`, plus the autonomy boundary). It emits each new comment/review as an event.
+- **You just want to be woken when a thread changes** (no reply policy, maybe several threads) →
+  this template. It exits once on any change and leaves the next move to you.
+- **`loop-engineering`** (in this pack) is the inward-facing sibling: iterate-until-green on
+  **your own** work toward a measurable finish. This section watches an **external** resource you
+  don't control. Cross-link, don't duplicate.
 
 ## Notes / limits
 
-- **All three PR feedback channels are watched** (verified 2026-06-28 against cli/cli#13723):
+- **All three PR feedback channels are watched** (verified against a real PR):
   conversation comments (`issues/{n}/comments`), inline review comments in the Files-changed tab
   (`pulls/{n}/comments`, emitted with `file:line`), and review submissions
   (`pulls/{n}/reviews`, emitted with `[APPROVED]`/`[CHANGES_REQUESTED]`/etc.). The empty `COMMENTED`
@@ -248,9 +278,10 @@ exit 0
   For a plain issue the pulls/* channels are detected-absent once and skipped (no per-cycle 404).
 - **`GCW_REPO` is the UPSTREAM repo for a fork PR.** A fork→upstream PR object lives on the upstream
   repo, so point the watch at e.g. `OWNER/REPO`, never `yourfork/REPO`, or it watches nothing.
-- Authenticated GitHub rate limit is 5000/hr; 60s polling (~4 calls/cycle for a PR) is well under it.
-- Hard Rules / project constraints still bind every action the watch takes (e.g. never touch a second install,
-  never open generated images; local re-tests only).
+- Authenticated GitHub rate limit is 5000/hr; 60s polling (~4 calls/cycle for a PR, more only on
+  threads with over 100 items per channel, since every page is read) is well under it.
+- The project's own rules (CLAUDE.md, CONTRIBUTING) still bind every action the watch takes —
+  re-tests stay local, and anything the project forbids stays forbidden while watching.
 
 ## Feedback (optional)
 

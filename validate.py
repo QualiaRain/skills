@@ -11,7 +11,7 @@ And pack-wide: README skill count and the issue-template dropdown match the fold
 
 Usage: python3 validate.py
 """
-import json, os, re, shutil, subprocess, sys
+import json, os, re, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 SKILLS = os.path.join(ROOT, "skills")
@@ -26,6 +26,7 @@ KNOWN_UNSHIPPED = {
 MARKER = "(not included in this pack)"
 
 errors = []
+tmpfiles = []
 
 
 def err(where, msg):
@@ -93,7 +94,19 @@ for name in names:
             elif f.endswith(".sh") and shutil.which("bash"):
                 cmd = ["bash", "-n", p]
             elif f.endswith(".js") and shutil.which("node"):
-                cmd = ["node", "--check", p]
+                src = open(p, encoding="utf-8").read()
+                if re.search(r"^export const meta\b", src, re.M):
+                    # Workflow script: the harness runs its body inside an async function, so
+                    # top-level `return`/`await` are legal there but not in a plain module.
+                    # Check it the way it runs.
+                    body = re.sub(r"^export (?=const meta\b)", "", src, flags=re.M)
+                    tmp = tempfile.NamedTemporaryFile("w", suffix=".cjs", delete=False, encoding="utf-8")
+                    tmp.write("(async () => {\n" + body + "\n})\n")
+                    tmp.close()
+                    tmpfiles.append(tmp.name)
+                    cmd = ["node", "--check", tmp.name]
+                else:
+                    cmd = ["node", "--check", p]
             elif f.endswith(".json"):
                 try:
                     json.load(open(p, encoding="utf-8"))
@@ -102,7 +115,9 @@ for name in names:
             if cmd:
                 r = subprocess.run(cmd, capture_output=True, text=True)
                 if r.returncode:
-                    err(rel, "syntax check failed: " + (r.stderr or r.stdout).strip().splitlines()[-1])
+                    lines = (r.stderr or r.stdout).strip().splitlines()
+                    msg = next((l for l in lines if "Error" in l), lines[-1] if lines else "")
+                    err(rel, "syntax check failed: " + msg.strip())
 
 readme = open(os.path.join(ROOT, "README.md"), encoding="utf-8").read()
 for n in re.findall(r"\b(\d+) (?:Claude Code )?skills\b", readme):
@@ -119,6 +134,9 @@ if os.path.exists(tmpl):
     for name in names:
         if name not in listed:
             err(".github/ISSUE_TEMPLATE/skill-report.yml", f"dropdown missing {name!r}")
+
+for t in tmpfiles:
+    os.unlink(t)
 
 if errors:
     print("\n".join(errors))

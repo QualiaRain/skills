@@ -217,8 +217,7 @@ def preflight(model):
     except Exception as ex:
         return False, "could not run claude: %s" % ex
     out = (r.stdout or "") + (r.stderr or "")
-    # Whole-word match: a plain substring test would accept error text such as "ALREADY".
-    if re.search(r"\bREADY\b", out.upper()):
+    if r.returncode == 0 and (r.stdout or "").strip().upper() == "READY":
         return True, ""
     first = next((ln.strip() for ln in out.splitlines()
                   if ln.strip() and not ln.strip().startswith("Warning:")), "no output")

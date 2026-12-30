@@ -86,7 +86,8 @@ Sync is one-way and partial:
 - Account skills flow **down** into Claude Code: Cowork and cloud sessions sync them automatically into `~/.claude/skills/synced/`; a local terminal session pulls them only if started with `CLAUDE_CODE_SYNC_SKILLS=1`. Those synced copies are a read-only cache — editing them changes nothing. Edit the source folder and re-upload.
 - Nothing flows **up**: a folder in `~/.claude/skills/` never appears in claude.ai or Cowork by itself.
 - Synced skills running in a local (non-Cowork) session do not execute `!` shell commands, `@` file references, or `${CLAUDE_PROJECT_DIR}`; Claude sees those as plain text. The skills in this pack rely on none of them.
-- Anthropic's upload guide states a 200-character limit on `description`. Most descriptions here are longer, and it is unclear whether the limit is enforced at upload. If an upload is rejected or the description looks cut off, shorten it in the frontmatter and re-zip.
+- `description` can be up to 1,024 characters on every surface (the [Agent Skills spec](https://agentskills.io/specification) limit, which claude.ai's upload guide also states; `validate.py` enforces it). Claude Code shows at most 1,536 characters of `description` plus `when_to_use` in its skill listing, and with many skills installed it drops the descriptions of the ones you use least. So each description here leads with what the skill does and its main trigger phrases.
+- A description must not contain `<` or `>`: claude.ai rejects the upload, and Claude Code escapes them. `validate.py` checks this too.
 
 Treat this repo as the source of truth and every installed copy as a deployment. Change a skill here, then re-install / re-upload; do not edit the installed copies.
 

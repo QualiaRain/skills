@@ -11,7 +11,7 @@ Tests the REAL installed skill by name (no synthetic command, no moving the skil
 neutral cwd (no project CLAUDE.md) so only the skill's name+description drive the decision.
 
 Usage: python trigger_probe.py --eval-set FILE --skill-name NAME [--runs 3] [--workers 6]
-                               [--model claude-opus-4-8] [--timeout 70] [--only-id N]
+                               [--model MODEL_ID] [--timeout 70] [--only-id N]
   eval-set: JSON list of {"query": "...", "should_trigger": true|false}
   Tip: set PYTHONUTF8=1 on Windows so any UTF-8 reads/writes don't crash under cp1252.
 """
@@ -19,6 +19,8 @@ import argparse
 import json
 import os
 import queue
+import re
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -31,13 +33,22 @@ class ProbeError(RuntimeError):
     """The claude subprocess produced no events at all -- auth failure, bad model, crash.
 
     This exists because a dead subprocess used to be indistinguishable from a genuine
-    non-trigger: both surfaced as hits=0. On 2026-08-21 an expired CLI OAuth session made
-    every probe fail and the run was misread as "the skill never fires". Never let a failed
+    non-trigger: both surfaced as hits=0. An expired CLI login once made every probe fail and
+    the run was misread as "the skill never fires". Never let a failed
     run be silently counted as a negative.
     """
 
 
 _NEUTRAL_DIR = []
+
+
+def claude_exe():
+    """Full path to the claude CLI, or None.
+
+    Resolved with shutil.which so a Windows npm install (claude.cmd shim) is found -- a bare
+    "claude" in Popen without a shell only matches claude.exe on Windows.
+    """
+    return shutil.which("claude")
 
 
 def neutral_cwd():
@@ -47,18 +58,33 @@ def neutral_cwd():
     return _NEUTRAL_DIR[0]
 
 
+def kill_tree(p):
+    """Stop the probe AND its children.
+
+    On Windows an npm install resolves to claude.cmd, a wrapper that starts the real CLI as a
+    child. p.kill() is TerminateProcess, which does not reach children: the CLI would keep running
+    the task (spending tokens) and keep the stderr pipe open, so the read below would hang.
+    """
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if p.poll() is not None:
+            return
+    p.kill()
+
+
 def probe_once(query, skill_name, model, timeout):
     """Run one claude -p and return True if the FIRST tool action consults skill_name."""
     env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
-    # Neutral cwd, ENFORCED (2026-08-21): the docstring asked the operator to run from a
+    # Neutral cwd, ENFORCED: the docstring asked the operator to run from a
     # directory with no project CLAUDE.md, but nothing made it true -- the subprocess
     # inherited whatever cwd the caller had. That silently changes what the probe measures:
     # a project CLAUDE.md is extra instruction the model reads, and a project
     # settings.local.json can carry `skillListingBudgetFraction`, which strips skill
     # DESCRIPTIONS from the listing -- exactly the text under test. Running the probe from
-    # `eval-sandbox` or `To Do` would score every should-trigger query as a miss and
+    # a project folder with that setting would score every should-trigger query as a miss and
     # look like a bad description. A temp dir has neither.
-    cmd = ["claude", "-p", query, "--output-format", "stream-json",
+    cmd = [claude_exe() or "claude", "-p", query, "--output-format", "stream-json",
            "--verbose", "--include-partial-messages"]
     if model:
         cmd += ["--model", model]
@@ -155,7 +181,7 @@ def probe_once(query, skill_name, model, timeout):
                 break
     finally:
         if p.poll() is None:
-            p.kill()
+            kill_tree(p)
             try:
                 p.wait(timeout=5)
             except Exception:
@@ -190,10 +216,13 @@ def preflight(model):
     still emits a plausible-looking event stream, so a dead run is very hard to tell apart from a
     genuine non-trigger, and every query reports 0 hits. That reads as "the skill never fires"
     and is completely wrong. A single up-front health check is cheap and unambiguous -- if the
-    CLI cannot answer a trivial prompt, no probe result below means anything. (2026-08-21)
+    CLI cannot answer a trivial prompt, no probe result below means anything.
     """
+    exe = claude_exe()
+    if not exe:
+        return False, "the claude CLI is not on PATH (shutil.which found nothing)"
     env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
-    cmd = ["claude", "-p", "reply with the single word READY"]
+    cmd = [exe, "-p", "reply with the single word READY"]
     if model:
         cmd += ["--model", model]
     try:
@@ -203,7 +232,7 @@ def preflight(model):
     except Exception as ex:
         return False, "could not run claude: %s" % ex
     out = (r.stdout or "") + (r.stderr or "")
-    if "READY" in out.upper():
+    if r.returncode == 0 and (r.stdout or "").strip().upper() == "READY":
         return True, ""
     first = next((ln.strip() for ln in out.splitlines()
                   if ln.strip() and not ln.strip().startswith("Warning:")), "no output")
@@ -226,12 +255,14 @@ def main():
         print("PREFLIGHT FAILED -- refusing to run, because every probe would return 0 hits")
         print("and that is indistinguishable from 'the skill never fires'.")
         print("  reason: %s" % why)
-        print("  most likely the claude CLI OAuth session expired -- run `claude` once")
-        print("  interactively to re-authenticate, then repeat this probe.")
+        print("  If claude is installed and on PATH, a common cause is an expired CLI login --")
+        print("  run `claude` once interactively to re-authenticate, then repeat this probe.")
         raise SystemExit(2)
 
     evals = json.loads(Path(args.eval_set).read_text(encoding="utf-8"))
     if args.only_id is not None:
+        if not 1 <= args.only_id <= len(evals):
+            raise SystemExit("--only-id must be between 1 and %d" % len(evals))
         evals = [evals[args.only_id - 1]]
 
     tasks = [(i, e) for i, e in enumerate(evals)]
@@ -283,8 +314,8 @@ def main():
               % total_errors)
         print("*** First error: %s" % (first_err or "unknown"))
         print("*** A failed run is NOT a non-trigger. Fix the cause and re-run.")
-        print("*** Most common cause: the claude CLI OAuth session expired -- run `claude`")
-        print("*** once interactively to re-authenticate, then repeat this probe.")
+        print("*** Check the first error above. A common cause is an expired CLI login -- run")
+        print("*** `claude` once interactively to re-authenticate, then repeat this probe.")
     print(json.dumps({"passed": passed, "total": len(tasks), "errors": total_errors,
                       "valid": total_errors == 0, "first_error": first_err,
                       "results": out}, indent=2))

@@ -1,8 +1,8 @@
 # Convention-matching duty — the full 5-point detail
 
-(The principle is stated inline in `~/.claude/CLAUDE.md`: default to convention, surface deviations. This file carries the elaborated examples, referenced from [`../SKILL.md`](../SKILL.md).)
+(The principle: default to convention, surface deviations. This file carries the elaborated examples, referenced from [`../SKILL.md`](../SKILL.md).)
 
-the owner's framing: **forks belong in the kitchen drawer.** If a kitchen has the forks in the bathroom, you have to explain it to every guest forever. The code is the kitchen; every future inference session (and every other Claude that lands in the project) is the guest. The bigger the project, the more guests come through, the more it pays to keep forks where they're expected.
+The framing: **forks belong in the kitchen drawer.** If a kitchen has the forks in the bathroom, you have to explain it to every guest forever. The code is the kitchen; every future inference session (and every other Claude that lands in the project) is the guest. The bigger the project, the more guests come through, the more it pays to keep forks where they're expected.
 
 **This is a standing duty, applied continuously:**
 
@@ -16,4 +16,4 @@ the owner's framing: **forks belong in the kitchen drawer.** If a kitchen has th
 
 5. **Don't smuggle deviation through cuteness.** Punny names, project-internal jargon, or one-off compound names (`scanner_arb_v2`, `bridge_thing`, `mf_helper`) all hide the actual structure from future inference. Plain conventional names beat clever ones — they pattern-match in the right way and grep predictably.
 
-The cumulative effect of this duty is invisible per-decision but compounds across the project's lifetime. Future sessions land on a layout that matches their priors, find files where they expect them, and spend less context recovering from "where does X live" confusion. Established 2026-05-21 alongside the Arc Raiders restructure principles — the local fix that mattered most (a stub `webapp/static/bridge.js` at the Flask-conventional path) was a direct application of this rule, and applies the same way to any future Flask / Python / Node / etc. project.
+The cumulative effect of this duty is invisible per-decision but compounds across the project's lifetime. Future sessions land on a layout that matches their priors, find files where they expect them, and spend less context recovering from "where does X live" confusion. In the project restructure that motivated this, the local fix that mattered most (a stub `webapp/static/bridge.js` at the Flask-conventional path) was a direct application of this rule, and applies the same way to any future Flask / Python / Node / etc. project.

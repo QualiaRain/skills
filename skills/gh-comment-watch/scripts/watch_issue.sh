@@ -14,9 +14,11 @@
 # notification that re-invokes the agent to analyze and draft a reply (posting
 # follows the gh-comment-watch autonomy rules: the owner's go by default).
 #
-# Baseline: the FIRST launch for a thread records every existing item as seen and
-# reports nothing for them, so an old discussion is not replayed as NEW. Only
-# items that arrive after that are reported. Dedup is by (channel,id) via a
+# Baseline: the first SUCCESSFUL read of each channel records every item in it as
+# seen and reports nothing, so an old discussion is not replayed as NEW. Which
+# channels are baselined is kept in gcw-<slug>.base, written only after a read
+# succeeds: a launch that dies before any read works baselines again next time,
+# and one failing channel never silences new items on the channels that work. Dedup is by (channel,id) via a
 # persistent seen-file, so an edited/old item never re-fires and a RESTARTED
 # monitor (seen-file already present) still catches anything posted while it was
 # down. Conversation-comment keys are bare; the two PR channels are prefixed so
@@ -48,15 +50,16 @@ slug="${GCW_REPO//\//_}-${GCW_NUMBER}"
 SEEN="$DIR/gcw-$slug.seen"
 ALIVE="$DIR/gcw-$slug.alive"
 ERR="$DIR/gcw-$slug.err"
+BASE="$DIR/gcw-$slug.base"
 ME="${GCW_ME:-$(gh api user --jq .login 2>>"$ERR" | tr -d '\r\n ')}"
 if [ -z "$ME" ]; then
   echo "gh-comment-watch: cannot resolve the account to exclude (gh api user failed; see $ERR). Set GCW_ME or fix gh auth." >&2
   exit 1
 fi
 export ME
-baseline=0
-[ -f "$SEEN" ] || baseline=1
-touch "$SEEN"
+# A seen-file from a version without .base was already baselined: keep it that way.
+if [ ! -f "$BASE" ] && [ -s "$SEEN" ]; then printf 'conv\nrc\nrv\n' > "$BASE"; fi
+touch "$SEEN" "$BASE"
 
 # Detect once whether this number is a PR, so we skip pulls/* (404 on an issue).
 is_pr=0
@@ -68,17 +71,18 @@ get_state(){ gh api "repos/$GCW_REPO/issues/$GCW_NUMBER" --jq .state 2>>"$ERR" |
 state="$(get_state)"; [ -z "$state" ] && state=open
 
 # Dedup a stream of "id<TAB>author<TAB>body" lines and emit the new ones.
-#   $1 = seen-key prefix ("" = bare), $2 = human label
-# In baseline mode new keys are recorded silently.
+#   $1 = seen-key prefix ("" = bare), $2 = human label, $3 = channel name
+# Until the channel is baselined, new keys are recorded silently.
 emit_new(){
-  local pfx="$1" label="$2" id author body key
+  local pfx="$1" label="$2" chan="$3" id author body key quiet=0
+  grep -qxF "$chan" "$BASE" 2>/dev/null || quiet=1
   while IFS=$'\t' read -r id author body; do
     id="$(printf '%s' "$id" | tr -d '\r\n ')"
     [ -z "$id" ] && continue
     key="$pfx$id"
     if ! grep -qxF "$key" "$SEEN" 2>/dev/null; then
       printf '%s\n' "$key" >> "$SEEN"
-      [ "$baseline" = 1 ] && continue
+      [ "$quiet" = 1 ] && continue
       printf 'NEW %s on %s#%s by %s (id %s): %s\n' "$label" "$GCW_REPO" "$GCW_NUMBER" "$author" "$id" "$body"
     fi
   done
@@ -87,12 +91,13 @@ emit_new(){
 # Fetch every page of one endpoint, then dedup. Returns non-zero (and emits
 # nothing) if the API call failed, so a half-read channel is never reported.
 poll(){
-  local url="$1" jq="$2" pfx="$3" label="$4" out
+  local url="$1" jq="$2" pfx="$3" label="$4" chan="$5" out
   if ! out="$(gh api --paginate "$url" --jq "$jq" 2>>"$ERR")"; then
     printf '%s poll failed: %s\n' "$(date -u +%FT%TZ)" "$url" >> "$ERR"
     return 1
   fi
-  [ -n "$out" ] && printf '%s\n' "$out" | emit_new "$pfx" "$label"
+  [ -n "$out" ] && printf '%s\n' "$out" | emit_new "$pfx" "$label" "$chan"
+  grep -qxF "$chan" "$BASE" 2>/dev/null || printf '%s\n' "$chan" >> "$BASE"
   return 0
 }
 
@@ -102,19 +107,19 @@ while true; do
   # 1) Conversation comments (issue + PR conversation tab). Keys stay bare.
   poll "repos/$GCW_REPO/issues/$GCW_NUMBER/comments?per_page=100" \
     '.[] | select(.user.login != env.ME) | "\(.id)\t\(.user.login)\t\((.body // "") | gsub("[\n\r]+"; " ") | .[0:300])"' \
-    "" "COMMENT" || ok=0
+    "" "COMMENT" conv || ok=0
 
   if [ "$is_pr" = 1 ]; then
     # 2) Inline review comments (line notes in the "Files changed" tab). Prefix rc:
     poll "repos/$GCW_REPO/pulls/$GCW_NUMBER/comments?per_page=100" \
       '.[] | select(.user.login != env.ME) | "\(.id)\t\(.user.login)\t\(.path // "?"):\(.line // .original_line // 0) \((.body // "") | gsub("[\n\r]+"; " ") | .[0:300])"' \
-      "rc:" "REVIEW COMMENT" || ok=0
+      "rc:" "REVIEW COMMENT" rc || ok=0
 
     # 3) Review submissions (APPROVED / CHANGES_REQUESTED / a review summary body).
     #    Skip the empty "COMMENTED" wrapper GitHub auto-creates to hold inline notes.
     poll "repos/$GCW_REPO/pulls/$GCW_NUMBER/reviews?per_page=100" \
       '.[] | select(.user.login != env.ME) | select(((.body // "") | length > 0) or (.state == "APPROVED") or (.state == "CHANGES_REQUESTED") or (.state == "DISMISSED")) | "\(.id)\t\(.user.login)\t[\(.state)] \((.body // "") | gsub("[\n\r]+"; " ") | .[0:300])"' \
-      "rv:" "REVIEW" || ok=0
+      "rv:" "REVIEW" rv || ok=0
   fi
 
   # 4) State flip (closed / merged / reopened).
@@ -126,10 +131,8 @@ while true; do
     state="$cur"
   fi
 
-  if [ "$ok" = 1 ]; then
-    : > "$ALIVE"   # heartbeat only after a fully successful poll (mtime checked by the backstop)
-    baseline=0     # baseline ends after the first complete read of every channel
-  fi
+  # Heartbeat only after a fully successful poll (mtime checked by the backstop).
+  [ "$ok" = 1 ] && : > "$ALIVE"
 
   sleep "$INT"
 done

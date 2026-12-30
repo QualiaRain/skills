@@ -16,7 +16,7 @@ class PreflightTests(unittest.TestCase):
                 return trigger_probe.preflight(None)
 
     def test_accepts_ready_stdout(self):
-        for answer in ("READY", "ready\n", "\nREADY\n"):
+        for answer in ("READY", "ready\n", "\nREADY\n", "READY.", "**READY**"):
             with self.subTest(answer=answer):
                 self.assertEqual(self.preflight_with(answer), (True, ""))
 
@@ -47,6 +47,18 @@ class PreflightTests(unittest.TestCase):
                 ok, reason = self.preflight_with(output)
                 self.assertFalse(ok)
                 self.assertEqual(reason, output)
+
+
+class ShimTests(unittest.TestCase):
+    def test_batch_shim_detection(self):
+        self.assertTrue(trigger_probe.batch_shim(r"C:\\npm\\claude.CMD"))
+        self.assertFalse(trigger_probe.batch_shim(r"C:\\bin\\claude.exe"))
+        self.assertFalse(trigger_probe.batch_shim(None))
+
+    def test_flags_queries_cmd_would_reparse(self):
+        evals = [{"query": "plain question"}, {"query": "compare A & B"},
+                 {"query": "what is %PATH%"}, {"query": 'say "hi"'}]
+        self.assertEqual(trigger_probe.unsafe_for_shim(evals), [2, 3, 4])
 
 
 if __name__ == "__main__":

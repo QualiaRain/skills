@@ -48,7 +48,25 @@ def claude_exe():
     Resolved with shutil.which so a Windows npm install (claude.cmd shim) is found -- a bare
     "claude" in Popen without a shell only matches claude.exe on Windows.
     """
+    # Prefer a real executable: a .cmd/.bat shim runs through cmd.exe, which re-parses the
+    # arguments (& | % ^ ...) in ways Python's quoting does not guard against.
+    if os.name == "nt":
+        return shutil.which("claude.exe") or shutil.which("claude")
     return shutil.which("claude")
+
+
+# Characters cmd.exe treats specially even inside the quotes Python adds for a .cmd/.bat target.
+_CMD_META = re.compile(r'[&|<>^%!"\r\n]')
+
+
+def batch_shim(exe):
+    """True when exe is a Windows batch shim (claude.cmd from an npm install)."""
+    return bool(exe) and exe.lower().endswith((".cmd", ".bat"))
+
+
+def unsafe_for_shim(evals):
+    """1-based indexes of queries that cmd.exe would re-parse when run through a batch shim."""
+    return [i for i, e in enumerate(evals, 1) if _CMD_META.search(e.get("query", ""))]
 
 
 def neutral_cwd():
@@ -217,7 +235,9 @@ def preflight(model):
     except Exception as ex:
         return False, "could not run claude: %s" % ex
     out = (r.stdout or "") + (r.stderr or "")
-    if r.returncode == 0 and (r.stdout or "").strip().upper() == "READY":
+    # Exit 0 and an answer that is READY and nothing else, give or take punctuation or markdown
+    # ("READY.", "**READY**"). Still rejects "Already running", "not ready" and stderr-only text.
+    if r.returncode == 0 and re.fullmatch(r"\W*READY\W*", (r.stdout or "").strip().upper()):
         return True, ""
     first = next((ln.strip() for ln in out.splitlines()
                   if ln.strip() and not ln.strip().startswith("Warning:")), "no output")
@@ -249,6 +269,13 @@ def main():
         if not 1 <= args.only_id <= len(evals):
             raise SystemExit("--only-id must be between 1 and %d" % len(evals))
         evals = [evals[args.only_id - 1]]
+    if batch_shim(claude_exe()):
+        bad = unsafe_for_shim(evals)
+        if bad:
+            raise SystemExit(
+                "claude resolves to a batch shim (%s), which runs through cmd.exe and would mangle "
+                "queries containing & | < > ^ %% ! or quotes (evals %s). Install the native claude.exe, "
+                "or rephrase those queries." % (claude_exe(), ", ".join(map(str, bad))))
 
     tasks = [(i, e) for i, e in enumerate(evals)]
     results = {}

@@ -55,7 +55,10 @@ if ($env:USERPROFILE) {
     $up = @(($env:USERPROFILE -replace '\\', '/') -split '/' | Where-Object { $_ })
     $builtin.Add(@('(?i)' + (($up | ForEach-Object { [regex]::Escape($_) }) -join '[\\/]+'), '%USERPROFILE%'))
 }
-foreach ($pair in @(@($env:USERNAME, '[USER]'), @($env:COMPUTERNAME, '[HOST]'), @($env:USERDOMAIN, '[DOMAIN]'))) {
+# Longest first: a host named after its user (JOHN-DESKTOP) must become [HOST], not [USER]-DESKTOP.
+$namePairs = @(@($env:USERNAME, '[USER]'), @($env:COMPUTERNAME, '[HOST]'), @($env:USERDOMAIN, '[DOMAIN]')) |
+    Sort-Object -Property @{ Expression = { if ($_[0]) { $_[0].Length } else { 0 } }; Descending = $true }
+foreach ($pair in $namePairs) {
     # Bare names only when 3+ characters, so a two-letter user name does not shred ordinary words.
     if ($pair[0] -and $pair[0].Length -ge 3) {
         $builtin.Add(@('(?i)(?<![A-Za-z0-9])' + [regex]::Escape($pair[0]) + '(?![A-Za-z0-9])', $pair[1]))

@@ -54,7 +54,9 @@ line per NEW comment (anyone but the authenticated account) or state change, ded
 - **First launch records a baseline.** Every comment, review and the current state that already
   exist when the watch starts are written to the seen-file and **not** reported. Only activity that
   arrives after launch is NEW — so arming a watch on a long-running thread does not dump its history
-  on you as if it were fresh.
+  on you as if it were fresh. The baseline is taken per channel (comments, review comments, reviews)
+  on that channel's first *successful* read, so a launch that fails before any read works baselines
+  again next time, and one failing channel does not swallow new items on the others.
 - **All pages are read** (no 100-item cap), so busy threads are covered.
 - **It refuses to start without an account to exclude.** If `gh api user` fails (not logged in,
   network down) and `GCW_ME` isn't set, it exits with an error instead of running with an empty
@@ -82,6 +84,8 @@ across a restart but never gets committed). On Windows/Git-Bash use forward-slas
 
 **State files** in `GCW_DIR` (`<slug>` = `OWNER_REPO-<number>`):
 - `gcw-<slug>.seen` — ids already handled (the baseline plus everything reported since).
+- `gcw-<slug>.base` — the channels whose baseline has been taken. Delete it with the seen-file to
+  start over.
 - `gcw-<slug>.alive` — heartbeat, touched **only after a successful poll**. A stale heartbeat
   therefore means the watch is dead *or* failing every poll — either way, look.
 - `gcw-<slug>.err` — `gh api` errors (auth expired, rate limit, network). Read it whenever the
@@ -98,7 +102,7 @@ the heartbeat file `GCW_DIR/gcw-<slug>.alive` (touched after each successful pol
 nothing = dead or failing → read `gcw-<slug>.err`; if it shows an auth or network error, tell the
 owner (relaunching won't fix an expired login); otherwise relaunch the Monitor and re-arm. The
 backstop **never polls or posts** — replies are driven only by the monitor's emitted events
-(prevents double-posting). Because the seen-file persists, a relaunched monitor does not re-baseline:
+(prevents double-posting). Because the seen-file and `.base` persist, a relaunched monitor does not re-baseline:
 it still reports anything that arrived during the downtime.
 
 ### 4. Handle each emitted event

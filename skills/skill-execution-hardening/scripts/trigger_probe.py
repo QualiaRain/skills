@@ -58,6 +58,21 @@ def neutral_cwd():
     return _NEUTRAL_DIR[0]
 
 
+def kill_tree(p):
+    """Stop the probe AND its children.
+
+    On Windows an npm install resolves to claude.cmd, a wrapper that starts the real CLI as a
+    child. p.kill() is TerminateProcess, which does not reach children: the CLI would keep running
+    the task (spending tokens) and keep the stderr pipe open, so the read below would hang.
+    """
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if p.poll() is not None:
+            return
+    p.kill()
+
+
 def probe_once(query, skill_name, model, timeout):
     """Run one claude -p and return True if the FIRST tool action consults skill_name."""
     env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
@@ -166,7 +181,7 @@ def probe_once(query, skill_name, model, timeout):
                 break
     finally:
         if p.poll() is None:
-            p.kill()
+            kill_tree(p)
             try:
                 p.wait(timeout=5)
             except Exception:

@@ -14,8 +14,8 @@
 # notification that re-invokes the agent to analyze and draft a reply (posting
 # follows the gh-comment-watch autonomy rules: the owner's go by default).
 #
-# Baseline: the FIRST launch for a thread records every existing item as seen and
-# reports nothing for them, so an old discussion is not replayed as NEW. Only
+# Baseline: until one poll has read every channel in full (marked by
+# gcw-<slug>.baselined), existing items are recorded as seen and not reported, so an old discussion is not replayed as NEW. Only
 # items that arrive after that are reported. Dedup is by (channel,id) via a
 # persistent seen-file, so an edited/old item never re-fires and a RESTARTED
 # monitor (seen-file already present) still catches anything posted while it was
@@ -54,8 +54,12 @@ if [ -z "$ME" ]; then
   exit 1
 fi
 export ME
+BASED="$DIR/gcw-$slug.baselined"
+# Baseline is over only once every channel has been read in full ONCE. The marker is written
+# then, not when the seen-file is created: a first launch that failed a poll and was restarted
+# would otherwise find a partial seen-file and replay old discussion as NEW.
 baseline=0
-[ -f "$SEEN" ] || baseline=1
+[ -f "$BASED" ] || baseline=1
 touch "$SEEN"
 
 # Detect once whether this number is a PR, so we skip pulls/* (404 on an issue).
@@ -128,7 +132,10 @@ while true; do
 
   if [ "$ok" = 1 ]; then
     : > "$ALIVE"   # heartbeat only after a fully successful poll (mtime checked by the backstop)
-    baseline=0     # baseline ends after the first complete read of every channel
+    if [ "$baseline" = 1 ]; then
+      : > "$BASED" # baseline ends after the first complete read of every channel
+      baseline=0
+    fi
   fi
 
   sleep "$INT"

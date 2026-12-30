@@ -53,12 +53,14 @@ foreach ($d in $fencedDirs) {
 $builtin = New-Object System.Collections.Generic.List[object]
 if ($env:USERPROFILE) {
     $up = @(($env:USERPROFILE -replace '\\', '/') -split '/' | Where-Object { $_ })
-    $builtin.Add(@('(?i)' + (($up | ForEach-Object { [regex]::Escape($_) }) -join '[\\/]+'), '%USERPROFILE%'))
+    # Parenthesize each pattern: in PowerShell ',' binds tighter than '+', so @('a' + 'b', 'c')
+    # is ONE string ('a' + ('b','c')), not a pattern/replacement pair, and redaction silently fails.
+    $builtin.Add(@(('(?i)' + (($up | ForEach-Object { [regex]::Escape($_) }) -join '[\\/]+')), '%USERPROFILE%'))
 }
 foreach ($pair in @(@($env:USERNAME, '[USER]'), @($env:COMPUTERNAME, '[HOST]'), @($env:USERDOMAIN, '[DOMAIN]'))) {
     # Bare names only when 3+ characters, so a two-letter user name does not shred ordinary words.
     if ($pair[0] -and $pair[0].Length -ge 3) {
-        $builtin.Add(@('(?i)(?<![A-Za-z0-9])' + [regex]::Escape($pair[0]) + '(?![A-Za-z0-9])', $pair[1]))
+        $builtin.Add(@(('(?i)(?<![A-Za-z0-9])' + [regex]::Escape($pair[0]) + '(?![A-Za-z0-9])'), $pair[1]))
     }
 }
 $excludedLetters = @()

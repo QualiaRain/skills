@@ -82,6 +82,9 @@ across a restart but never gets committed). On Windows/Git-Bash use forward-slas
 
 **State files** in `GCW_DIR` (`<slug>` = `OWNER_REPO-<number>`):
 - `gcw-<slug>.seen` — ids already handled (the baseline plus everything reported since).
+- `gcw-<slug>.baselined` — written once the first poll has read every channel in full. Until it
+  exists, items are recorded silently, so a first launch that fails and is restarted still does not
+  replay old discussion.
 - `gcw-<slug>.alive` — heartbeat, touched **only after a successful poll**. A stale heartbeat
   therefore means the watch is dead *or* failing every poll — either way, look.
 - `gcw-<slug>.err` — `gh api` errors (auth expired, rate limit, network). Read it whenever the

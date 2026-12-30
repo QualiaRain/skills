@@ -8,8 +8,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.x"
+      - name: Install PyYAML (full frontmatter parse)
+        run: python3 -m pip install --quiet pyyaml
       - name: Lint the skill pack
         run: python3 validate.py
+      - name: validate.py regression tests
+        run: python3 -m unittest test_validate
       - name: gh-safe-comment-edit tests
         run: python3 test_ghsafe.py
         working-directory: skills/gh-safe-comment-edit

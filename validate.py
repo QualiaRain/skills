@@ -2,7 +2,7 @@
 """Lint the skill pack. No dependencies; exits 1 on any error.
 
 Checks, per skills/<name>/SKILL.md:
-  - frontmatter present, `name` matches the folder, `description` 1..1024 chars
+  - frontmatter present, quoted values closed, `name` matches the folder, `description` 1..1024 chars
   - the frontmatter description names no skill that is missing from this pack
   - body mentions of an unshipped skill carry "(not included in this pack)"
   - relative links to bundled files resolve
@@ -33,18 +33,29 @@ def err(where, msg):
     errors.append(f"{where}: {msg}")
 
 
-def frontmatter(text):
+# A complete quoted YAML scalar: nothing after the closing quote, inner quotes escaped.
+QUOTED = {'"': re.compile(r'"(?:[^"\\]|\\.)*"'), "'": re.compile(r"'(?:[^']|'')*'")}
+
+
+def frontmatter(where, text):
     m = re.match(r"^---\r?\n(.*?)\r?\n---\r?\n", text, re.S)
     if not m:
         return None, text
-    fm, fields, key = m.group(1), {}, None
+    fm, fields, quoted, key = m.group(1), {}, set(), None
     for line in fm.splitlines():
         km = re.match(r"^([A-Za-z_-]+):\s*(.*)$", line)
         if km:
             key, val = km.group(1), km.group(2).strip()
-            fields[key] = "" if val in (">-", ">", "|", "|-") else val.strip('"').strip("'")
+            fields[key] = "" if val in (">-", ">", "|", "|-") else val
+            if val[:1] in QUOTED:  # not block text, where a leading quote is just text
+                quoted.add(key)
         elif key:
             fields[key] = (fields[key] + " " + line.strip()).strip()
+    for key in quoted:
+        val = fields[key]
+        if not QUOTED[val[0]].fullmatch(val):
+            err(where, f"{key} has an unmatched or unescaped {val[0]} quote (invalid YAML)")
+        fields[key] = val.strip(val[0])
     return fields, text[m.end():]
 
 
@@ -58,7 +69,7 @@ for name in names:
     folder = os.path.join(SKILLS, name)
     where = f"skills/{name}/SKILL.md"
     text = open(os.path.join(folder, "SKILL.md"), encoding="utf-8").read()
-    fm, body = frontmatter(text)
+    fm, body = frontmatter(where, text)
     if fm is None:
         err(where, "missing YAML frontmatter")
         continue
@@ -78,8 +89,11 @@ for name in names:
         if MARKER not in tail:
             line = offset + 1 + body.count("\n", 0, m.start())
             err(f"{where}:{line}", f"{m.group(1)!r} lacks {MARKER!r}")
-    for target in re.findall(r"\]\(([^)#\s]+)\)", body):
+    for target in re.findall(r"\]\(([^)\s]+)\)", body):
         if re.match(r"^[a-z]+:", target):
+            continue
+        target = target.split("#")[0]
+        if not target:  # "#section" link within this file
             continue
         if not os.path.exists(os.path.join(folder, target)):
             err(where, f"broken relative link {target!r}")
@@ -90,7 +104,7 @@ for name in names:
             rel = os.path.relpath(p, ROOT)
             cmd = None
             if f.endswith(".py"):
-                cmd = [sys.executable, "-c", "import ast,sys; ast.parse(open(sys.argv[1],encoding='utf-8').read())", p]
+                cmd = [sys.executable, "-c", "import sys; compile(open(sys.argv[1],encoding='utf-8').read(), sys.argv[1], 'exec')", p]
             elif f.endswith(".sh") and shutil.which("bash"):
                 cmd = ["bash", "-n", p]
             elif f.endswith(".js") and shutil.which("node"):

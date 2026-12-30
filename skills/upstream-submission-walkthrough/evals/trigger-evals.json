@@ -1,5 +1,5 @@
 [
-  {"query": "ok the 9 wave-5 fix branches are gate-clean and the bodies are drafted in notes/wave5-pr-bodies.md — let's push them to fork and open the PRs, one step at a time", "should_trigger": true},
+  {"query": "ok the 9 batch-5 fix branches are gate-clean and the bodies are drafted in notes/batch5-pr-bodies.md — let's push them to my fork remote and open the PRs, one step at a time", "should_trigger": true},
   {"query": "alright I'm ready to submit these bug fixes upstream. walk me through it and let me approve each step before anything happens", "should_trigger": true},
   {"query": "resume the batch-4 push sequence where we left off", "should_trigger": true},
   {"query": "time to open the pull requests on OWNER/REPO for these fixes", "should_trigger": true},
@@ -7,16 +7,16 @@
   {"query": "let's ship these patches to the maintainer. go slow, i want to review everything before anything goes public", "should_trigger": true},
   {"query": "the bodies are all done — actually push and open the 6 PRs now", "should_trigger": true},
   {"query": "k lets send these fixes upstream finally, one at a time pls", "should_trigger": true},
-  {"query": "pick up the paused PR submission for the lora fixes and keep going", "should_trigger": true},
+  {"query": "pick up the paused PR submission for the parser fixes and keep going", "should_trigger": true},
   {"query": "I want to contribute these 4 fixes back to the library — open the PRs but pause before the public part", "should_trigger": true},
-  {"query": "draft the PR description for the hypertile fix, including the disclosure paragraph", "should_trigger": false},
+  {"query": "draft the PR description for the cache-path fix, including the disclosure paragraph", "should_trigger": false},
   {"query": "write a reply to the maintainer's comment on PR #123 asking about an edge case", "should_trigger": false},
-  {"query": "find as many bugs as you can in the video_models subsystem", "should_trigger": false},
+  {"query": "find as many bugs as you can in the export subsystem", "should_trigger": false},
   {"query": "commit these doc changes and push to master", "should_trigger": false},
   {"query": "rebase my feature branch onto origin/main and resolve any conflicts", "should_trigger": false},
   {"query": "open a PR in our internal repo to merge my feature branch into develop", "should_trigger": false},
-  {"query": "run verify_upstream.py on the api-input-guards branch and tell me if it's clean", "should_trigger": false},
-  {"query": "push the updated presets to the second install via the bridge", "should_trigger": false},
+  {"query": "run the pre-submit check script on the input-validation branch and tell me if it's clean", "should_trigger": false},
+  {"query": "push the updated config files to my second machine over ssh", "should_trigger": false},
   {"query": "summarize the bug-hunt staging notes for me", "should_trigger": false},
   {"query": "I merged the maintainer's PR into my fork, now push my fork's master up to github", "should_trigger": false}
 ]

@@ -13,3 +13,9 @@ jobs:
       - name: gh-safe-comment-edit tests
         run: python3 test_ghsafe.py
         working-directory: skills/gh-safe-comment-edit
+      - name: mouse-dpi solver tests
+        run: python3 -m unittest test_sens_calc
+        working-directory: skills/mouse-dpi/scripts
+      - name: trigger_probe preflight tests
+        run: python3 -m unittest test_trigger_probe
+        working-directory: skills/skill-execution-hardening/scripts

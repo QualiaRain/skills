@@ -7,6 +7,6 @@ mkdir -p "$root/dist"
 for d in "$root"/skills/*/; do
   name="$(basename "$d")"
   rm -f "$root/dist/$name.zip"
-  (cd "$root/skills" && zip -qr "$root/dist/$name.zip" "$name" -x '*/__pycache__/*')
+  (cd "$root/skills" && zip -qr "$root/dist/$name.zip" "$name" -x '*/__pycache__/*' '*/.pytest_cache/*' '*.pyc' '*/.DS_Store' '*/Thumbs.db' '*/baseline.md')
   echo "built dist/$name.zip"
 done

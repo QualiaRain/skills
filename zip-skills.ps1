@@ -1,12 +1,27 @@
 # Builds dist\<skill>.zip for every folder under .\skills\, with the skill folder as the ZIP root
 # (the layout claude.ai / Cowork expect under Customize > Skills > Upload a skill).
+# Skips caches and personal state (same list as zip-skills.sh). Entry names use forward slashes
+# so the archive reads correctly on any platform.
+Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $src = Join-Path $PSScriptRoot "skills"
 $dist = Join-Path $PSScriptRoot "dist"
 New-Item -ItemType Directory -Force $dist | Out-Null
+$skipDirs = @('__pycache__', '.pytest_cache')
+$skipFiles = @('*.pyc', '.DS_Store', 'Thumbs.db', 'baseline.md')
 foreach ($d in Get-ChildItem $src -Directory) {
   $zip = Join-Path $dist ($d.Name + ".zip")
   if (Test-Path $zip) { Remove-Item $zip }
-  [System.IO.Compression.ZipFile]::CreateFromDirectory($d.FullName, $zip, [System.IO.Compression.CompressionLevel]::Optimal, $true)
+  $archive = [System.IO.Compression.ZipFile]::Open($zip, [System.IO.Compression.ZipArchiveMode]::Create)
+  try {
+    foreach ($f in Get-ChildItem $d.FullName -Recurse -File -Force) {
+      $rel = $f.FullName.Substring($d.FullName.Length).TrimStart('\', '/')
+      $parts = $rel -split '[\\/]'
+      if ($parts | Where-Object { $skipDirs -contains $_ }) { continue }
+      if ($skipFiles | Where-Object { $f.Name -like $_ }) { continue }
+      $entry = ($d.Name + '/' + ($parts -join '/'))
+      [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $f.FullName, $entry, [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
+    }
+  } finally { $archive.Dispose() }
   Write-Host "built $zip"
 }

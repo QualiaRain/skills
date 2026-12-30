@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """ghsafe - safe programmatic edits to GitHub comment / PR / issue bodies from Windows.
 
-Closes the two traps that have each corrupted LIVE upstream content from this machine:
+Closes the two traps that have each corrupted LIVE upstream content from Windows:
 
   1. cp1252 mojibake - capturing gh's UTF-8 output with the Windows locale codec
-     turns an em-dash into `a-eur-"` and publishes it. (Now also backstopped by
-     PYTHONUTF8=1 in ~/.claude/settings.json - but this tool NEVER relies on that;
-     it always decodes UTF-8 explicitly, so it is correct even outside Claude Code.)
+     turns an em-dash into `a-eur-"` and publishes it. (PYTHONUTF8=1 also helps,
+     but this tool NEVER relies on it; it always decodes UTF-8 explicitly, so it is
+     correct with or without that setting.)
 
   2. CRLF doubling - writing an already-CRLF body through a Windows text-mode file
      (`open(p,"w")` without newline="") turns every `\\r\\n` into `\\r\\r\\n`. GitHub
@@ -137,9 +137,13 @@ def post_comment(repo, issue_number, body, verify=True):
 
 
 def _read(path):
-    """Read a body/note file as BYTES + utf-8 (text-mode reads would re-add CRs)."""
+    """Read a body/note file as BYTES + utf-8 (text-mode reads would re-add CRs).
+
+    utf-8-sig drops a leading BOM: Windows PowerShell 5.1 writes one with `-Encoding utf8`,
+    and posted as-is it lands as an invisible U+FEFF at the top of the GitHub body.
+    """
     with open(path, "rb") as f:
-        return f.read().decode("utf-8")
+        return f.read().decode("utf-8-sig")
 
 
 def main(argv=None):

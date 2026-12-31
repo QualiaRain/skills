@@ -8,7 +8,7 @@
 # FOOTGUN: PowerShell converts $null to "" when binding a .NET *string* parameter, so passing $null as
 # the device name makes EnumDisplaySettingsW return ok=False and ChangeDisplaySettingsExW return -5.
 # The API wants a real NULL. Pass [NullString]::Value.
-param([int]$Hz = 120)
+param([Parameter(Mandatory = $true)][int]$Hz)
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @"
 using System; using System.Runtime.InteropServices;

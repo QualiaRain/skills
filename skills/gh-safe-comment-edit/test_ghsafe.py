@@ -196,9 +196,16 @@ try:
     ghsafe._gh = FakeGh(fail_on="PATCH")
     check("a failing gh call raises GhError",
           raises(ghsafe.GhError, lambda: ghsafe.set_body("o/r", "issue", "3", "x")))
+    fake = FakeGh(fail_on="PATCH")
+    ghsafe._gh = fake
     check("CLI maps gh failure to exit 1",
           ghsafe.main(["set", "--repo", "o/r", "--kind", "issue", "--id", "3",
-                       "--body-file", __file__]) == 1)
+                       "--body-file", __file__]) == 1
+          and any("PATCH" in c[0] for c in fake.calls))
+    ghsafe._gh = FakeGh({"repos/o/r/issues/3": "x"}, store=lambda b: b + " tampered")
+    check("CLI maps a failed read-back to exit 2",
+          ghsafe.main(["set", "--repo", "o/r", "--kind", "issue", "--id", "3",
+                       "--body-file", __file__]) == 2)
 finally:
     ghsafe._gh = real_gh
 

@@ -119,6 +119,13 @@ class ValidateTest(unittest.TestCase):
         self.write(os.path.join("skills", "gh-comment-watch", "scripts", "test_orphan.py"), b"")
         self.assertFails("test_orphan.py: not run by any workflow")
 
+    def test_virtualenv_tests_are_ignored(self):
+        self.write(os.path.join("myenv", "pyvenv.cfg"), b"home = /usr\n")
+        self.write(os.path.join("myenv", "lib", "test_thirdparty.py"), b"")
+        self.write(os.path.join("venv", "test_other.py"), b"")
+        r = self.run_validate()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
 
 class InputFormsTest(unittest.TestCase):
     NAME = "name: demo\n"
@@ -241,7 +248,7 @@ class InputFormsTest(unittest.TestCase):
             with self.subTest(body=body):
                 self.assertEqual(self.verdict(body=body), "OK: 2 skills valid.\n")
         for body in ("Run scripts/gone.py.\n", "```\npwsh scripts/gone.ps1\n```\n", "Read `references/gone.md`.\n",
-                     "Use `scripts/probe.py`.\n"):
+                     "Use `scripts/probe.py`.\n", "Use `another`'s `scripts/probe.py`.\n"):
             with self.subTest(body=body):
                 self.assertIn("which is not in the skill", self.verdict(body=body))
 

@@ -247,7 +247,7 @@ for name in names:
             continue
         # "`other-skill`'s `scripts/x.py`" points into another skill of the pack
         before = body[max(0, m.start() - 80):m.start()]
-        if any(n in before and os.path.exists(os.path.join(SKILLS, n, ref)) for n in names):
+        if any(re.search(r"(?<![\w-])" + re.escape(n) + r"(?![\w-])", before) and os.path.exists(os.path.join(SKILLS, n, ref)) for n in names):
             continue
         line = offset + 1 + body.count("\n", 0, m.start())
         err(f"{where}:{line}", f"names {ref!r}, which is not in the skill")
@@ -328,7 +328,10 @@ if os.path.isdir(wf_dir):
     workflows = "".join(read(f".github/workflows/{f}") or "" for f in sorted(os.listdir(wf_dir))
                         if f.endswith((".yml", ".yaml")))
     for dirpath, dirs, files in os.walk(ROOT):
-        dirs[:] = [d for d in dirs if not d.startswith(".") and d not in ("dist", "__pycache__", "node_modules")]
+        # Skip hidden, build and virtualenv folders: third-party tests there are not the pack's.
+        dirs[:] = [d for d in dirs if not d.startswith(".")
+                   and d not in ("dist", "build", "__pycache__", "node_modules", "venv", "env", "site-packages")
+                   and not os.path.isfile(os.path.join(dirpath, d, "pyvenv.cfg"))]
         for f in sorted(files):
             if re.fullmatch(r"test_\w+\.py", f) and not re.search(r"\b" + re.escape(f[:-3]) + r"\b", workflows):
                 rel = os.path.relpath(os.path.join(dirpath, f), ROOT).replace(os.sep, "/")

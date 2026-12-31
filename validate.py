@@ -55,27 +55,34 @@ ESCAPES = dict(zip('0abtnvfre\t "/\\N_LP', '\0\a\b\t\n\v\f\r\x1b\t "/\\\x85\xa0\
 # text, in either order.
 PROPERTIES = re.compile(r"(?:&([\w-]+)(?:\s+|$)(?:!!str(?:\s+|$))?|!!str(?:\s+|$)(?:&([\w-]+)(?:\s+|$))?)?", re.A)
 ALIAS = re.compile(r"\*([\w-]+)(?:\s+#.*)?", re.A)
-# For reading Markdown. A quote marker; a line that starts with a code fence, after any list markers.
+# For reading Markdown, whose white space is the space (tabs are expanded first) and whose digits
+# are 0-9. A quote marker, a list marker, and the label of a footnote, which GitHub reads as the
+# start of a block that holds what is 4 columns in below it.
 QUOTE = re.compile(r" {0,3}> ?")
-FENCE = re.compile(r"((?:[ >]|[-*+] |\d{1,9}[.)] )*)(`{3,}|~{3,})(.*)")
-# List markers with text behind them, and list and quote markers of any kind. And what is not
-# plain paragraph text: a list item, a heading, a rule, an underline or the ruler of a table.
-ITEMS = re.compile(r"(?:(?:[-*+]|\d{1,9}[.)]) {1,4}(?! ))*")
-MARKERS = re.compile(r"(?:(?:[-*+>]|\d{1,9}[.)]) *)*")
-NOT_TEXT = re.compile(r"(?:[-*+]|\d{1,9}[.)])(?: |$)|#{1,6}(?: |$)|[-=_*|:][-=_*|: ]*$")
+BULLET = r"(?:[-*+]|[0-9]{1,9}[.)])"
+LABEL = r"\[\^[^\]]*\]:"
+# A line that may open a fenced code block, behind any such markers. The list markers that a
+# line starts with, each with text behind it. Markers of any kind. And, read from its end, a line
+# that ends in a rule such as "- - -", which starts no list item.
+FENCE = re.compile(r"((?:[ >]|%s |%s)*)(`{3,}|~{3,})(.*)" % (BULLET, LABEL))
+ITEMS = re.compile(r"(?:%s {1,4}(?! ))*" % BULLET)
+MARKERS = re.compile(r"(?:(?:>|%s|%s) *)*" % (BULLET, LABEL))
+RULE = re.compile(r"([-*_])(?: *\1){2,}")
 TICKS = re.compile(r"\\[\\`]|(`+)")
 # How an HTML block ends that starts like this. One that starts in any other way ends at a blank line.
 HTML_ENDS = (("<!--", "-->"), ("<?", "?>"), ("<![cdata[", "]]>"), ("<pre", "</pre>"), ("<script", "</script>"),
              ("<style", "</style>"), ("<textarea", "</textarea>"), ("<!", ">"))
-# Where a paragraph may hold raw text, in which a backtick is not one. HTML, from any "<": a
-# comment, an instruction, CDATA (in any case) or a tag, in which a quoted value may hold a ">";
-# with no end, or none near (which keeps a long run of "x<y" fast), all that follows. A link's
-# target and title, from any "](": if they are not well formed, all that follows. A link's label,
-# from any "][". And a web address, which GitHub's parser (cmark-gfm) reads up to the next space.
-HTML = r"""<!--.*?-->|<\?.*?\?>|<!\[CDATA\[.*?\]\]>|<(?=\S)(?:"[^"]*"|'[^']*'|[^>"']){0,300}>|<(?=\S).*"""
-TARGET = (r"""\]\(\s*(?:<(?:\\.|[^<>\n\\])*>|(?:\\\S|\((?:\\\S|[^()\s])*\)|[^()\s])*)"""
-          r"""(?:\s+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^)\\])*\)))?\s*\)|\]\(.*""")
-RAW = re.compile(r"(?=(%s|%s|\]\[(?:\\.|[^\[\]\\])*\]|(?:://|www\.)[^\s<]*))" % (HTML, TARGET), re.S | re.I)
+# Where a paragraph may hold raw text, in which a backtick is not one. HTML: a comment, an
+# instruction, CDATA (in any case) or, from any "<" with text straight behind it, a tag, in which
+# a quoted value may hold a ">"; with no end, or none near (which keeps a long run of "x<y" or
+# of "<!--" fast), all that follows. A link's target and title, from any "](": if they are not
+# well formed, all that follows. A link's label, from any "][", and a footnote's, from any "[^".
+# And a web address, which GitHub's parser (cmark-gfm) reads up to the next space or "<".
+HTML = (r"""<!--(?:.{0,1000}?-->|.*)|<\?(?:.{0,1000}?\?>|.*)|<!\[CDATA\[(?:.{0,1000}?\]\]>|.*)"""
+        r"""|<(?=\S)(?:(?:"[^"]*"|'[^']*'|[^>"']){0,300}>|.*)""")
+TARGET = (r"""\]\(\s*(?:<(?:\\.|[^<>\n\\])*>|(?:\\\S|\\(?!\S)|\((?:\\\S|\\(?!\S)|[^()\s\\])*\)|[^()\s\\])*)\s*"""
+          r"""(?:(?<=\s)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^)\\])*\))\s*)?\)|\]\(.*""")
+RAW = re.compile(r"(?=(%s|%s|\]\[(?:\\.|[^\[\]\\])*\]|\[\^[^\]\n]*\]|(?:://|www\.)[^ \n<]*))" % (HTML, TARGET), re.S | re.I)
 
 
 def read(rel):
@@ -185,90 +192,59 @@ def parse_frontmatter(fm_text):
     return fields, None
 
 
-def innermost(line):
-    """Return a line's text in lower case, without the quote and list markers in front of it."""
-    return line.strip()[MARKERS.match(line.strip()).end():].lower()
-
-
 def unquote(line, limit=-1):
-    """Take quote markers (up to `limit` of them) off the front of a line: how many, and the rest."""
-    depth = 0
-    while depth != limit and QUOTE.match(line):
-        depth, line = depth + 1, line[QUOTE.match(line).end():]
-    return depth, line
-
-
-def items_above(kept, quotes):
-    """Read upwards from the end of `kept`, in a quote `quotes` deep, for the list items that the
-    next line may be in.
-
-    Returns the columns where the text of the items that are still open starts: nothing below
-    them is further left, but for the lines of the paragraph straight above after its first,
-    which may hang out. And that column for the item which this paragraph began in, on the same
-    line, or None. Parsers differ on where an item ends that holds a link definition
-    ("[label]: target"), so none is returned from such a line upwards. Nor from more than 300
-    lines up, to keep long files fast."""
-    opens, nearest, low, below, hangs = [], None, None, None, True
-    for line, starts, plain in reversed(kept[-300:]):
-        depth, text = unquote(line)
-        body, margin = text.strip(), len(text) - len(text.lstrip())
-        if depth != quotes or "]:" in line:  # in another quote, or in none, the items above are over
+    """Take the quote markers (up to `limit` of them) off the front of a line: the column of each, and the rest."""
+    cols, at = [], 0
+    while len(cols) != limit:
+        m = QUOTE.match(line, at)
+        if not m:
             break
-        hung = hangs and plain and not starts  # a line of the paragraph straight above
-        if hangs and not hung and not (starts and plain) and below is not None:
-            low = below if low is None else min(low, below)  # that paragraph began on the line below
-        opens += [start for start in starts if low is None or start <= low]
-        if hangs and starts and plain:
-            nearest = starts[-1]
-        if body and not hung:
-            low = margin if low is None else min(low, margin)
-        hangs, below = hung, margin if body else below
-        if low is not None and low < 2 and not hangs:
-            break
-    return opens, nearest
+        cols.append(line.index(">", at))
+        at = m.end()
+    return tuple(cols), line[at:]
 
 
-def fenced_block(lines, i, real):
-    """Say whether lines[i] opens a fenced code block, and where that ends: ("code", n) if line n
-    closes it, ("open", n) if nothing does and line n is the first one outside it, ("unsure", n) if
-    this reader can't tell. None if it opens no block.
+def innermost(line):
+    """Return a line's text in lower case, without the quote, list and footnote markers in front of it."""
+    text = line.strip(" ")
+    return text[MARKERS.match(text).end():].lower()
 
-    `real` says whether a block can start on this line at all. If not, an indented fence is just
-    more of the text above it, as is all up to line n: ("text", n). What to drop there is up to
-    without_spans. Behind a list marker that starts no list item, the line that would close the
-    block may open one instead: ("unsure", n)."""
-    quotes, text = unquote(lines[i])
-    m = FENCE.fullmatch(text)
-    if not m or (m.group(2)[0] == "`" and "`" in m.group(3)):
-        return None
-    before, fence = m.group(1), m.group(2)
-    if ">" in before:  # a quote inside a list item
-        return "unsure", i
-    width, in_item = len(before), bool(before.strip())
-    if in_item and width - len(before.rstrip()) > 4:
-        return None  # that far behind the list marker it is an indented code line, not a fence
+
+def ruler(line):
+    """Say whether a line may be the ruler of a table, which makes the line above it the header
+    row. It may stand behind quote markers, and GitHub's parser allows two more kinds of space."""
+    return "-" in line and not line.strip("-|: >\x0b\x0c")
+
+
+def fenced_block(lines, i, quotes, width, fence, in_item):
+    """Find the end of the fenced code block that line i opens, in the quotes whose markers are in
+    the columns `quotes`. Its fence is `width` columns in behind them, straight behind a list
+    marker or not. Returns (True, n) if line n closes the block, (False, n) if nothing does and
+    line n is the first one outside it, and None if this reader can't tell."""
     for n in range(i + 1, len(lines)):
-        depth, text = unquote(lines[n], quotes)
-        if depth < quotes:
-            return "open", n  # the quote has ended, and the block with it
-        indent, text = len(text) - len(text.lstrip()), text.strip()
+        cols, text = unquote(lines[n], len(quotes))
+        if cols != quotes:  # the markers are fewer, or in other columns
+            if len(cols) == len(quotes) or text.lstrip(" ").startswith(">"):
+                return None  # this quote or another one; or what markdown-it takes for more of this one
+            return False, n  # the quote has ended, and the block with it
+        indent, text = len(text) - len(text.lstrip(" ")), text.strip(" ")
         if not text:
             continue
         closes = text.startswith(fence) and not text.strip(fence[0])
         if in_item:  # the item's text starts where the fence does, so less indentation ends it
             if indent < width:
-                return "open", n
+                return False, n
             if closes and indent <= width + 3:
-                return "code" if real else "unsure", n
+                return True, n
         elif width < 2:  # not in a list item, whose text starts at column 2 or later
             if closes and indent <= 3:
-                return "code", n
+                return True, n
         else:  # in a list item or just indented: only the fence's own column is certainly inside
             if indent < width or (closes and width < indent <= width + 3):
-                return "unsure", n
+                return None
             if closes and indent == width:
-                return "code" if real else "text", n
-    return "open", len(lines)
+                return True, n
+    return False, len(lines)
 
 
 def spans(text):
@@ -276,16 +252,17 @@ def spans(text):
     first ones without a partner: GitHub's parser (cmark-gfm) does not pair all of those after
     them. Nor does it pair more than 80 in a row."""
     found, at = [], 0
-    while TICKS.search(text, at):
+    while True:
         m = TICKS.search(text, at)
+        if not m:
+            return found
         at = m.end()
         if m.group(1):  # backticks open a span if a later run of them is exactly as long
             runs = re.compile("`+").finditer(text, at)
             at = next((c.end() for c in runs if len(c.group()) == len(m.group(1)) <= 80), 0)
             if not at:
-                break
+                return found
             found.append((m.start(), at))
-    return found
 
 
 def without_spans(lines):
@@ -299,7 +276,7 @@ def without_spans(lines):
     does every reading in between, and they are dropped. If not, nothing is: inline code that runs
     over a line break is checked like other text."""
     text, cuts, at, table = "\n".join(lines), [], 0, False
-    rulers = ["|" in line and "-" in line and not line.strip("-|: >") for line in lines]
+    rulers = [ruler(line) for line in lines]
     for n, line in enumerate(lines):
         if table or rulers[n] or rulers[n + 1:n + 2] == [True]:
             cuts += [at + cell.start() for cell in re.finditer(r"(?<!\\)\|", line)]
@@ -329,52 +306,90 @@ def without_code(md):
     """Drop fenced blocks and inline code, where `[int]($x)` or a sample link is not a link.
 
     Only what is certainly code is dropped: a link that is checked by mistake shows up as an error,
-    and one that is skipped by mistake does not."""
-    # kept: each line that stays, where the text of the list items that it starts begins, and
-    # whether it is, or as a list item starts with, plain paragraph text. Neither is known of a
-    # line that may be in a code or HTML block.
+    and one that is skipped by mistake does not. After a fence that may or may not open a block,
+    parsers can disagree on every later one, so from there on all is checked."""
     # html: for each HTML block that the lines may be in, what ends it ("" for a blank line) and
-    # how deep in quotes it started.
-    lines, kept, i, html = md.expandtabs(4).split("\n"), [], 0, set()
+    # how deep in quotes it started. A parser that does not skip a byte order mark reads the
+    # first lines as a paragraph, whatever they look like: as unknown as HTML.
+    # quotes: the columns of the last line's quote markers. Behind other markers nothing is known.
+    # sure: where the text starts of the list items that are certainly still open.
+    # maybe: for each list item or footnote that may still be open, its quote markers and the
+    # first and last column where a fence in it would open a block.
+    # anchored: the line follows a blank line or a dropped block, so it carries on no paragraph.
+    lines = md[md.startswith("\ufeff"):].expandtabs(4).split("\n")
+    html = {("", 0)} if md.startswith("\ufeff") else set()
+    kept, i, quotes, sure, maybe, anchored, blanks = [], 0, (), [], set(), True, 0
     while i < len(lines):
-        quotes, text = unquote(lines[i])
-        body, margin = text.strip(), len(text) - len(text.lstrip())
-        markers = ITEMS.match(body).group()
-        # Two kinds of line start nothing. One that is 4 or more columns in, unless a list item
-        # that starts at most 3 columns to its left holds it: it is more of the text above it,
-        # or else indented code. And straight under other text, a numbered item other than "1.",
-        # unless it leaves the item which that text is in.
-        under_text = bool(kept) and bool(unquote(kept[-1][0])[1].strip())
-        opens, nearest = items_above(kept, quotes) if margin > 3 or markers[:1].isdigit() else ([], None)
-        real = ((margin < 4 or any(start <= margin <= start + 3 for start in opens))
-                and (not under_text or not markers[:1].isdigit() or int(re.match(r"\d+", markers).group()) == 1
-                     or margin < (nearest or 0)))
-        # After a blank line, what does not start a block is indented code: dropped all the same.
-        kind, end = fenced_block(lines, i, real or not under_text) or ("line", i + 1)
-        if kind == "code" and not html:
-            kept.append(("", [], False))
-            i = end + 1
+        cols, text = unquote(lines[i])
+        body, col, inner = text.strip(" "), len(text) - len(text.lstrip(" ")), innermost(lines[i])
+        blanks = 0 if body else blanks + 1
+        # GitHub's parser ends a list item at the second blank line if all it holds is link definitions.
+        if cols != quotes or blanks > 1:
+            quotes, sure = cols, []
+        left = bool(sure) and col < sure[-1]  # the line leaves a list item
+        if body:  # a line further left ends a list item, unless it carries on a paragraph in it
+            sure = [start for start in sure if start <= col]
+            if anchored:
+                maybe = {(marks, first, last) for marks, first, last in maybe if marks != cols or first <= col}
+        rule = RULE.match(body[::-1])
+        own = ITEMS.match(body, 0, len(body) - (rule.end() if rule else 0)).group()
+        starts = [col + marker.end() for marker in re.finditer(BULLET + " +", own)]
+        bare = re.match(BULLET + "(?= |$)", body[len(own):])  # an empty item, or one that starts with indented code
+        maybe |= {(cols, start, start + 3) for start in starts + ([col + len(own) + bare.end() + 1] if bare else [])}
+        if "[^" in MARKERS.match(body).group():
+            maybe.add((cols, col + 1, len(md)))
+        # The markers certainly start list items if the line follows a blank line: if it starts
+        # none there, it is indented code, with all that its items would hold. Or if it is where
+        # a block can start and does not carry on a paragraph, which "2." would unless the line
+        # leaves a list item. Not if the line may be in HTML, or is what markdown-it reads as
+        # the header row of a table.
+        table = "|" in body and ruler("\n".join(lines[i + 1:i + 2]))
+        held = col < 4 or any(col <= start + 3 for start in sure)
+        if html or table or not (anchored or held and (left or not own[:1].isdigit() or own.startswith(("1.", "1)")))):
+            starts = []
+        # No fence: one with a backtick behind it; one that is 5 or more columns behind a list
+        # marker, which is indented code; and one that is 4 or more columns in and follows no
+        # blank line, if no list item or footnote that may be open can hold it. That far in, a
+        # fence opens a block only in one of those.
+        fence = FENCE.fullmatch(text)
+        odd = fence and re.search(r"[>\[]", fence.group(1))  # behind a quote marker that is not at the front, or a footnote's label
+        if fence and (fence.group(2)[0] == "`" and "`" in fence.group(3)
+                      or not odd and not body[len(own):].startswith(fence.group(2))
+                      or not (odd or held or anchored or any(first <= col <= last for _, first, last in maybe))):
+            fence = None
+        if fence:
+            # Certainly a block: a fence straight behind the markers of list items that certainly
+            # start here; one that is at most 3 columns in; and one further in that a list item
+            # certainly holds or that follows a blank line, where it is indented code if none does.
+            end = None
+            if not (html or table or odd) and (starts if own else held or anchored):
+                end = fenced_block(lines, i, cols, len(fence.group(1)), fence.group(2), bool(own))
+            if not end:
+                kept += lines[i:]
+                break
+            sure += starts
+            if end[0]:
+                kept.append("")
+                i, anchored = end[1] + 1, True
+            else:  # a block that nothing closes is checked too
+                kept += lines[i:end[1]]
+                i, anchored = end[1], False
             continue
-        if kind in ("unsure", "code"):  # "code": inside HTML, where a fence is not one
-            kind, end = "unsure", len(lines)  # where code ends is a guess from here on: check it all
-        end += kind == "text"  # with the line that would have closed it
-        starts = [margin + marker.end() for marker in re.finditer(r"(?:[-*+]|\d{1,9}[.)]) +", markers)] if real else []
-        # What starts nothing is paragraph text only under such text. Elsewhere it is indented code.
-        plain = (bool(body) and not NOT_TEXT.match(body[len(markers):] if starts else body)
-                 and (real or bool(kept) and kept[-1][2]))
-        for n in range(i, end):  # a block that nothing closes is checked too
-            if innermost(lines[n]).startswith("<"):
-                closes = next((close for opening, close in HTML_ENDS if innermost(lines[n]).startswith(opening)), "")
-                html.add((closes, unquote(lines[n])[0]))
-            sure = kind == "line" and not html
-            kept.append((lines[n], starts if sure else [], plain and sure))
-            html = {(closes, depth) for closes, depth in html
-                    if not (closes in lines[n].lower() if closes else not unquote(lines[n], depth)[1].strip())}
-        i = end
+        if inner.startswith("<"):
+            ends = [close for opening, close in HTML_ENDS if inner.startswith(opening)  # a tag name ends where the name does
+                    and (not opening[1:].isalpha() or inner[len(opening):len(opening) + 1] in ("", " ", ">"))]
+            html.add(((ends + [""])[0], len(cols)))
+        # A ">" that ends an HTML block is not one of the line's quote markers.
+        html = {(close, depth) for close, depth in html if not (
+            close in (inner if close == ">" else lines[i].lower()) if close
+            else not unquote(lines[i], depth)[1].strip(" "))}
+        kept.append(lines[i])
+        sure += starts
+        i, anchored = i + 1, not body
 
     out, group = [], []
-    for line, _, _ in kept + [("", [], False)]:
-        if unquote(line)[1].strip():
+    for line in kept + [""]:
+        if unquote(line)[1].strip(" "):
             group.append(line)
         else:  # a blank line always ends a paragraph
             out += [without_spans(group), line] if group else [line]

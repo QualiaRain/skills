@@ -7,7 +7,7 @@ next to them must still fail.
 
 Usage: python3 -m unittest test_validate
 """
-import os, shutil, subprocess, sys, tempfile, unittest
+import os, re, shutil, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL = os.path.join("skills", "gh-comment-watch", "SKILL.md")
@@ -211,11 +211,11 @@ class InputFormsTest(unittest.TestCase):
                     self.assertIn(problem, self.verdict(fm, env=env))
 
     def reported(self, bodies):
-        """Check each body as a file of its own. Returns, for each, whether a link in it was reported."""
+        """Check each body as a file of its own. Returns, for each, the link targets that were reported."""
         for n, body in enumerate(bodies):
             self.write("skills/demo/references/%d.md" % n, body.replace("real.md", "../real.md"))
         out = self.verdict()
-        return [("references/%d.md: broken relative link 'no.md" % n) in out for n in range(len(bodies))]
+        return [re.findall(r"references/%d\.md: broken relative link '(.*)'" % n, out) for n in range(len(bodies))]
 
     def test_code_that_looks_like_a_link(self):
         bodies = (
@@ -227,16 +227,28 @@ class InputFormsTest(unittest.TestCase):
             "- a\n  - b:\n      ```\n      [x](no.md)\n      ```\n", "1. a\n2. ```\n   [x](no.md)\n   ```\n",
             "1. item\n\n   more\n    ```\n    [x](no.md)\n    ```\n", "- a\n\t```\n\t[x](no.md)\n\t```\n",
             "text\n1. ```\n   [x](no.md)\n   ```\n", "text\n- ```\n  [x](no.md)\n  ```\n",
-            "- outer\n  1. first\n  2. ```\n     [x](no.md)\n     ```\n", "1. a\ntext\n2. ```\n   [x](no.md)\n   ```\n",
-            "- a\ntext\n    ~~~\n    [x](no.md)\n    ~~~\n", "[c]: real.md\n\n- a\ntext\n    ~~~\n    [x](no.md)\n    ~~~\n",
-            "- a\n\n  b\nlazy\n    ~~~\n    [x](no.md)\n    ~~~\n", "- - a\nlazy\n    ~~~\n    [x](no.md)\n    ~~~\n",
-            "- > q\nfoo\n    ~~~\n    [x](no.md)\n    ~~~\n",
-            # Indented code after a blank line. A fenced block after text that only looks like one.
-            "text\n\n    ```\n    [x](no.md)\n    ```\n", "text\n    ~~~\n    x\n    ~~~\n\n```\n[x](no.md)\n```\n",
+            "- outer\n  1. first\n  2. ```\n     [x](no.md)\n     ```\n", "9. a\n10. b:\n    ```\n    [x](no.md)\n    ```\n",
+            "- a\n\n  - b\n\n    text\n    ```\n    [x](no.md)\n    ```\n", "1. a\n\n   - b\n     ```\n     [x](no.md)\n     ```\n",
+            "> - a\n>   - b\n>     ```\n>     [x](no.md)\n>     ```\n", "- a\n\n\n  ```\n  [x](no.md)\n  ```\n",
+            "10. ```\n    x\n    ```\n    more\n    ```\n    [x](no.md)\n    ```\n",
+            # What a block holds is code whatever it looks like. One that is never closed ends
+            # with its list item or quote, and the next fence opens a block again.
+            "```\n> [x](no.md)\n```\n", "```\n---\n[x](no.md)\n```\n", "> ```\n> example\n\n```\n[x](no.md)\n```\n",
+            "- ```\n  example\n\n```\n[x](no.md)\n```\n",
+            # Indented code after a blank line. A fenced block after text that only looks like one:
+            # that far in, a fence opens a block only in a list item, and none there can hold it.
+            "text\n\n    ```\n    [x](no.md)\n    ```\n", "- a\n\n      ~~~\n      [x](no.md)\n      ~~~\n",
+            "text\n\n    - b\n      ```\n      [x](no.md)\n      ```\n", "```\nx\n```\n    ```\n    [x](no.md)\n    ```\n",
+            "text\n    ~~~\n    x\n    ~~~\n\n```\n[x](no.md)\n```\n",
+            "* item\n  text:\n      ```\n      x\n      ```\n\n```\n[x](no.md)\n```\n",
+            "- a\n\ntext\n    ~~~\n    x\n    ~~~\n\n```\n[x](no.md)\n```\n",
+            "text\n      - b\n    ~~~\n    x\n    ~~~\n\n```\n[x](no.md)\n```\n",
             # Inline code on one line.
             "Write `[text](url)` or ``[a](`b`)``.\n", "[a]`x`(no.md)\n", "a \\\\`[x](no.md)` b\n",
             "- Run `git status [x](no.md)` now,\n  then `git add`.\n", "> Run `git status [x](no.md)` now,\n> then `git add`.\n",
             "`[x](no.md)` and a stray `` here\n",
+            # A dropped block and an empty quote line each end a paragraph.
+            "a stray `\n```\ncode\n```\n`[x](no.md)` b\n", "a stray `\n>\n`[x](no.md)` b\n",
             # After a link, whatever the form of its target and title.
             "See [the guide](real.md \"A \\\"good\\\" guide\") and `[x](no.md)`.\n",
             "See [the guide](real.md 'A guide') and `[x](no.md)`.\n", "See [the guide](real.md\n\"A guide\") and `[x](no.md)`.\n",
@@ -249,12 +261,13 @@ class InputFormsTest(unittest.TestCase):
             "Use <project>/tmp and `git status [x](no.md)` now.\n", "If a < b then `x [x](no.md)` and c > d.\n",
             "don't <b>x</b> `[x](no.md)` it's\n", "<!-- prettier-ignore -->\n```\n[x](no.md)\n```\n",
             "<details>\n<summary>S</summary>\n\n```\n[x](no.md)\n```\n\n</details>\n", "<PRE>\nx\n</PRE>\n\n```\n[x](no.md)\n```\n",
+            "<prerequisites>\nx\n</prerequisites>\n\n```\n[x](no.md)\n```\n",
             "| a | b |\n| --- | --- |\n| `[x](no.md)` | c |\n", "| a | b |\n| --- | --- |\n| `x \\| [x](no.md)` | c |\n",
             # Links that resolve.
             "[ok](real.md) [ok](real.md#x) [up](#x) [web](https://a.b/#c)\n")
         for body, reported in zip(bodies, self.reported(bodies)):
             with self.subTest(body=body):
-                self.assertFalse(reported)
+                self.assertEqual(reported, [])
         self.assertEqual(self.verdict(body=bodies[0]), "OK: 1 skills valid.\n")
 
     def test_broken_link_next_to_code(self):
@@ -269,30 +282,65 @@ class InputFormsTest(unittest.TestCase):
             "- ```\n  code `\ntext [x](no.md) `tick`\n", "- item\n\n  ```\n  code\n\n[x](no.md)\n\n```\ncode\n```\n",
             "- > ```\n    code\n\n    [x](no.md)\n    ```\n", "text\n    > ~~~\n    > [x](no.md)\n    > ~~~\n",
             "1. a\n   ```\n     ```\n     [x](no.md)\n   ```\n",
+            # Quote markers in other columns may be another quote. And markdown-it takes a ">"
+            # that is 4 columns in for more of the quote.
+            "- a\n  > ```\n  > code\n> [x](no.md)\n> ```\n", "> - a\n>   > ```\n> > [x](no.md)\n> > ```\n",
+            "> ~~~\n    > x\n> ~~~\n> [x](no.md)\n> ~~~\n", "- > ~~~\n  > code\n  > ~~~\n  > [x](no.md)\n  > ~~~\n",
+            "> ~~~\n >  code\n > ~~~\n > [x](no.md)\n > ~~~\n",
+            # Behind a list marker, a closing fence is at most 3 columns in and text at most 4.
+            "- ```\n  a\n      ```\n  ```\n  [x](no.md)\n  ```\n", "-     a\n  b\n      ~~~\n      [x](no.md)\n      ~~~\n",
             # Straight under a paragraph, a fence far in or behind "2." is more of that paragraph.
             "text\n    ~~~\n    [x](no.md)\n    ~~~\n", "text\n2. ```\n   [x](no.md)\n   ```\n",
             "text\n    - ~~~\n      [x](no.md)\n      ~~~\n", "1. item\n\npara\n    ~~~\n    [x](no.md)\n    ~~~\n",
-            "text\n2.      ~~~\n        [x](no.md)\n        ~~~\n",
+            "text\n2.      ~~~\n        [x](no.md)\n        ~~~\n", "text\n2. ~~~\n   ```\n```\n[x](no.md)\n```\n",
             "    ```\n[x](no.md)\n    ```\n", "- a\n        ~~~\n        [x](no.md)\n        ~~~\n",
             "1.    a\n    ~~~\n    [x](no.md)\n    ~~~\n", "- a\n  - b\n\n  text\n      ~~~\n      [x](no.md)\n      ~~~\n",
             "- outer\n  1. a\n\n  text\n  2. ~~~\n     [x](no.md)\n     ~~~\n", "1. a\n# h\ntext\n2. ```\n   [x](no.md)\n   ```\n",
             "* item\n>\n  ===\n    ```\n    > [x](no.md) `\n    > `code`\n\n    ``````\n",
             "text\n\n    2. x `\na | b\n10. ~~~\n    [x](no.md) `\n\n    ~~~~~~\n",
             "> word\ntwo words\n> 2. ```\n>        ~~~\n>    ```\n>   ```\n>   > [x](no.md)\n>   ```\n",
-            # A list item is over once a line is further left that carries on no paragraph of
-            # it: one that is no paragraph text, or that follows code or a heading.
+            # A list item is certainly open only until a line is further left: that line ends
+            # it unless it carries on a paragraph in it, and a fenced block there always does.
+            # From then on a fence far in is checked.
+            "1. a\ntext\n2. ```\n   [x](no.md)\n   ```\n", "- a\ntext\n    ~~~\n    [x](no.md)\n    ~~~\n",
+            "[c]: real.md\n\n- a\ntext\n    ~~~\n    [x](no.md)\n    ~~~\n", "- a\n\n  b\nlazy\n    ~~~\n    [x](no.md)\n    ~~~\n",
+            "- - a\nlazy\n    ~~~\n    [x](no.md)\n    ~~~\n", "- > q\nfoo\n    ~~~\n    [x](no.md)\n    ~~~\n",
+            "- >\nb\n    ~~~\n    [x](no.md)\n    ~~~\n", "- a\n```\ncode\n```\n  b\n    ~~~\n    [x](no.md)\n    ~~~\n",
+            "> 1. a\n    ~~~\n    [x](no.md)\n    ~~~\n",
+            # A fence that far in is text only if no list item above can hold it. One can after a
+            # line that carries on its paragraph, with a quote in it, or with nothing behind its marker.
+            "1.  a\nb\n    ~~~\n\n    ~~~\n    [x](no.md)\n    ~~~\n", "- a\n\n  > q\n    ~~~\n\n    ~~~\n    [x](no.md)\n    ~~~\n",
+            "-\n  a\nb\n    ~~~\n\n    ~~~\n    [x](no.md)\n    ~~~\n",
             "  - a\n---\nfoo\n      ~~~\n      [x](no.md)\n      ~~~\n", "  - a\n-      x\nfoo\n      ~~~\n      [x](no.md)\n      ~~~\n",
             "1) x\n\n       b\ns\n    ~~~\n    [x](no.md)\n    ~~~\n", "- # h\nfoo\n    ~~~\n    [x](no.md)\n    ~~~\n",
             "1) x\n   # h\n       b\ns\n    ~~~\n    [x](no.md)\n    ~~~\n", "1. # h\ntext\n2. ~~~\n   [x](no.md)\n   ~~~\n",
             # A list marker that starts no item, and what may be in a code or HTML block, say
-            # nothing about list items.
+            # nothing about list items. Nor does a rule, or what markdown-it reads as the header
+            # row of a table: a line with a "|" above a ruler, whatever it starts with.
+            "- - -\n  text\n    ~~~\n    [x](no.md)\n    ~~~\n", "- * * *\n    text\n      ~~~\n      [x](no.md)\n      ~~~\n",
+            "- Name | Use\n  --- | ---\n\n  Notes:\n    ~~~\n    [x](no.md)\n    ~~~\n",
+            "- a | b\n  --- | ---\n  c | d\ne\n    ~~~\n    [x](no.md)\n    ~~~\n", "``` | x\n-|-\n[x](no.md)\n```\n",
             "text\n    - x\n      ~~~\n      [x](no.md)\n      ~~~\n", "- ```\n  - x\nfoo\n    ~~~\n    [x](no.md)\n    ~~~\n",
             "<!--\n- x\n-->\nfoo\n    ~~~\n    [x](no.md)\n    ~~~\n",
             "<!--\n - x\n   -->\n   foo\n     ~~~\n     [x](no.md)\n     ~~~\n",
             "  - a\n<!--\nx\n-->\nfoo\n      ~~~\n      [x](no.md)\n      ~~~\n",
-            # Parsers differ on where a list item ends that holds a link definition.
+            # Parsers differ on where a list item ends that holds a link definition: GitHub's
+            # ends it at the second blank line.
             "- [c]: real.md\n\n\n  text\n    ~~~\n    [x](no.md)\n    ~~~\n", "1. [c]: real.md\nb\n2. ~~~\n   [x](no.md)\n   ~~~\n",
             "- a\n\n  [c\n  d]: real.md\nb\n    ~~~\n    [x](no.md)\n    ~~~\n",
+            # Markdown's white space is the space and the tab, and its digits are 0-9.
+            "```\na\n```\xa0\n```\n[x](no.md)\n```\n", "```\na\n```\u3000\n```\n[x](no.md)\n```\n",
+            "`a\n\xa0\nb` [x](no.md) `c`\n", "<div>\n\xa0\n```\n</div>\n\n[x](no.md)\n\n```\ncode\n```\n",
+            "\xa0- a\n    ~~~\n    [x](no.md)\n    ~~~\n", "\u0661. ~~~\n   [x](no.md)\n   ~~~\n",
+            "1234567890. ~~~\n             [x](no.md)\n             ~~~\n",
+            # A parser that does not skip a byte order mark reads line 1 as text.
+            "\ufeff```\ncode\n```\n[x](no.md)\n```\ncode\n```\n", "\ufeff```\n[x](no.md)\n```\n",
+            "\ufeff<!--\n\n```\n-->\n[x](no.md)\n```\ncode\n```\n",
+            # GitHub reads a footnote as a block that holds what is 4 columns in below it.
+            "[^a]: text\n    ~~~\n\n    ~~~\n    [x](no.md)\n    ~~~\n\nsee [^a]\n",
+            "[^a]: ~~~\n    code\n\n    ~~~\n    [x](no.md)\n    ~~~\n\nsee [^a]\n",
+            "[^a]: <pre>\n\n    ~~~\n    </pre>\n    [x](no.md)\n    ~~~\n\nsee [^a]\n",
+            "[^a]: - x\n      ~~~\n\n      ~~~\n      [x](no.md)\n      ~~~\n\nsee [^a]\n",
             # Between pieces of inline code, not in one.
             "`a` [x](no.md) `b`\n", "[`code`](no.md)\n", "`git\nstatus` [x](no.md) `b`\n", "\\` [x](no.md) \\`\n",
             "`a [x](no.md) ``b\n", "[x](no.md#part)\n",
@@ -304,20 +352,25 @@ class InputFormsTest(unittest.TestCase):
             "A ` tick\n---\n[x](no.md) and another ` tick\n", "a `\n***\n[x](no.md) `\n", "a `\n> [x](no.md) `\n",
             "# h `\n[x](no.md) `\n", "1. > a\n   > ` `` [x](no.md)\n  > b ` tick\n", ">  ``\n`` [x](no.md) ``\n",
             "    `code\n[x](no.md) ` tick\n", "1. a ` [x](no.md)\n    > `\n", "[a]: `x\n[x](no.md) `\n",
-            # Nor do two in different cells of a table.
+            # Nor do two in different cells of a table, whose ruler needs no "|" if it has one
+            # column, and may hold a form feed for GitHub.
             "a ` | b\n--- | ---\n[x](no.md) | `\n", "a ` | [x](no.md) `\n--- | ---\n",
             "| a | b |\n| --- | --- |\n| ` | [x](no.md) ` |\n", "text ` [x](no.md)\na ` | b\n--- | ---\n",
             "> a ` | [x](no.md) `\n> --- | ---\n", "> a ` | [x](no.md) `\n    > --- | ---\n",
+            "| a |\n:-:\n` [x](no.md) | `\n", "| a |\n---\n` [x](no.md) | `\n",
+            "10. > a | b\n    > --- | ---\n    > ` | [x](no.md) `\n", "a | b\n---\x0c| ---\n` | [x](no.md) `\n",
             # In a link's target, title or label, a backtick is not one.
             "[a](real.md 'ti`tle') [x](no.md) ` and `more`\n", "![a](real.md \"ti`tle\") [x](no.md) ` and `more`\n",
             "[a](real.md\n\"ti`tle\") [x](no.md) ` and `more`\n", "[a](<real.md> (a\\)`b)) [x](no.md) ` and `more`\n",
             "[a](r(e(a)l).md \"`\") [x](no.md) ` and `more`\n", "[a][b`c] [x](no.md) ` and `more`\n\n[b`c]: real.md\n",
+            "[^a`b]: text [x](no.md) `c`\n\nsee [^a`b]\n",
             # In HTML, a backtick or a fence is not one.
             "a `\n<!-- c -->\n[x](no.md) `\n", "text <!-- ` --> [x](no.md) `tick`\n",
             "text <!-- > ` --> [x](no.md) `tick`\n", "text <a title=\"`\"> [x](no.md) `tick`\n",
             "text <a title=\">`\"> [x](no.md) ` and `more`\n", "text <![cdata[ a > ` ]]> [x](no.md) ` and `more`\n",
             "text <?x > ` ?> [x](no.md) ` and `more`\n", "text <mailto:a'`b> [x](no.md) ` and `more`\n",
             "if x<y <!-- > ` --> [x](no.md) ` and `more`\n",
+            "text <!-- > ` " + "x" * 1100 + " --> [x](no.md) ` and `more`\n",
             "<!--\n```\n-->\n[x](no.md)\n```\ncode\n```\n", "1. <div>\n   tick `\n[x](no.md) `\n",
             "<pre>\n```\n</pre>\n\n```bash\ncode\n```\n[x](no.md)\n```\n",
             "<div>\n>\n```\n</div>\n\n[x](no.md)\n\n```\ncode\n```\n",
@@ -325,22 +378,38 @@ class InputFormsTest(unittest.TestCase):
             "    <b>x</b>\n<!--\n\n```\n-->\n   2. two words\n     [x](no.md) `\n\n```bash\n```\n",
             "- <!--\n  ```\n  -->\n  [x](no.md)\n  ```\n  code\n  ```\n",
             "> <!--\n> ```\n> -->\n> [x](no.md)\n> ```\n> code\n> ```\n", "<!--\na > b\n```\n-->\n[x](no.md)\n```\ncode\n```\n",
+            # The ">" that ends a declaration is not a quote marker. A tag name ends where the name does.
+            "> <!X\n> ```\n> >\n> [x](no.md)\n> ```\n", "- > <!X\n  > ```\n  > >\n  > [x](no.md)\n  > ```\n",
+            "<pre-x a='</pre>'>\n```\n</pre-x>\n\n[x](no.md)\n\n```\ncode\n```\n",
+            "<![CDATA[\nx > y\n\n```\n]]>\n[x](no.md)\n```\ncode\n```\n",
             # GitHub's parser pairs no more than 80 backticks, and not all that follow a stray one.
-            # It reads a web address up to the next space.
+            # It reads a web address up to the next space, and a no-break space is none.
             "`" * 81 + " [x](no.md) " + "`" * 81 + "\n", "a `` b `c` and `[x](no.md)`\n",
-            "see http://e.x/` [x](no.md) ` and `more`\n", "see www.e.x/` [x](no.md) ` and `more`\n")
+            "see http://e.x/` [x](no.md) ` and `more`\n", "see www.e.x/` [x](no.md) ` and `more`\n",
+            "see http://e.x/a\xa0` [x](no.md) `\n")
         # These kinds of HTML block end at their own closing mark, not at a blank line.
         bodies += tuple("%s\n\n```\n%s\n[x](no.md)\n```\ncode\n```\n" % kind for kind in (
             ("<pre>", "</pre>"), ("<script>", "</script>"), ("<style>", "</style>"), ("<textarea>", "</textarea>"),
-            ("<?x", "?>"), ("<![CDATA[", "]]>"), ("<!X", ">")))
+            ("<?x", "?>"), ("<![CDATA[", "]]>"), ("<!X", ">"), ("<PRE>", "</PRE>")))
         for body, reported in zip(bodies, self.reported(bodies)):
             with self.subTest(body=body):
-                self.assertTrue(reported)
+                self.assertIn("no.md", [target.split("#")[0] for target in reported])
         self.assertIn("SKILL.md: broken relative link 'no.md", self.verdict(body=bodies[0]))
+
+    def test_one_line_cannot_stall_the_linter(self):
+        # A backslash in a link target was once read in two ways, so each one doubled the time.
+        self.assertEqual(self.verdict(), "OK: 1 skills valid.\n")
+        self.write("skills/demo/references/slow.md", "[a](" + "\\a" * 60 + " x\n"
+                   "[log](C:\\Users\\me\\AppData\\Local\\Temp\\a\\b\\c\\d\\e\\f\\g\\h\\i\\j my file.txt)\n"
+                   + "<!-- x > " * 5000 + "\n\n" + "- " * 5000 + "x\n\n[a](b" + " " * 50000 + "x)\n")
+        r = subprocess.run([sys.executable, os.path.join(HERE, "validate.py"), self.root],
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.stdout, "OK: 1 skills valid.\n")
 
     def test_unshipped_name_that_is_also_a_word(self):
         self.assertIn("OK", self.verdict(body="Write a handoff.\n"))
         self.assertIn("'handoff' lacks", self.verdict(body="Use `handoff` first.\n"))
+        self.assertIn("OK", self.verdict(body="Use `handoff` (not included in this pack) first.\n"))
 
     def test_python_encodings(self):
         self.write("skills/demo/bom.py", b"\xef\xbb\xbfprint(1)\n")

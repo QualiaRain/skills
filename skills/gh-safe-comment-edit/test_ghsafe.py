@@ -88,6 +88,19 @@ try:
         check("_read rejects a cp1252 file", True)
 finally:
     os.remove(tmp)
+for label, data in (("UTF-32", "hi".encode("utf-32")),
+                    ("UTF-16 hiding NULs", b"\xff\xfe" + "hi".encode("utf-32-le"))):
+    fd, tmp = tempfile.mkstemp(suffix=".md")
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+    try:
+        try:
+            ghsafe._read(tmp)
+            check("_read rejects " + label, False)
+        except ValueError:
+            check("_read rejects " + label, True)
+    finally:
+        os.remove(tmp)
 check("temp files cleaned up", not os.path.exists(tmp))
 
 # --- mojibake detector: flags mangled text, leaves real Unicode alone ---
@@ -98,6 +111,10 @@ check("find_mojibake ignores CJK", ghsafe.find_mojibake("\u65e5\u672c\u8a9e") ==
 
 # --- CLI separator: a typed \n becomes a real newline ---
 check("_sep turns literal \\n into newline", ghsafe._sep("\\n\\n---\\n\\n") == "\n\n---\n\n")
+
+# --- _join drops only the newlines the separator supplies ---
+check("_join default sep dedupes blank lines", ghsafe._join("a\n\n", "\n\n", "\nb") == "a\n\nb")
+check("_join empty sep keeps line boundaries", ghsafe._join("```\n", "", "After") == "```\nAfter")
 
 
 # --- fake gh: exercise the write + verify paths with no network ---

@@ -166,15 +166,25 @@ def prepend(repo, kind, ident, note, sep="\n\n---\n\n", if_absent=None, allow_mo
         return None  # already prepended; no-op
     if not normalize(note).strip():
         raise ValueError("refusing to prepend an empty note")
-    new = normalize(note).rstrip("\n") + sep + normalize(body).lstrip("\n")
+    new = _join(normalize(note), sep, normalize(body))
     return set_body(repo, kind, ident, new, allow_mojibake=allow_mojibake)
+
+
+def _join(left, sep, right):
+    """Join with `sep`, dropping only the newlines `sep` itself supplies (so a custom
+    separator like "" keeps each side's own line boundaries intact)."""
+    if sep.startswith("\n"):
+        left = left.rstrip("\n")
+    if sep.endswith("\n"):
+        right = right.lstrip("\n")
+    return left + sep + right
 
 
 def append(repo, kind, ident, text, sep="\n\n", allow_mojibake=False):
     if not normalize(text).strip():
         raise ValueError("refusing to append empty text")
     body = get_body(repo, kind, ident)
-    new = normalize(body).rstrip("\n") + sep + normalize(text)
+    new = _join(normalize(body), sep, normalize(text))
     return set_body(repo, kind, ident, new, allow_mojibake=allow_mojibake)
 
 
@@ -202,8 +212,13 @@ def _read(path):
     """
     with open(path, "rb") as f:
         raw = f.read()
+    if raw[:4] in (b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff"):
+        raise ValueError("%s is UTF-32. Re-save it as UTF-8" % path)
     if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
-        return raw.decode("utf-16")
+        text = raw.decode("utf-16")
+        if "\x00" in text:
+            raise ValueError("%s decodes with NUL characters. Re-save it as UTF-8" % path)
+        return text
     if b"\x00" in raw:
         raise ValueError("%s contains NUL bytes (BOM-less UTF-16?). Re-save it as UTF-8" % path)
     try:

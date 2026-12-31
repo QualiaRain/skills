@@ -74,7 +74,8 @@ foreach ($d in Get-ChildItem $src -Directory) {
     $note = 'delete it once the new copy works'
     foreach ($k in $preserve) {
       if (-not (Test-Path (Join-Path $old $k))) { continue }
-      try { $same = (Get-FileHash (Join-Path $old $k)).Hash -eq (Get-FileHash (Join-Path $target $k)).Hash } catch { $same = $false }
+      # Not Get-FileHash: it failed in Windows PowerShell 5.1 started from PowerShell 7, which is how CI runs it.
+      try { $same = (Get-Content (Join-Path $old $k) -Raw) -ceq (Get-Content (Join-Path $target $k) -Raw) } catch { $same = $false }
       if (-not $same) { $note = "its $k is not the same as the installed one, so check it before you delete it" }
     }
     Write-Host "$($d.Name): an earlier unfinished install is in $old ($note)."

@@ -1,11 +1,16 @@
 ---
 name: windows-elevation-uac
-description: "Elevated Windows commands and system mutations - RunAs, admin .reg imports, reg add, .reg authoring, BCDEDIT, diskpart, driver and INF installs, NVIDIA Profile Inspector (.nip) / QoS profiles, BitLocker. UAC is fire-and-forget, so silent failure looks like a denied prompt: wait for an explicit go before each one, verify from a log written inside the elevated script, bundle under one UAC. And reg add exit 0 is NOT verification - diff before importing. Not for reg query."
+description: >-
+  Run elevated Windows commands and system mutations safely - Start-Process -Verb RunAs, sudo for Windows, admin .reg imports, reg add, .reg authoring, BCDEDIT, diskpart, driver and INF installs, NVIDIA Profile Inspector (.nip) / QoS profiles, BitLocker. UAC is fire-and-forget, so a silent failure looks like a denied prompt: wait for an explicit go before each prompt, verify from a log written inside the elevated script, bundle work under one UAC. reg add exit 0 is NOT verification - diff before importing, read back after. Not for read-only reg query, .ps1 encoding (powershell-scripting-encoding) or Bash quoting (bash-on-windows).
 ---
 
 # Elevation on Windows
 
 `Start-Process -Verb RunAs` is fire-and-forget — stdout/exit code unreliable, and the elevated process (`cmd` or `powershell`) opens in `C:\Windows\System32`, NOT your cwd. Use absolute paths inside anything you elevate.
+
+This skill owns the elevation step and verifying system changes. How to write the elevated `.ps1` so it survives encoding is `powershell-scripting-encoding`; quoting a command typed through the Bash tool is `bash-on-windows` (both in this pack).
+
+**`sudo` for Windows is the same UAC under another name.** Windows 11 24H2 and later can enable it (Settings > System > Advanced > Enable sudo; off by default). It still raises a UAC prompt, so every rule below applies to it. Its default mode, `forceNewWindow`, runs the command in a new window like `runas`, so output does not come back to your shell: verify from a log, as below. Do not enable sudo, or switch it to the `disableInput` or inline (`normal`) modes, to get output back: Microsoft documents those modes as a possible escalation-of-privilege vector. (Source: https://learn.microsoft.com/en-us/windows/advanced-settings/sudo/ , checked 2026-12-31.)
 
 - **Pause and warn before every UAC prompt — and wait for an explicit "go".** Before any `Start-Process -Verb RunAs` call: (1) describe in user-facing text what the prompt will do and why, (2) STOP your turn there and wait for the user to confirm (a "yes", "go", "ready", or equivalent), and (3) only then fire. Announcing without waiting is NOT enough — the auto-mode classifier will block it, correctly, because the user may be mid-keystroke and accidentally dismiss the prompt. Never fire two UAC prompts in quick succession even after an initial go-ahead; each one needs its own confirmation. If a prompt is canceled or declined, STOP and hand off; do not retry without explicit re-approval. **Exception:** if the user has just said something like "go ahead and fire the UAC" or "do it" in direct response to your warning, that *is* the confirmation — don't ask twice. (The auto-mode classifier has blocked announce-but-don't-wait attempts in practice.)
 - A silent failure (System32 cwd, missing `cd /d` in a `.bat`, missing `-Wait`) looks identical to a denied UAC prompt. Do not conflate them.

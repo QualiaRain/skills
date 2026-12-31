@@ -1,7 +1,8 @@
 # NVIDIA driver-side output colour state for the primary display, via nvapi_QueryInterface.
 # Reads: colour format (RGB / YUV444 / YUV422 / YUV420), colorimetry, selection policy,
 # dynamic range (Full VESA vs Limited CEA 16-235), bpc, and digital vibrance level.
-# -FixRange writes dynamic range back to Full if it is currently Limited (the one write this makes).
+# -FixRange acts only if dynamic range is currently Limited, and then sets Full range AND RGB output
+# format, colorimetry 0 and selection policy USER (bpc unchanged). It is the only write this makes.
 #
 # REQUIRES PowerShell 7 (pwsh): uses the ::Get[T]() generic-method call syntax, which 5.1 cannot parse.
 #

@@ -1,7 +1,7 @@
 ---
 name: upstream-submission-walkthrough
 description: >-
-  Step-by-step EXECUTION walkthrough for pushing staged fix branches to your fork and opening upstream PRs, after the bodies are drafted. Gates every step on your typed go, with a separate pause before the irreversible PR-open. Triggers - push the PRs, ship these fixes upstream, open the pull requests, send these to the maintainer.
+  Step-by-step EXECUTION walkthrough for pushing staged fix branches to your fork and opening upstream PRs, after the bodies are drafted. Gates every outward step on your typed go, with a separate pause before the irreversible PR-open and another before the remaining PRs. Triggers - push the PRs, ship these fixes upstream, open the pull requests, send these to the maintainer, resume the PR submission. Not for drafting PR text or editing an existing comment or PR body; editing is gh-safe-comment-edit.
 ---
 
 # Upstream submission walkthrough (owner-gated execution)
@@ -63,8 +63,14 @@ For **each** step below:
    use AskUserQuestion or multiple-choice buttons here**: before an irreversible
    public step, a typed reply is harder to give by accident than a click.
 3. **Run only that step, then report** what happened before moving on.
-4. **Nothing is pushed or opened without an explicit go** — and the public PR-open
-   gets its own separate PAUSE (step 6 below). Silence is not consent.
+4. **Nothing is pushed, opened, or posted without an explicit go** — and the public
+   PR-open gets its own separate PAUSE (step 6 below). Silence is not consent.
+   A go covers **only the step it answered**: a go on step 5 does not cover step 6,
+   a go on PR #1 does not cover the rest, and a go given before a halt does not
+   survive the halt. "Looks good" on a preview is feedback, not a go — ask.
+5. **The outward steps** are exactly: push to the fork (step 5), open PR #1
+   (step 6-7), open the remaining PRs (step 7b), and any comment or body edit on
+   the upstream repo afterwards. Each one needs its own fresh go.
 
 Keep each explanation scannable (front-loaded, tight). If the owner has been away a
 while, open with a one-line recap of where the sequence is.
@@ -117,23 +123,49 @@ Generalize the mechanics to the repo at hand. Gate each step per §1.
 - **Step 5 — Push branches to the fork.** `git -C <clone> push <fork-remote>
   <branch>` per branch (NOT the upstream remote). If a pre-push hook exists it fires
   per branch; halt and report if any trips. Reversible; maintainer not notified.
-- **Step 6 — PAUSE for an explicit public-push go.** This is the irreversible gate.
+- **Step 6 — PAUSE for an explicit PR-open go.** This is the irreversible gate.
   State plainly that the next action opens real PRs the maintainer will see and that
   can't be deleted. Wait for a fresh, explicit go for *this* step — a prior "go" on
   the push does not carry over.
-- **Step 7 — Open PR #1 first, then verify, then the rest.** Open the highest-impact
-  PR alone: `gh pr create --repo <upstream> --base <default-branch> --head
-  <fork-owner>:<branch> --title "<title>" --body-file <file>`. Then `gh pr view
-  <url>` to confirm it rendered (title, body, any disclosure line intact). Only after
-  it's confirmed good, open the remaining PRs. A wrong render → halt and report.
+- **Step 7 — Open PR #1 alone, then verify.** Open the highest-impact PR only:
+  `gh pr create --repo <upstream> --base <default-branch> --head
+  <fork-owner>:<branch> --title "<title>" --body-file <absolute-file>`. Always pass
+  all of `--repo`, `--base`, `--head`: without `--head`, gh works from the current
+  branch and may offer to push or fork for you, which is an outward step nobody
+  approved. Then `gh pr view <url>` to confirm it rendered (title, body, any
+  disclosure line intact). A wrong render → halt and report.
+- **Step 7b — PAUSE again, then open the rest.** Report PR #1's URL and render, and
+  wait for a fresh go before opening the remaining PRs (each still one per Bash call).
+  The owner may want to see PR #1 land, or wait for the maintainer, first.
 - **Step 8 — Report + record + clean up.** Report all PR URLs, update any durable
   notes the owner keeps (mark "submitted", record the URLs), delete the scratch body
-  files, and commit the notes if they live in a repo. A shape that works well: one
+  files, and commit the notes locally if they live in a repo (pushing that commit
+  is another outward step: ask). A shape that works well: one
   notes file holding the drafted bodies plus a "Push sequence" section recording each
   step's outcome and the final PR URLs, so an interrupted run can resume from it.
 
 **Stop conditions (halt and report, never push through):** a gate or hook failure;
-a branch that won't cleanly rebase; PR #1 rendering wrong; or the owner asking to stop.
+a branch that won't cleanly rebase; PR #1 rendering wrong; any `gh pr create` that
+errors or times out; or the owner asking to stop.
+
+**A failed or timed-out `gh pr create` may still have opened the PR.** Before any
+retry, check `gh pr list --repo <upstream> --head <branch> --state all` (or the
+repo's PR page). A retry on top of a PR that did open creates a duplicate the
+maintainer is notified about. Retry only after the owner's go.
+
+**Not a safe preview:** `gh pr create --dry-run` prints the PR instead of creating
+it, but the gh manual warns it "May still push git changes". Preview from the body
+files (§4), not from `--dry-run`.
+
+**Fork owned by an organization:** the gh manual says `--head <user>:<branch>`
+does not currently support organizations as the user. Stop and ask the owner how
+they want to open it (for example from the fork's page in the browser) rather than
+improvising.
+
+**After the PRs are open:** fixing a typo in a PR body or replying on the thread is
+another outward step — get a go, and on Windows use `gh-safe-comment-edit` (in this
+pack) so the edit isn't mangled; `gh-comment-watch` (in this pack) can follow the
+threads for maintainer replies.
 
 **Operational: open each PR with a CLEAN, standalone `gh pr create` and an ABSOLUTE
 `--body-file` path.** Hooks that inspect `gh pr create` (for example, one that checks
@@ -141,7 +173,7 @@ for a disclosure line) typically read the `--body-file`, and fail if they can't
 resolve it — which happens when the path is RELATIVE (the hook's cwd differs) or the
 `gh pr create` is buried inside a loop / `$()` / a multi-command script. So: one PR
 per Bash call, literal absolute body path, no wrapping. PR #1 alone first (verify
-render), then the remaining ones as separate Bash calls.
+render), then — after the step-7b go — the remaining ones as separate Bash calls.
 
 ---
 
@@ -166,7 +198,9 @@ internal-repo PR, running the gate by itself, pushing to a second install, summa
 notes, a push to the fork's own default branch) all stayed silent. Recall under-reads
 on headless Opus — models tend to act on the request rather than load a skill in a
 one-shot probe — so treat recall numbers from headless probes with caution. Eval set:
-`evals/trigger-evals.json`.
+`evals/trigger-evals.json`. Two near-misses were added later and are not in the
+measured run: editing an already-open PR's body, and fixing a mangled upstream
+comment (both belong to `gh-safe-comment-edit`).
 
 ## Feedback (optional)
 

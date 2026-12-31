@@ -1,17 +1,26 @@
 name: validate
 on: [push, pull_request]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   validate:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      # Node 24 majors: the Node 20 ones (checkout@v4, setup-python@v5) are deprecated on runners.
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.x"
       - name: Install PyYAML (full frontmatter parse)
         run: python3 -m pip install --quiet pyyaml
       - name: Lint the skill pack
         run: python3 validate.py
+      - name: shellcheck every shell script
+        run: git ls-files -z '*.sh' | xargs -0 shellcheck
       - name: validate.py regression tests
         run: python3 -m unittest test_validate
       - name: gh-safe-comment-edit tests
@@ -28,9 +37,14 @@ jobs:
         working-directory: skills/gh-comment-watch/scripts
       - name: installer tests (install.sh, and install.ps1 under PowerShell 7)
         run: python3 -m unittest test_install
+      - name: ZIP builder tests (zip-skills.sh, and zip-skills.ps1 under PowerShell 7)
+        run: python3 -m unittest test_zip_skills
   install-windows:
     runs-on: windows-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: installer tests (install.ps1 under Windows PowerShell 5.1 and PowerShell 7)
         run: python -m unittest -v test_install
+      - name: ZIP builder tests (zip-skills.ps1 under Windows PowerShell 5.1 and PowerShell 7)
+        run: python -m unittest -v test_zip_skills

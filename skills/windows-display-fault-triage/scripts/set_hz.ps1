@@ -31,6 +31,8 @@ $dm = New-Object 'DispMode+DEVMODE'
 $dm.dmSize = [uint16][Runtime.InteropServices.Marshal]::SizeOf($dm)
 $ok = [DispMode]::EnumDisplaySettingsW([NullString]::Value, -1, [ref]$dm)
 "Current: ok=$ok $($dm.dmPelsWidth)x$($dm.dmPelsHeight) @ $($dm.dmDisplayFrequency) Hz, $($dm.dmBitsPerPel) bpp"
+if (-not $ok) { throw "EnumDisplaySettingsW failed; not changing anything." }
+"Restore with: set_hz.ps1 -Hz $($dm.dmDisplayFrequency)"
 $dm.dmDisplayFrequency = [uint32]$Hz
 $dm.dmFields = [uint32](0x40000 -bor 0x80000 -bor 0x100000 -bor 0x400000)   # BITSPERPEL | PELSWIDTH | PELSHEIGHT | DISPLAYFREQUENCY
 $test = [DispMode]::ChangeDisplaySettingsExW([NullString]::Value, [ref]$dm, [IntPtr]::Zero, 2, [IntPtr]::Zero)   # CDS_TEST

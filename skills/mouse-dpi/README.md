@@ -101,9 +101,10 @@ reads.
 
 | File | What it is |
 |---|---|
-| `SKILL.md` | The runbook Claude follows, in order, with the landmines. |
+| `SKILL.md` | The runbook Claude follows, in order, with a one-line list of the landmines. |
 | `games.md` | Per-game ledger: config location, setting key, the deg/count formula, and where each formula came from. Add a row whenever you work one out. |
 | `reference/finding-a-formula.md` | How to derive a formula for a game that is not in the ledger - Unity, Unreal, Source, Minecraft, or measure it. |
+| `reference/landmines.md` | Each landmine in full: the G HUB database chain, HID++ collections, the nonlinear-ratio worked case, Unity traps, config rewrites. |
 | `reference/windows-pointer.md` | The pointer-speed notch/multiplier table and how to fold a non-1:1 slider into your DPI without breaking every game you already tuned. |
 | `baseline.template.md` | The empty shape of `baseline.md`: the per-game table, the fields to fill in, and the append-only recording rules. |
 | `scripts/` | The tools. Every one has `--help` (or `Get-Help` for `.ps1`). |

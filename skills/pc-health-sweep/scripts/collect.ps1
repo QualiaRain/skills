@@ -68,7 +68,10 @@ foreach ($pair in $namePairs) {
 }
 $excludedLetters = @()
 foreach ($drv in $fencedDrives) {
-    $letter = $drv.TrimEnd(':').ToUpper()
+    $letter = ([string]$drv).Trim().TrimEnd(':', '\', '/').ToUpper()
+    if ($letter -notmatch '^[A-Z]$') { throw "Redaction config: fenced_drives entry '$drv' is not a drive letter such as 'X:' - refusing to run." }
+    # Normalise to 'X:' so a bare 'X' cannot turn into a pattern that redacts every standalone letter X.
+    $drv = $letter + ':'
     $excludedLetters += $letter
     $patterns.Add('(?i)\b' + [regex]::Escape($drv) + '[\\/][^\s"''<>|]*')
     $patterns.Add('(?i)(?<![A-Za-z0-9])' + [regex]::Escape($drv) + '(?![A-Za-z0-9])')
@@ -389,7 +392,7 @@ Section '09_gpu' {
         "nvidia-smi ecc/retired:"
         nvidia-smi --query-gpu=ecc.mode.current,ecc.errors.uncorrected.aggregate.total,retired_pages.pending --format=csv 2>&1
         "nvidia-smi -q (PERFORMANCE,TEMPERATURE,POWER,CLOCK):"
-        nvidia-smi -q -d PERFORMANCE, TEMPERATURE, POWER, CLOCK 2>&1 | Select-Object -First 220
+        nvidia-smi -q -d 'PERFORMANCE,TEMPERATURE,POWER,CLOCK' 2>&1 | Select-Object -First 220
         "GPU compute processes:"
         nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv 2>&1
         "nvidia-smi header (utilization/mem/processes):"
@@ -581,7 +584,7 @@ Section '16_display_session_misc' {
     "DWM / shell events (Microsoft-Windows-Dwm-Core, 7d):"
     Get-WinEvent -FilterHashtable @{LogName = 'Application'; ProviderName = 'Desktop Window Manager'; StartTime = $since7 } -EA SilentlyContinue | Select-Object -First 10 | ForEach-Object { "  {0:yyyy-MM-dd HH:mm}  {1}" -f $_.TimeCreated, (Trunc $_.Message 180) }
     "Windows Search indexer status:"
-    try { $idx = New-Object -ComObject Microsoft.Search.Interop.CSearchManager -EA Stop; "  n/a (COM not available)" } catch { "  COM unavailable; service state: $((Get-Service WSearch -EA SilentlyContinue).Status)" }
+    "  WSearch service state: $((Get-Service WSearch -EA SilentlyContinue).Status)"
     "Fonts / temp dir sizes (bounded, no listing):"
     $tmp = [IO.Path]::GetTempPath()
     $tsum = (Get-ChildItem $tmp -Recurse -File -EA SilentlyContinue | Measure-Object Length -Sum).Sum

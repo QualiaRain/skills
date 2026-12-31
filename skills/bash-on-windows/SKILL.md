@@ -1,16 +1,40 @@
 ---
 name: bash-on-windows
 description: >-
-  Bash tool (Git Bash/MSYS2) on Windows: quoting and capture traps. It silently halves doubled backslashes, corrupting Windows paths, regex, and sed/grep patterns - read before ANY backslash or heredoc in a Bash command, a commit message with backticks or multiple lines, capturing gh/git output (cp1252 mojibake), or choosing Bash vs PowerShell.
+  Rules for Claude Code's Bash tool (Git Bash/MSYS2) on Windows, and when to use the PowerShell tool instead. The Bash tool has been measured to silently halve doubled backslashes, corrupting Windows paths, regex, escapes and sed/grep patterns. Read before ANY backslash or heredoc in a Bash command, a commit message with backticks, $ or multiple lines, capturing gh/git output in Python (cp1252 mojibake), passing /c/... paths to .exe programs, grep -i with several -e patterns, nohup or background loops, or choosing Bash vs PowerShell. Not for .ps1 file encoding or PowerShell output encodings (powershell-scripting-encoding), or elevated commands (windows-elevation-uac).
 ---
 
-# Bash tool on Windows — sharp edges
+# Bash tool on Windows - sharp edges
 
-On Windows, Claude Code's Bash tool runs Git Bash (MSYS2). If the PowerShell tool is available, prefer it for most Windows work, and reach for Bash only when a task is genuinely POSIX-shaped (a pipeline of Unix text tools, an existing shell script). When you do use Bash, the traps below bite.
+This skill owns what happens to text on its way through the **Bash tool's `command` field** and Git
+Bash. File encodings and PowerShell's own output defaults belong to `powershell-scripting-encoding`;
+elevation and UAC belong to `windows-elevation-uac` (both in this pack).
+
+## Bash or PowerShell
+
+On Windows, Claude Code's Bash tool runs Git Bash (MSYS2). Claude Code also has a native
+**PowerShell tool**. Per the tools reference (https://code.claude.com/docs/en/tools-reference,
+checked 2026-12-31):
+
+- Windows without Git Bash: the PowerShell tool is enabled automatically.
+- Windows with Git Bash: it is on by default for claude.ai and Console accounts; on Bedrock, Google
+  Cloud and Microsoft Foundry set `CLAUDE_CODE_USE_POWERSHELL_TOOL=1` to enable it (`0` turns it
+  off). When it is enabled Claude treats PowerShell as the primary shell and keeps Bash for POSIX
+  scripts.
+- It prefers `pwsh.exe` (PowerShell 7+) and falls back to `powershell.exe` (5.1).
+- On Windows with Git Bash, a settings or `--disallowedTools` rule denying `Bash` also turns the
+  PowerShell tool off for the session.
+
+So: if the PowerShell tool is in your tool list, use it for Windows-native work (CIM/WMI, registry,
+services, native paths, .NET) and anything containing a Windows path. Reach for Bash only when the
+task is genuinely POSIX-shaped (a pipeline of Unix text tools, an existing shell script). When you do
+use Bash, the traps below bite.
 
 ## The backslash-halving bug (the big one)
 
-Claude Code's Bash tool has been measured to **silently halve runs of backslashes** in the `command` field before the shell ever sees it. This is a Claude Code preprocessing bug (issue #11225, closed not-planned; measured on Claude Code 2.1.x on Windows), not shell behavior.
+Claude Code's Bash tool has been measured to **silently halve runs of backslashes** in the `command`
+field before the shell sees it. This is a Claude Code preprocessing bug, not shell behaviour
+(measured on 2.1.x; method and receipts in [reference/measurements.md](reference/measurements.md)).
 
 **Check whether your install has it** (one Bash tool call):
 
@@ -18,202 +42,148 @@ Claude Code's Bash tool has been measured to **silently halve runs of backslashe
 printf '%s\n' 'a\\b'
 ```
 
-Output `a\b` = the bug is active, follow this section. Output `a\\b` = your version/platform does not halve; the rest of this file still applies. Re-check after a Claude Code update.
+Output `a\b` = the bug is active, follow this section. Output `a\\b` = your version does not halve;
+the rest of this file still applies. Re-check after a Claude Code update.
 
-### The exact rule (measured)
+### The rule
 
-Method, repeatable if the harness changes: submit a **quoted** heredoc `<<'EOF'` (bash does no processing inside it) containing runs of 1–8 backslashes, and dump the bytes with `od -c`. Recorded input carried 1,2,3,4,5,6,7,8 backslashes; bash's stdin received **1,1,2,2,3,3,4,4**.
+- **Every ADJACENT PAIR of backslashes collapses to one. N arrive as `ceil(N/2)`.** `2->1`, `3->2`,
+  `4->2`, `8->4`. Doubling up to `\\\\` does NOT protect you; four arrive as two.
+- **The next character is irrelevant.** `\\n`, `\\Users`, `\\1`, `\\]` all halve.
+- **It applies everywhere in the command**: `python -c` args, `echo`/`grep`/`sed` strings,
+  PowerShell content piped through, heredoc bodies. It **fires inside `<<'EOF'` and single quotes**,
+  and `bash -c '...'` does not bypass it.
+- **A LONE backslash is never touched.** `\n` `\t` `\x41` `\'` `\$` and a trailing `\` arrive
+  verbatim. Nothing is translated; the tool turns `\\n` into `\n` and whatever reads it next does the
+  interpreting.
+- **Anything beyond `ceil(N/2)` is ordinary bash escaping**: in double quotes or an unquoted heredoc
+  bash eats a further layer (`\\`->`\`, `\$`->`$`).
+- **The PowerShell tool and the Write tool do NOT do this.**
 
-- **Every ADJACENT PAIR of backslashes collapses to one. N arrive as `ceil(N/2)`.** `2→1`, `3→2`, `4→2`, `8→4`. So doubling up to `\\\\` does NOT protect you — four arrive as two.
-- **The character after the backslashes is irrelevant.** `\\n`, `\\Users`, `\\1` and `\\]` all halve. Only adjacency matters.
-- **It applies everywhere in the command** — `python -c` args, `echo`/`grep`/`sed` strings, PowerShell content piped through, heredoc bodies — and **fires inside `<<'EOF'` and single quotes**, where the shell does nothing. `bash -c '...'` does **not** bypass it.
-- **A LONE backslash is never touched.** `\n` `\t` `\r` `\x41` `\'` `\"` `\$` and a trailing `\` all arrive verbatim. Nothing is interpreted and no byte is substituted — the tool turns `\\n` into `\n`, and whatever reads it next does the interpreting. When debugging: the corruption is always one halving, never a translation.
-- **Anything BEYOND `ceil(N/2)` is ordinary bash escaping, not this bug.** In double quotes or an *unquoted* heredoc, bash then eats a further layer (`\\`→`\`, `\$`→`$`). Measured: `"a\\\\b"` in the command field → tool halves to `a\\b` → double-quote rules → `a\b`.
-- **The PowerShell tool and the Write tool do NOT do this.** Same 1–8 probe through PowerShell: all eight survived intact.
+### Loud failures self-correct; silent ones are the directive
 
-### Loud cases self-correct; the silent ones are a directive
+`"\\Users"` becoming `\U` is a SyntaxError: the command fails and you re-orient. Don't block over
+those. The directive is for **silent wrong data**: `sed 's/\\n/X/g'` meant to match backslash-n
+becomes `s/\n/X/g` (matches a newline), and a backslash echoed into a file just vanishes, exit 0.
+**Before running any Bash command where a literal `\X` feeds sed/grep/awk, a non-raw string, or a
+file write: STOP and use the file route below.** A 0 exit here means nothing.
 
-When the halving breaks something it *usually* breaks **loudly**: `"\\Users"` becomes `\U`, a SyntaxError in a non-raw Python string, the command fails, you re-orient. Those are self-correcting — don't block over them.
+Damage modes to recognise:
 
-**The directive is for the *silent* bucket — silent wrong data.** A `sed 's/\\n/X/g'` meant to match the two characters backslash-n silently becomes `s/\n/X/g` (matches a newline); a backslash echoed into a file just vanishes. No error, no failed exit code — just plausible-looking wrong output you will take as correct. **So BEFORE running any Bash command where a literal `\X` feeds sed/grep/awk, a non-raw string, or a file write: STOP and use the file route (below) — do NOT just fire it and check the exit code, because a 0 exit here means nothing.** This is the one Bash gotcha that yields a silent false success — the failure you cannot catch after the fact.
-
-### Damage modes at a glance
-
-- **Python (non-raw) — LOUD half:** `"\\Users"` → `\U` SyntaxError; `b"\\n"`, `re.compile("\\d+")` shift meaning or warn.
-- **Python (non-raw) — SILENT half, and the one that actually costs time:** when the letter after the halved backslash forms a *valid* Python escape, there is no error at all — just wrong bytes. `'scripts\\auto_resume.py'` becomes `scripts\x07uto_resume.py` (BEL); `\\test` → tab, `\\new` → newline, `\\bin` → backspace. The corrupting letters are `a b f n r t v x u U N` and `0-7`; every other letter is inert and survives, so `'scripts\\hue_guard.py'` works perfectly **in the same command that silently mangles `\\auto_resume.py`**. That letter-dependence is the trap: the technique looks reliable because most paths happen to be fine. A string-match patch built this way does not throw — it just matches nothing, and a naive "0 rows changed" reads as "already done". **Assert the match count on every string patch, and prefer the Write-tool route for anything containing a Windows path.** (Receipt: 2026-08-09, two failed `.ps1` patches in a private project; the Write-tool rewrite of the same edit worked first try.)
-- **DATED paths — the same silent half, via the octal branch, and a very common shape:** `0-7` are in the corrupting set, so a date folder is a live grenade. `'notes\\logs\\2026-08-18-meeting'` halves to `\2026-...`, Python reads `\202` as an octal escape, and you get `notes\logs\x826-08-18-meeting`. No error. Every `logs\2026-*`, every dated event folder, every `C:\Work\...\2026-07-30` is this shape, and a doc patched through one ships mangled paths that read fine in the diff. `\3z` does it too (`\3` → `\x03`). **A date or a digit right after a backslash means Write-tool route, no exceptions.** (Receipt: 2026-08-21, a `python - <<'PY'` heredoc patching a reconciliation doc corrupted all three of its Windows paths; the Write-a-.py-file rewrite fixed them first try.)
-- **Windows paths in non-raw strings:** SyntaxError on `\U`, `\W`, etc.
-- **sed/grep:** `s/\\n/X/g`, `\\d`, `\\b` quietly change what they match.
-- **PowerShell-via-Bash:** literals with `\\Windows\\System32` get mangled.
-- **Raw-string Windows paths** `r'C:\\Users\\...'` happen to survive because Windows tolerates consecutive backslashes — coincidence, not a guarantee.
+- **Python non-raw strings, silent half.** When the letter after the halved backslash is a valid
+  escape there is no error, just wrong bytes: `\\auto` -> BEL, `\\test` -> tab, `\\new` -> newline,
+  `\\bin` -> backspace. The corrupting characters are `a b f n r t v x u U N` and `0-7`; other letters
+  survive, so the technique looks reliable because most paths happen to be fine.
+- **Dated paths.** `0-7` are in that set via octal: `logs\\2026-08-18` halves to `\2026...` and
+  Python reads `\202`. **A digit right after a backslash means the Write-tool route, no exceptions.**
+- **Source code with escapes.** A patch adding `"...\n"` to a file halves to a real newline inside
+  the literal and the file dies with `unterminated string literal` on a line you did not think you
+  touched.
+- **sed/grep/regex.** `s/\\n/X/g`, `\\d`, `\\b` quietly change what they match.
+- **PowerShell via Bash.** `\\Windows\\System32` literals get mangled.
+- **Raw-string paths** `r'C:\\Users\\...'` survive only because Windows tolerates doubled
+  separators. Coincidence, not a guarantee.
 
 ### The fix
 
-For any Bash command that needs a literal `\\X` to reach the shell, **write the script to a file with the Write tool, then execute the file.** The Write path preserves backslashes end-to-end; the Bash `command` field does not. For short, backslash-free one-offs, `python -c` and `printf` are fine.
+1. **Write the script to a file with the Write tool, then run the file.** The Write path preserves
+   backslashes end to end. **Any payload containing a backslash AT ALL (escape, path, regex) goes in
+   a file, never a heredoc.** Short, backslash-free one-offs via `python -c` or `printf` are fine.
+2. **When it must stay inline, put no literal backslash in the text at all** and build them at
+   runtime. The tool only transforms backslash characters; `chr(92)` contains none.
 
-**Don't:**
+   ```
+   BS = chr(92)
+   needle = "launchers" + BS + BS + "RENDER"     # two literal backslashes
+   pat    = "[" + BS + "]n- (.*)"                # regex: literal backslash, then n
+   nl     = chr(10)                              # never "\n" in a pattern
+   ```
 
-- Wrap with `bash -c` hoping to bypass — it doesn't.
-- Double up to `\\\\X` to compensate — four arrive as two; you'll guess wrong.
-- Assume a Python file passed via `-c` behaves "the same as" running it from disk — the `-c` arg goes through the same mangling; a file on disk doesn't.
+   For regex use character classes: `"[0-9]"` not `\d`, `"[ " + chr(9) + "]"` not `\t`.
+3. **Assert the match count on every string patch, count, `findall`, `sed` or grep** built through
+   Bash. The whole failure class is a match that silently returns nothing, and "0 rows changed" reads
+   as "already done". Worked examples: [reference/measurements.md](reference/measurements.md).
 
-- **Patching SOURCE CODE that contains string escapes is the same grenade, and it does not look like a path.** A patch adding `"...\n"` to a Python file halves to a real newline inside the literal, and the file dies with `SyntaxError: unterminated string literal` on a line you did not think you touched. **Any patch whose payload contains a backslash AT ALL — escape sequence, path, regex — goes in a `.py` file written with the Write tool, never a heredoc.** (Receipt: 2026-08-21, third chat running to hit this; a heredoc patch broke a 3,000-line source file, and the Write-a-file rewrite worked first try. The path-shaped rule above was already here and did not fire, because the payload was `\n`, not a folder name.)
+**Don't** wrap with `bash -c`, double up to `\\\\X`, or assume `python -c` behaves like the same code
+run from a file on disk.
 
-- **A long PROSE/markdown document body goes in the Write tool, even with ZERO backslashes.** Every rule above keys on a backslash, so none of them fire on a doc that is all backticks, apostrophes and fenced code blocks — and that payload breaks the heredoc anyway. If you are authoring a file's CONTENT, Write is the tool; Bash is for the file OPERATIONS around it (`ls`, `md5sum`, `git add`). Auto-mode's "prefer Bash for file changes" means edits and moves, not composing a document. (Receipt: 2026-08-21, a `cat > pack.md <<'EOF'` writing a deliverable pack died with "unexpected EOF while looking for matching quote"; the Write-tool rewrite worked first try. Zero backslashes in the payload, so every existing rule here stayed silent.)
+**A long prose or markdown document goes in the Write tool even with ZERO backslashes.** Backticks,
+apostrophes and fenced code blocks break a heredoc on their own. If you are authoring a file's
+CONTENT, Write is the tool; Bash is for the file OPERATIONS around it (`ls`, `md5sum`, `git add`).
 
-### The inline escape hatch: `chr(92)`, and no literal backslash at all
+## `grep -i` with multiple `-e` aborts, and looks like zero matches
 
-Route 1 is still the Write tool. But when the command genuinely must stay inline, there is a second route that works, and it is not "escape harder" — it is **put no literal backslash in the text at all, and build them at runtime.** The tool only transforms backslash characters; a `chr(92)` call contains none, so there is nothing to halve.
+Git for Windows' GNU grep (3.0 when measured; check `grep --version`) crashes with SIGABRT, `rc=134`
+and no output when `-i` is combined with **two or more `-e`** patterns. With the habitual
+`2>/dev/null`, the `Aborted` message is swallowed and the result reads exactly like an honest "no
+matches".
 
-```
-BS = chr(92)
-needle = "launchers" + BS + BS + "RENDER"     # two literal backslashes
-nl     = chr(10)                               # newline, never "\n" in a pattern
-```
-
-For regex, the same trick plus character classes: `"[" + BS + "]"` for a literal backslash, `chr(10)` for a newline, `"[0-9]"` instead of `\d`, `"[ " + chr(9) + "]"` instead of `\t`. A pattern with zero backslashes in the command text cannot be corrupted on the way in.
-
-**Both routes are verifiable and the guessing route is not.** After route 2, assert the count — `assert n == expected` — because the whole failure class is a match that silently returns nothing.
-
-### Two real failures, worked
-
-Both happened in a session that **had this skill available**, ten minutes apart. That is why a warning hook (see *Optional: a warning hook* below) is worth having, not just this paragraph.
-
-**Case 1 — the lucky one, because it threw.** Inside `python - <<'PYEOF'`, intending to count two literal backslashes in a file:
-
-```
-src.count('launchers\\\\RENDER')     # written: 4 backslashes
-src.count('launchers\\RENDER')       # arrived: 2  -> ONE literal backslash
-```
-
-The file contains two, the needle had one, the count was 0, and an `assert` caught it. Correct version, no literal backslash anywhere:
-
-```
-BS = chr(92)
-n = src.count("launchers" + BS + BS + "RENDER")
-assert n > 0, "needle not found"
-```
-
-**Case 2 — THE DANGEROUS SHAPE. Read this one twice.** Inside another quoted heredoc, a regex meant to match a JSON-escaped newline — the two characters backslash and `n`:
-
-```
-re.findall(r'\\n- (...)', seg)       # written: 2 backslashes
-re.findall(r'\n- (...)', seg)        # arrived: 1 -> regex \n -> a REAL newline
-```
-
-It returned **0 matches, no error, exit code 0.** Nothing threw, nothing warned, and "0 results" reads exactly like "there is nothing there". Case 1 cost a minute; case 2 is the one that ships a wrong conclusion into a durable record. Correct version:
-
-```
-pat = "[" + chr(92) + "]n- (.*)"     # literal backslash, then 'n'
-hits = re.findall(pat, seg)
-```
-
-**The generalisation:** a backslash bug that RAISES is self-correcting and not worth much fear. A backslash bug that changes what a pattern MEANS produces a plausible empty result. Any command in this shape — a count, a `findall`, a `sed` substitution, a grep — must have its match count asserted, or must not go through Bash at all.
-
-
-## `grep -i` with MULTIPLE `-e` patterns ABORTS — and returns a silent zero
-
-`grep` in Git for Windows has been GNU grep 3.0 (MSYS2); check yours with `grep --version`. Combining `-i` with **more than one `-e`** crashes the process (SIGABRT, `rc=134`, no output). Measured 2026-08-25, every combination:
-
-| form | result |
-|---|---|
-| `grep -ci -e A -e B` | **rc=134, aborts** |
-| `grep -ci -e A -e B -e C` | **rc=134, aborts** |
-| `grep -cil -e A -e B` | **rc=134, aborts** |
-| `grep -ci -e A` (one pattern) | rc=0, works |
-| `grep -c -e A -e B` (no `-i`) | rc=0, works |
-| `grep -ciE "A|B"` | rc=0, works |
-
-Pattern length and count do not matter; `-i` plus two or more `-e` is the whole trigger.
-
-**Why this is a silent-wrong-answer bug, not a loud one.** The habitual form is `grep -ril -e foo -e bar . 2>/dev/null` — and `2>/dev/null` swallows the `Aborted` message. What you see is a command that exits with no output and no error, which reads *exactly* like an honest "no matches found". Nothing about it looks like a crash, so the false negative propagates straight into a conclusion.
-
-**The fix: use `-E` with an alternation.** `grep -riE "foo|bar" .` is equivalent, `-i`-safe, and one character shorter.
-
-**Do not redirect stderr on a multi-pattern grep.** If you must keep `-e`, drop `2>/dev/null` so the abort is visible, and check the exit code — `rc=134` means the search never ran.
-
-(Receipt: 2026-08-25, one session hit this twice. A two-term `grep -ril -e ... -e ...` scan of a folder reported clean, and a `grep -i -e heredoc -e "Write tool"` check of *this file* reported the heredoc rule absent when it was present in seven places — nearly producing a duplicate edit to a skill that already had the rule. Both were caught only by reading the file directly. The general lesson: "0 results with no error" is not the same as "nothing exists"; this is one specific mechanism behind it.)
+- **Use `-E` with an alternation:** `grep -riE "foo|bar" .`
+- If you must keep `-e`, drop `2>/dev/null` and check the exit code: `134` means the search never ran.
+- "0 results with no error" is not "nothing exists". Measurement table and receipt:
+  [reference/measurements.md](reference/measurements.md).
 
 ## Quoting and capture traps
 
-These are the same class of problem as the backslash bug — text corrupted on its way through a shell or a tool argument — and they fire on ordinary work, not just exotic commands.
-
 ### Backticks and `$` inside a double-quoted bash string EXECUTE
-
-A backtick is command substitution and `$VAR` is expansion, so this is not literal text:
 
 ```
 git commit -m "fix the `--force` flag handling in $BUILD_DIR"     # WRONG
 ```
 
-Bash tries to run `--force` as a command and expand `$BUILD_DIR`, and you get a confusing `unexpected EOF while looking for matching backquote` or a silently empty substitution. This recurs constantly because prose *about code* naturally carries backticks and dollar signs — commit messages most of all.
+Bash runs `--force` as a command and expands `$BUILD_DIR`. Prose about code carries both, so this
+recurs constantly in commit messages. **Never build multi-line or code-mentioning text with
+`-m "..."`:**
 
-**Never build multi-line or code-mentioning text with `-m "..."`.** Two safe routes:
+- **`git commit -F <file>`**, message written with the Write tool first. The default for anything
+  longer than one plain sentence.
+- **A QUOTED heredoc** `<<'EOF'`. A bare `<<EOF` still substitutes.
 
-- **`git commit -F <file>`** — write the message with the Write tool first, then point at it. This is the default for anything longer than a single plain sentence.
-- **A QUOTED heredoc** — `<<'EOF'`, with the quotes mandatory. A bare `<<EOF` still substitutes and puts you right back in the trap.
+The same applies to any `bash -c "..."` wrapper; the rule is about the double quotes.
 
-The same trap lives in any `bash -c "…"` wrapper, so the rule is about the double quotes, not about git.
-
-**The inverse bite, 2026-08-29: a Windows path ending in `\$var` does NOT expand.** In double quotes `\$` is an escaped literal dollar, so a loop written as
-
-```
-for d in a b; do prog "C:\Users\<you>\data\$d"; done     # WRONG — every iteration gets a path ending in the literal "$d"
-```
-
-runs twice against the same nonexistent path. Both iterations failed instantly, **and the loop still exited 0** — a `for` loop reports the status of its LAST command (a trailing `echo`), so the harness's background-task notification said success. Silent no-op, reported as done. Use forward slashes and a variable for the base (`base="C:/Users/<you>/data"; prog "$base/$d"`), and when a background loop's result matters, `|| rc=1` per iteration plus `exit $rc`, then READ the output file rather than the exit code.
+**The inverse: a Windows path ending in `\$var` does NOT expand.** In double quotes `\$` is a literal
+dollar, so `for d in a b; do prog "C:\Users\<you>\data\$d"; done` hits the same nonexistent path
+twice, and the loop still exits 0 because a `for` loop reports its last command. Use forward slashes
+and a base variable (`base="C:/Users/<you>/data"; prog "$base/$d"`). When a loop's result matters,
+add `|| rc=1` per iteration plus `exit $rc`, then read the output rather than the exit code.
 
 ### Literal control characters in tool-call arguments
 
-A control character, a literal newline, a literal tab, or a raw backslash escape inside ANY tool-call string argument is fragile — it may be normalized, halved (see the backslash bug above), or silently dropped before the tool sees it. Write them as escapes instead (`\n`, `\t`, `\uXXXX`), and verify the result after writing rather than assuming it landed.
+A literal newline, tab, control character or raw backslash escape inside any tool-call string may be
+normalised, halved or dropped before the tool sees it. Write them as escapes (`\n`, `\t`, `\uXXXX`)
+and verify the result after writing.
 
-### Capturing gh/git output: the cp1252 mojibake trap
+### Capturing gh/git output in Python: the cp1252 mojibake trap
 
-When Python or any other tool **captures** the output of `gh` or `git` on Windows, never let it decode as the Windows default cp1252 — it silently mojibakes UTF-8 (an em dash becomes `â€"`). `subprocess.run(..., text=True)` with no `encoding=` is exactly this trap and is the common way in.
+When Python captures `gh` or `git` output on Windows, never let it decode as the default cp1252: it
+silently mojibakes UTF-8 (an em dash becomes `â€"`). `subprocess.run(..., text=True)` with no
+`encoding=` is exactly this trap. Capture bytes and `.decode('utf-8')`, or pass `encoding='utf-8'` /
+set `PYTHONUTF8=1`. **Never post fetched content back after a misdecode**: for GitHub comments use
+`gh-safe-comment-edit` (in this pack), which also handles CRLF doubling and verifies the round trip.
 
-Capture **bytes** and `.decode('utf-8')`, or set `encoding='utf-8'` / `PYTHONUTF8=1` explicitly.
+### `nohup cmd &` backgrounds nothing, and reports success
 
-**Never round-trip fetched content through a misdecode before writing it back to an outward-facing place.** Fetch → misdecode → post has shipped corruption to live upstream GitHub content twice. For that specific case use the `gh-safe-comment-edit` skill, which handles both the mojibake and the CRLF-doubling corruption and does a round-trip verify.
+The Bash tool's wrapper shell exits when the command returns and takes the detached job with it, so
+`nohup long_job & echo started` dies partway **and reports exit 0**. Use the tool's own
+`run_in_background` parameter, and **verify a long job by its OUTPUT** (log, artifact, count), never
+by its exit status.
 
-### `nohup cmd &` backgrounds NOTHING — and reports success
+## Git Bash path interop
 
-The Bash tool's wrapper shell exits as soon as the command returns, and the
-detached job's process group goes with it. A `nohup long_job ... & echo started`
-therefore dies partway through **and the tool reports exit code 0**, so a
-half-finished job and a clean one are identical from the status alone.
-Measured 2026-08-21: a 67-item render died at item 6, exit 0.
-
-Use the tool's own `run_in_background` parameter, which the harness actually
-tracks and notifies on. And whatever you use, **verify a long job by its OUTPUT
-— the log, the artifact, a count — never by its exit status.** This is the
-mirror of the `-u` trap (a healthy hidden job that looks dead because its log
-is empty): here a dead job looks healthy.
-
-## Git Bash interop friction
-
-Even setting the backslash bug aside, Git Bash is an MSYS layer over Windows, so:
-
-- **Paths are `/c/Users/...` mounts**, not native `C:\` paths — native Windows paths don't work as arguments without translation.
-- **...and the reverse bites SILENTLY: a `/c/Users/...` path handed to a native Windows `.exe` does not resolve.** `python script.py /c/Users/...` sees a path that `os.path.exists()` calls False, so a well-written program takes its "file missing" branch and exits 0 with no output — which reads exactly like the program being broken. Bit 2026-08-21 while testing a hook: the hook printed nothing and looked defective; it had correctly gone silent on a transcript it could not open. **When a bash command passes a path to python/node/any `.exe`, write it `C:/Users/...` (forward slashes, drive letter).** That form works in Git Bash builtins, MSYS coreutils, and native Windows programs alike, so it is the safe default everywhere.
-- **Windows-native queries** (CIM/WMI, the registry, services, .NET) aren't reachable directly — you shell out to `reg.exe`, `wmic.exe`, etc. and parse text.
-
-The dedicated PowerShell tool does all of that in-process with native paths and objects (`Get-CimInstance`, `HKLM:\...`), and has no backslash-halving issue. So for anything Windows-native, prefer PowerShell, and keep Bash for the POSIX-shaped tasks where its tooling is the natural fit.
+- **Git Bash paths are `/c/Users/...` mounts.** Native `C:\` paths need translation as arguments.
+- **The reverse fails silently: a `/c/Users/...` path handed to a native `.exe` does not resolve.**
+  `python script.py /c/Users/...` sees a missing file, takes its "not found" branch and may exit 0
+  with no output, which looks like a broken program. **Write paths as `C:/Users/...`** (drive letter,
+  forward slashes): Git Bash builtins, MSYS coreutils and native programs all accept it.
+- **Windows-native queries** (CIM/WMI, registry, services, .NET) need `reg.exe` and text parsing from
+  Bash. The PowerShell tool does them in-process with native paths and objects.
 
 ## Optional: a warning hook
 
-Nothing in this pack installs a hook; by default the only defence is the rules above. If this bug keeps biting you, a small `PreToolUse` hook (matcher `Bash`) is worth writing — see `hook-engineering` in this pack for how. What worked for the author:
-
-- **Warn, never block.** Trigger on any Bash command containing a run of two or more adjacent backslashes — the exact and only condition under which the transform bites — and emit the `ceil(N/2)` rule, the `chr(92)` recipe and the write-a-file route as `additionalContext` (so the session sees it) and optionally `systemMessage` (so you do). No `permissionDecision`. An earlier blocking version was retired: a hard stop on a false positive is worse than the bug.
-- **Stay silent on lone backslashes** (`find … \;`, `grep '\.py'`, `sed 's/\./x/'`), which survive intact, and on the PowerShell and Write tools, which do not have the defect.
-- **Full recipe on the first hit of a session, a one-line reminder after.** `additionalContext` is re-billed on every later call, so a long block firing repeatedly costs more than the prose it replaces.
-- **Prove it fires on a live Bash call,** not only in a test harness.
-
-A hook can also *repair* drive-letter paths in place (swap `\` for `/` inside a `C:\…` token via `hookSpecificOutput.updatedInput`): forward slashes dodge both corruption layers, and Git Bash builtins, MSYS coreutils and Windows `.exe`s all accept `C:/…`. Two config traps if you build one:
-
-- Emit `updatedInput` with **no `permissionDecision` field**. Observed on Claude Code 2.1.159: `permissionDecision: "defer"` alongside `updatedInput` made the harness abort the whole turn with `"[Tool result missing due to internal error]"` on every matching call. Omitting the field leaves the rewritten command to the normal permission flow.
-- **Never** use `"allow"` there — it bypasses permission checks.
-
-A path-repair hook still does nothing for the non-path cases (regex, escapes, sed), so the rules above stand either way: **prefer PowerShell for Windows-native work, and write `C:/…` with forward slashes when you do reach for Bash.**
+Nothing in this pack installs one. If the halving keeps biting, a warn-only `PreToolUse` hook on
+`Bash` that fires on two or more adjacent backslashes is worth writing; the design that worked, and
+two config traps for a path-repair variant, are in
+[reference/warning-hook.md](reference/warning-hook.md).
 
 ## Feedback (optional)
 

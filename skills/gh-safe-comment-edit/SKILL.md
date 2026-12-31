@@ -100,7 +100,7 @@ and that it doesn't leak private notes such as "the owner" or local paths.
 
 Posting a NEW comment to an issue/PR the account owner doesn't own is only half
 the job — arm the event-driven watch so follow-ups don't go unanswered: see the
-**`gh-comment-watch`** skill (in this pack). It sets up a persistent `Monitor` that
+**`gh-comment-watch`** skill (in this pack). It sets up a `Monitor` watch that
 fires on each new reply/state change and drafts on-topic answers for the owner to
 approve (surfacing new-repo PRs / disagreements / anything reputational) until the
 thread is resolved. Skip only for terminal sign-off comments that expect no reply.

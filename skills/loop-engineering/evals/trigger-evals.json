@@ -1,0 +1,16 @@
+[
+  {"query": "keep going until all the tests pass, I'm heading out", "should_trigger": true},
+  {"query": "set this up as a loop that stops when the benchmark is under 200ms", "should_trigger": true},
+  {"query": "ralph loop this refactor", "should_trigger": true},
+  {"query": "/goal", "should_trigger": true},
+  {"query": "leave it running overnight and verify each iteration", "should_trigger": true},
+  {"query": "how do I measure whether the video edit is good enough, I can't define done", "should_trigger": true},
+  {"query": "loop until the lint count hits zero, use a cheaper model to check", "should_trigger": true},
+  {"query": "whats a good success criterion for rewriting this essay", "should_trigger": true},
+  {"query": "write a for loop in python that sums a list", "should_trigger": false},
+  {"query": "rename this variable to userCount", "should_trigger": false},
+  {"query": "fan out an audit across all 40 repos with a workflow", "should_trigger": false},
+  {"query": "what model should this multi-phase task run on", "should_trigger": false},
+  {"query": "my bash while loop in git bash dies when backgrounded", "should_trigger": false},
+  {"query": "fix this one failing test", "should_trigger": false}
+]

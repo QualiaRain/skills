@@ -1,7 +1,7 @@
 ---
 name: gh-safe-comment-edit
 description: >-
-  Programmatically edit or post a GitHub comment, PR body, or issue body from Windows WITHOUT corrupting it (cp1252 mojibake and CRLF doubling have both shipped to live upstream content). Use whenever a task creates or modifies GitHub body text via gh or the API. Triggers - edit or fix that comment, update the PR body, the comment looks mangled.
+  Edits or posts a GitHub comment, PR body, or issue body through a bundled script that keeps the text UTF-8 and LF-only and re-fetches it to verify, so Windows cp1252 mojibake and CRLF doubling never reach live content. Use whenever a task writes or rewrites GitHub body text via gh or the API, mainly from Windows. Triggers - edit or fix that comment, update the PR body, add an edit note, post a comment on the issue, the comment looks mangled or shows broken characters. Not for pushing branches or opening new PRs; that is upstream-submission-walkthrough.
 ---
 
 # Safe GitHub comment / body edits from Windows
@@ -33,6 +33,9 @@ hand-roll the `gh api` PATCH each time.
 - PATCH/POST via **`gh api --input -`** with a JSON payload on stdin - **never a
   text-mode temp file** (that file write is exactly what doubled the CRs)
 - **round-trip verify**: re-fetch, assert 0 carriage returns + content matches
+- **refuse before writing** an empty body (a failed redirect would otherwise blank
+  a live PR body) or text that is already mojibake (`â€”` where `—` was meant);
+  `--allow-empty` / `--allow-mojibake` override when that really is intended
 
 ## Use it
 
@@ -67,13 +70,23 @@ id for the two comment kinds (the number after `#issuecomment-` or
 
 **How you know it worked:** each write prints a line ending `(verified: ...)` and
 exits 0 (`prepend` with `--if-absent` may instead print that it skipped because the
-marker is already there). Any failure raises (traceback, non-zero exit) - read it,
-don't retry blindly. `post` prints the new comment id; keep it.
+marker is already there). `post` prints the new comment id; keep it. Failures print
+one `ghsafe: ...` line to stderr and exit non-zero - read it, don't retry blindly:
+
+| Exit | Meaning | What to do |
+|---|---|---|
+| 1 | Refused before writing (empty body, mojibake, not-UTF-8 file) or a `gh` call failed | Fix the input / auth. If the failing call was the re-fetch after a write, run `get` to see what landed. |
+| 2 | Written, but the re-fetch did not match | The live body changed. Run `get`, compare, and tell the owner before touching it again. |
+
+**Never re-run `post` after a failure without checking the thread first** - if the
+POST landed and only the verify failed, a retry posts a duplicate comment.
 
 **Author body files with `\n` endings and UTF-8.** The tool normalizes anyway, but
 don't paste through a tool that injects CRLF. A leading UTF-8 byte-order mark (what
 Windows PowerShell 5.1 writes with `-Encoding utf8`) is stripped when the body file
-is read, so it never reaches GitHub. After any write the tool re-fetches
+is read, so it never reaches GitHub. A UTF-16 file (what PowerShell 5.1's `>` and
+`Out-File` write by default) is decoded as UTF-16; any other non-UTF-8 file is refused.
+`--sep` accepts a typed `\n` as a newline. After any write the tool re-fetches
 and asserts `0` carriage returns - if that assert fires, GitHub stored CRs and the
 render is at risk; investigate before trusting it.
 
@@ -107,8 +120,9 @@ thread is resolved. Skip only for terminal sign-off comments that expect no repl
 
 ## Self-test
 
-`python test_ghsafe.py` - offline checks locking the pure invariants (CRLF
-collapse, 0-CR payload, utf-8 round-trip, BOM stripping, prepend composition). It
+`python test_ghsafe.py` - offline checks with a fake `gh` (CRLF collapse, 0-CR
+payload, utf-8 round-trip, BOM and UTF-16 files, prepend/append composition, the
+empty and mojibake guards, verify failures, gh failure and missing-gh paths). It
 is a plain script: run it with `python`, not `pytest` (pytest collects no tests
 from it). Passes under both the default and `PYTHONUTF8=1` environments. Run it
 after any edit to `ghsafe.py`.

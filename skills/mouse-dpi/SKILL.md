@@ -37,7 +37,7 @@ to the skill folder** (`~/.claude/skills/mouse-dpi`): `cd` there, or prefix it.
 | "set my sens in \<game\>" / "this game feels wrong" | Steps 1-2 (one command each), then 3 |
 | "I changed my DPI, what do I do about my games" | Step 4, the slider-folding section |
 | "new mouse, set it up" | Steps 1, 2, then 4D: the target is the old cm/360, so the OLD mouse's DPI must be known (`baseline.md` hardware section, or the old vendor software); 4B only if no old DPI was recorded |
-| "is my polling rate right" | It does not affect cm/360. Landmines, last bullet |
+| "is my polling rate right" | It does not affect cm/360. Landmines, last bullet (and ARC Raiders) |
 
 Personal reference values - a settled cm/360, the hardware it was measured on,
 per-game set-points - live in **`baseline.md`** (not shipped; created from
@@ -61,24 +61,18 @@ python scripts/rawinput_dpi_test.py --distance-cm 20 --seconds 8 --yes  # 3
 plain Python 3.11+ (if `python` is not found on Windows, try `py`). Every script's
 output ends in a `VERDICT:` line - read that line first.
 
-1. **HID++ read - this is the answer (Logitech only).** Talks HID++ 2.0 straight
-   to the mouse through the receiver and reports what the sensor is actually set
-   to; no Logitech software need be running. Also reports the DPI stages and the
-   report rate. *Not a Logitech mouse?* It says so and exits non-zero -
-   Razer/SteelSeries/Corsair keep onboard DPI in vendor software with no open
-   protocol here, so read it out of that software, treat it as intent (same
-   caveat as 2), and confirm with 3.
-2. **G HUB `settings.db` - intent only, and often wrong.** Reads
-   `%LOCALAPPDATA%\LGHUB\settings.db` read-only and follows the two-hop card
-   chain to the DPI table; it also reports the polling rate and whether the G HUB
-   agent is running. **Read the `lghub_agent` line before quoting any number from
-   it** - see Landmines for why this source lies.
-3. **Raw-input distance test - last resort, needs an explicit yes.** Works on any
-   mouse, because it measures the sensor instead of asking software. It registers
-   a system-wide raw-input sink that sees **every** mouse movement for the capture
-   window, so it refuses to run without `--yes`, and never start it while a game
-   or anything else that matters is in the foreground. Its `--help` carries the
-   ruler procedure to hand over.
+1. **HID++ read - the answer (Logitech only).** Reads what the sensor is set to,
+   plus DPI stages and report rate; no Logitech software needed. Not a Logitech
+   mouse? It says so and exits non-zero: read the DPI from the vendor software,
+   treat it as intent, and confirm with 3.
+2. **G HUB `settings.db` - intent only, and often wrong.** Read-only; **read the
+   `lghub_agent` line before quoting any number from it** (see Landmines).
+3. **Raw-input distance test - last resort, needs `--yes`.** Measures the sensor
+   on any mouse, but sees **every** mouse movement system-wide for the capture
+   window: never start it while a game or anything that matters is in the
+   foreground. Its `--help` carries the ruler procedure to hand over.
+
+Full description of each source: **`reference/scripts.md`**.
 
 ## Step 2 - Windows pointer check
 
@@ -127,7 +121,7 @@ date, because the trust order matters: decompiled game code > a measured in-game
 - **D. The DPI changed, or the pointer slider was not 1:1.** The target is
   "whatever it was before": compute each game's old cm/360 from its old setting
   and old DPI, then re-solve at the new DPI. It is one ratio *only* for games
-  linear in `s` - see the ratio landmine. This slider-folding case has its own
+  linear in `s` - see the ratio landmine in [reference/landmines.md](reference/landmines.md). This slider-folding case has its own
   section in **`reference/windows-pointer.md`**; read that before touching either
   number, and before telling anyone their old in-game settings are still fine.
 
@@ -140,17 +134,13 @@ python scripts/sens_calc.py --dpi 400 --game howtofish \
     --ref-dpi 1600 --ref-game arcraiders --ref-setting 50
 ```
 
-Pure stdlib, no dependencies. `--game` for the built-ins (`--list` shows them with
-provenance and slider range), `--k` for a linear game whose constant you measured,
-`--formula` for anything nonlinear. `--setting` reports where they are now,
-`--target-cm360` solves for where they want to be, both together print the
-faster/slower ratio, and `--ref-*` sets the target from another game's feel. If the
-answer falls outside a slider range that has a checkable source it prints
-`VERDICT: OUT OF RANGE`, says what DPI *would* reach the target, and exits 3 - a
-setting the game will clamp is not an answer. Where `games.md` marks the range
-UNVERIFIED (Valorant and Overwatch 2 today) it hands the number over with
-`range unverified` in the VERDICT and exits 0 instead. Neither applies to a
-hand-supplied `--k` or `--formula`: those describe the curve, not the slider.
+`--game` for the built-ins (`--list` shows them), `--k` for a measured linear
+constant, `--formula` for anything nonlinear; `--setting` = where they are now,
+`--target-cm360` = where they want to be, `--ref-*` = target from another game.
+Pure stdlib. **`VERDICT: OUT OF RANGE` (exit 3) means the game would clamp it - not
+an answer**; it says what DPI would reach the target. `range unverified` in the
+VERDICT (exit 0) means the slider range has no checkable source - hand the number
+over with that caveat. Full flag and exit-code detail: **`reference/scripts.md`**.
 
 ## Step 6 - Apply
 
@@ -222,65 +212,23 @@ read-only and safe to run unannounced.
 
 ## Landmines
 
-- **G HUB's `settings.db` is intent, not state.** If `lghub_agent` is not running
-  the mouse is on its onboard / last-pushed DPI and can sit on a different number
-  for weeks. `ghub_dpi.py` prints the agent state first; read that line.
-- **The DPI chain in that DB is TWO hops, not one.** assignment `cardId` -> a
-  MOUSE_SENSITIVITY card holding only `{activeDpiIndex, presetId}` -> the preset
-  card with `advancedDpiTable.entries`. Stop at the first card and you get an
-  index and no numbers.
-- **`dpi` can disagree with `dpiX`/`dpiY` in the same step**, because `dpi` is a
-  stale label and the mouse follows X/Y. `ghub_dpi.py` flags mismatches; never
-  quote the label past one.
-- **HID++ replies arrive on either of two HID collections.** Windows splits the
-  receiver's vendor interface into usage 1 (short 0x10 reports) and usage 2 (long
-  0x11 reports), on separate device paths; a handle on one silently misses half
-  the traffic and looks like an unresponsive mouse.
-- **The rest of the HID++ wire format is in `scripts/logi_dpi.py`'s module
-  docstring** - feature indices, the 0x2202 function numbering that is not
-  0x2201's, the error frames, and the read-back-verify rule for every write. A
-  guessed function number decodes into plausible nonsense, so read it there.
-- **"Multiply the in-game sensitivity by the ratio" only works on LINEAR games.**
-  A linear game (`deg/count = k * s`) really does take `s * old_dpi / new_dpi`; a
-  nonlinear slider does not, and the needed factor is not even constant along the
-  slider. Worked case: Minecraft at `s = 0.18` and 1600 DPI is 16.30 cm/360, but
-  at 400 DPI the same feel needs `s ~ 0.48` - the naive `0.18 * 4 = 0.72` lands
-  at 7.5 cm/360, **2.2x too fast**, in the direction that makes the fix feel like
-  the problem. Re-solve with `sens_calc.py --target-cm360` unless the row says
-  the game is linear in `s`.
-- **Unity: `Input.GetAxis("Mouse X")` is pre-multiplied by the axis Sensitivity** -
-  0.1 is the default `sensitivity` on the `Mouse X` / `Mouse Y` axes in a fresh
-  Unity project's `ProjectSettings/InputManager.asset`. UNVERIFIED against Unity
-  docs; a project can change the field, so check the target project's own
-  `InputManager.asset`. `Mouse.current.delta` is not scaled. Same look code, 10x
-  different constant.
-- **Unity: `Time.deltaTime` on the mouse path** makes sensitivity framerate
-  dependent, so there is no single cm/360 - only one per framerate. Say that
-  instead of quoting a constant, and tune at their normal capped framerate.
-- **Unity PlayerPrefs reads throw Int64 cast errors.** Values are suffixed
-  `_h<hash>` and `Get-ItemProperty` chokes on some - use `reg query` or a
-  byte-tolerant read. A missing key usually means the slider was never moved.
-- **Games rewrite their config on exit.** Minecraft's `options.txt`, Source's
-  `config.cfg`, Unreal's `GameUserSettings.ini` and `.sav` files are written from
-  in-memory state at close, so an edit made while the game runs is silently
-  clobbered. Edit closed, or use the in-game menu.
-- **ARC Raiders has polling-rate-dependent smoothing**, so its cm/360 is not
-  stable: mouse-sensitivity.com's guidance is 250 Hz or lower for a conversion,
-  and a 1000 Hz user reported 15-20% slower than predicted. Match hipfire only;
-  ADS differs per weapon class. Sources and dates: `games.md`'s ARC section.
-- **Never run `spin_test.py` against a game with kernel-level anti-cheat** -
-  Vanguard (Valorant), EAC, BattlEye, Javelin. Injected input can be flagged even
-  in a practice range or offline, and the account is what is at risk. Use the
-  hand-distance test there.
-- **Read/Glob/Grep can be blocked by a restrictive permission config on
-  `%LOCALAPPDATA%` game folders**, and a broad recursive sweep across a publisher
-  root also trips the permission classifier. Tested workaround: one
-  narrow PowerShell pass confined to that one game's `Saved` subfolder. Do not
-  widen a sweep to get around a denial - narrow it.
-- **cm/360 is comparable across games; eDPI is not.** eDPI (dpi x setting) drops
-  the engine constant, so it only compares two players in the *same* game.
-- **Polling rate is not sensitivity.** 1000 vs 2000 Hz changes latency and
-  smoothness, never cm/360. Do not let it into a sens loop.
+One line each; the detail, worked numbers and sources are in
+**[reference/landmines.md](reference/landmines.md)** - read the matching entry before acting on it.
+
+- **G HUB's `settings.db` is intent, not state** - read the `lghub_agent` line first; its DPI chain
+  is two hops, and a `dpi` label can disagree with `dpiX`/`dpiY` (believe X/Y).
+- **HID++ replies arrive on two HID collections** (short 0x10 and long 0x11 reports); the wire
+  format and function numbering live in `scripts/logi_dpi.py`'s module docstring - never guess one.
+- **The ratio shortcut (`s * old_dpi / new_dpi`) only works on LINEAR games.** Nonlinear sliders
+  (Minecraft) can land 2x off; re-solve with `sens_calc.py --target-cm360`.
+- **Unity:** axis Sensitivity pre-multiplies `Input.GetAxis` (0.1 default, check the project's own
+  `InputManager.asset`); `Time.deltaTime` on the mouse path means one cm/360 per framerate;
+  PlayerPrefs reads can throw Int64 cast errors (use `reg query`).
+- **Games rewrite their config on exit** - edit closed, or use the menu.
+- **ARC Raiders smooths by polling rate** - convert hipfire only, at 250 Hz or lower.
+- **A permission denial on a game's `%LOCALAPPDATA%` folder means narrow the read, never widen it.**
+- **cm/360 compares across games; eDPI does not.**
+- **Polling rate is not sensitivity** - it never changes cm/360; keep it out of a sens loop.
 
 ## How to verify this skill in a fresh session
 
@@ -291,12 +239,9 @@ pwsh -NoProfile -File scripts/smoke.ps1     # expect `0 fail` on the SUMMARY lin
 python scripts/sens_calc.py --selftest      # the arithmetic on its own
 ```
 
-Seven checks, one `PASS`/`FAIL`/`SKIP` line each; verified on Windows 11 with
-pwsh 7 and Python 3.11 and 3.12. Off a Logitech rig the `logi_dpi` and
-`ghub_dpi` lines report `SKIP` with the reason and the other five still PASS - that
-is correct, not a failure. A `windows_pointer_check` FAIL is a finding about the
-machine, not a defect here. `rawinput_dpi_test.py` is excluded because starting it
-at all opens a system-wide capture window; only its `--help` is checked.
+Expect `0 fail`. Off a Logitech rig, `logi_dpi` and `ghub_dpi` report `SKIP` -
+correct, not a failure; a `windows_pointer_check` FAIL is a finding about the
+machine. What each check covers: **`reference/scripts.md`**.
 
 ## Feedback (optional)
 

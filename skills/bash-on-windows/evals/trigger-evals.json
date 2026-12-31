@@ -1,0 +1,16 @@
+[
+  {"query": "my sed command on windows keeps mangling the backslashes in the path, whats going on", "should_trigger": true},
+  {"query": "git commit -m with backticks in the message just ate half my text in git bash", "should_trigger": true},
+  {"query": "should I run this in bash or powershell? im on windows 11", "should_trigger": true},
+  {"query": "python subprocess capturing gh output gives me weird â€™ characters on windows", "should_trigger": true},
+  {"query": "passing a /c/Users/... path to a windows exe from git bash and it says file not found", "should_trigger": true},
+  {"query": "grep pattern with backslash-d comes out as just d when claude runs it on my windows box", "should_trigger": true},
+  {"query": "nohup background loop in git bash dies as soon as the tool call ends, why", "should_trigger": true},
+  {"query": "grep -i -e foo -e bar acts weird on msys2", "should_trigger": true},
+  {"query": "my .ps1 script shows garbled em-dashes when I run it in windows powershell 5.1", "should_trigger": false},
+  {"query": "Out-File output breaks Import-Csv, which -Encoding should I use", "should_trigger": false},
+  {"query": "run this bcdedit command as admin for me", "should_trigger": false},
+  {"query": "write a bash script that backs up my home dir on my linux server", "should_trigger": false},
+  {"query": "explain single vs double quotes in zsh on my mac", "should_trigger": false},
+  {"query": "import this .reg file with admin rights and verify it took", "should_trigger": false}
+]

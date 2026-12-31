@@ -18,5 +18,7 @@
   {"query": "run the pre-submit check script on the input-validation branch and tell me if it's clean", "should_trigger": false},
   {"query": "push the updated config files to my second machine over ssh", "should_trigger": false},
   {"query": "summarize the bug-hunt staging notes for me", "should_trigger": false},
-  {"query": "I merged the maintainer's PR into my fork, now push my fork's master up to github", "should_trigger": false}
+  {"query": "I merged the maintainer's PR into my fork, now push my fork's master up to github", "should_trigger": false},
+  {"query": "PR #88 is already open upstream but the body has a typo in the testing section, fix the body", "should_trigger": false},
+  {"query": "my comment on the upstream issue shows â€\u201d instead of dashes, can you repair it", "should_trigger": false}
 ]

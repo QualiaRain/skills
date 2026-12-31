@@ -8,7 +8,7 @@
 # FOOTGUN: PowerShell converts $null to "" when binding a .NET *string* parameter, so passing $null as
 # the device name makes EnumDisplaySettingsW return ok=False and ChangeDisplaySettingsExW return -5.
 # The API wants a real NULL. Pass [NullString]::Value.
-param([int]$Hz = 120)
+param([Parameter(Mandatory = $true)][int]$Hz)
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @"
 using System; using System.Runtime.InteropServices;
@@ -31,6 +31,8 @@ $dm = New-Object 'DispMode+DEVMODE'
 $dm.dmSize = [uint16][Runtime.InteropServices.Marshal]::SizeOf($dm)
 $ok = [DispMode]::EnumDisplaySettingsW([NullString]::Value, -1, [ref]$dm)
 "Current: ok=$ok $($dm.dmPelsWidth)x$($dm.dmPelsHeight) @ $($dm.dmDisplayFrequency) Hz, $($dm.dmBitsPerPel) bpp"
+if (-not $ok) { throw "EnumDisplaySettingsW failed; not changing anything." }
+"Restore with: & '$($PSCommandPath -replace "'", "''")' -Hz $($dm.dmDisplayFrequency)"
 $dm.dmDisplayFrequency = [uint32]$Hz
 $dm.dmFields = [uint32](0x40000 -bor 0x80000 -bor 0x100000 -bor 0x400000)   # BITSPERPEL | PELSWIDTH | PELSHEIGHT | DISPLAYFREQUENCY
 $test = [DispMode]::ChangeDisplaySettingsExW([NullString]::Value, [ref]$dm, [IntPtr]::Zero, 2, [IntPtr]::Zero)   # CDS_TEST

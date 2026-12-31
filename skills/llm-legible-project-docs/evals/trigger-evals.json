@@ -1,0 +1,16 @@
+[
+  {"query": "write a CLAUDE.md for this repo", "should_trigger": true},
+  {"query": "scaffold a new python project so claude sessions dont get lost in it", "should_trigger": true},
+  {"query": "haiku keeps misreading where the tests live, how should I restructure the docs", "should_trigger": true},
+  {"query": "where should this new helper file go in the project layout", "should_trigger": true},
+  {"query": "extend the CLAUDE.md with the deploy steps", "should_trigger": true},
+  {"query": "I'm writing a SKILL.md, how do I structure it so cheaper models follow it", "should_trigger": true},
+  {"query": "make the warnings in this readme something a fast model will actually act on", "should_trigger": true},
+  {"query": "the project docs are a mess, reorganize them so agents can use them", "should_trigger": true},
+  {"query": "check whether a fresh session actually follows the rule I just added to CLAUDE.md", "should_trigger": false},
+  {"query": "my skill doesn't trigger when it should, optimize the description", "should_trigger": false},
+  {"query": "shrink my CLAUDE.md, it's costing too many tokens per turn", "should_trigger": false},
+  {"query": "write a hook that injects the rule only when it's relevant", "should_trigger": false},
+  {"query": "fix the typo in the changelog", "should_trigger": false},
+  {"query": "summarize this README for me", "should_trigger": false}
+]

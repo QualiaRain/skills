@@ -1,0 +1,16 @@
+[
+  {"query": "transcribe this: https://www.youtube.com/watch?v=abcdefghijk", "should_trigger": true},
+  {"query": "summarize this link youtu.be/abc123XYZ", "should_trigger": true},
+  {"query": "what do they say about pricing in https://youtu.be/xyz789", "should_trigger": true},
+  {"query": "I need exact quotes from this talk on youtube", "should_trigger": true},
+  {"query": "get the captions for this yt video", "should_trigger": true},
+  {"query": "who said what in this youtube podcast, separate the speakers", "should_trigger": true},
+  {"query": "analyze this video for me https://www.youtube.com/watch?v=klmnopqrstu", "should_trigger": true},
+  {"query": "the video has no subtitles, can you still get a transcript", "should_trigger": true},
+  {"query": "transcribe this mp3 from my phone", "should_trigger": false},
+  {"query": "download this youtube video in 1080p", "should_trigger": false},
+  {"query": "summarize this article https://example.com/post", "should_trigger": false},
+  {"query": "transcribe meeting.mp4 from my downloads folder", "should_trigger": false},
+  {"query": "recommend some youtube channels about cooking", "should_trigger": false},
+  {"query": "write a youtube video description for my new upload", "should_trigger": false}
+]

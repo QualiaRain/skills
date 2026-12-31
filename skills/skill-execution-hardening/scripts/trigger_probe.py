@@ -69,6 +69,19 @@ def unsafe_for_shim(evals):
     return [i for i, e in enumerate(evals, 1) if _CMD_META.search(e.get("query", ""))]
 
 
+def names_skill(text, skill_name, complete=True):
+    """True when text (a Skill or Read tool input, possibly partial JSON) names skill_name exactly.
+
+    A plain substring test miscounts neighbours: "hook" would match "hook-engineering", and
+    "engineering" would match it too. The name must not touch another name character on either
+    side, so "plugin:NAME", "/NAME/SKILL.md" and "NAME" all count. While the input is still
+    streaming (complete=False) the name must be followed by a delimiter, because the next delta
+    could extend it ("hook" + "-engineering").
+    """
+    end = r"(?![\w-])" if complete else r"(?=[^\w-])"
+    return re.search(r"(?<![\w-])" + re.escape(skill_name) + end, text) is not None
+
+
 def neutral_cwd():
     """One empty temp dir, reused for every subprocess in the run."""
     if not _NEUTRAL_DIR:
@@ -97,9 +110,9 @@ def probe_once(query, skill_name, model, timeout):
     # Neutral cwd, ENFORCED: the docstring asked the operator to run from a
     # directory with no project CLAUDE.md, but nothing made it true -- the subprocess
     # inherited whatever cwd the caller had. That silently changes what the probe measures:
-    # a project CLAUDE.md is extra instruction the model reads, and a project
-    # settings.local.json can carry `skillListingBudgetFraction`, which strips skill
-    # DESCRIPTIONS from the listing -- exactly the text under test. Running the probe from
+    # a project CLAUDE.md is extra instruction the model reads, and project settings can carry
+    # `skillOverrides` ("off" / "name-only") or a small `skillListingBudgetFraction`, either of
+    # which removes skill DESCRIPTIONS from the listing -- exactly the text under test. Running the probe from
     # a project folder with that setting would score every should-trigger query as a miss and
     # look like a bad description. A temp dir has neither.
     cmd = [claude_exe() or "claude", "-p", query, "--output-format", "stream-json",
@@ -169,12 +182,12 @@ def probe_once(query, skill_name, model, timeout):
                     d = se.get("delta", {})
                     if d.get("type") == "input_json_delta":
                         acc += d.get("partial_json", "")
-                        if skill_name in acc:
+                        if names_skill(acc, skill_name, complete=False):
                             triggered = True
                             break
                 elif st in ("content_block_stop", "message_stop"):
                     if pending:
-                        triggered = skill_name in acc
+                        triggered = names_skill(acc, skill_name)
                         break
                     if st == "message_stop":
                         triggered = False
@@ -187,9 +200,9 @@ def probe_once(query, skill_name, model, timeout):
                         continue
                     nm = ci.get("name", "")
                     inp = ci.get("input", {})
-                    if nm == "Skill" and skill_name in str(inp.get("skill", "")):
+                    if nm == "Skill" and names_skill(str(inp.get("skill", "")), skill_name):
                         triggered = True
-                    elif nm == "Read" and skill_name in str(inp.get("file_path", "")):
+                    elif nm == "Read" and names_skill(str(inp.get("file_path", "")), skill_name):
                         triggered = True
                     decided = True
                     break

@@ -1,0 +1,16 @@
+[
+  {"query": "what model should this run on", "should_trigger": true},
+  {"query": "big refactor coming up in a few phases, plan which model does what", "should_trigger": true},
+  {"query": "im running low on usage, can we de-escalate", "should_trigger": true},
+  {"query": "do I need opus for this or will sonnet do", "should_trigger": true},
+  {"query": "which effort level for the planning phase", "should_trigger": true},
+  {"query": "design a cheap eval to compare models instead of a full grid", "should_trigger": true},
+  {"query": "should that one subagent run on haiku", "should_trigger": true},
+  {"query": "when should we escalate to the bigger model", "should_trigger": true},
+  {"query": "launch a workflow to audit every file in the repo", "should_trigger": false},
+  {"query": "why is each turn in this session so expensive", "should_trigger": false},
+  {"query": "can I trust this number sonnet gave me", "should_trigger": false},
+  {"query": "/deep-research vector databases for my use case", "should_trigger": false},
+  {"query": "summarize this file", "should_trigger": false},
+  {"query": "shrink the skill listing so it costs less", "should_trigger": false}
+]

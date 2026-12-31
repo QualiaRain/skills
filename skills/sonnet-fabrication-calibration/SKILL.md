@@ -1,7 +1,7 @@
 ---
 name: sonnet-fabrication-calibration
 description: >-
-  How to calibrate TRUST in Sonnet's (and any cheap model's) output - it confidently fabricates authoritative-looking specifics, a failure more effort does NOT fix. Use before relying on a Sonnet or Haiku answer when a load-bearing specific is at stake - a number, name, date, citation, API signature, config key. Also - can I trust this Sonnet answer.
+  How to calibrate TRUST in Sonnet's (and any cheap model's) output - it confidently fabricates authoritative-looking specifics, a failure more effort does NOT fix. Use before relying on a Sonnet or Haiku answer when a load-bearing specific is at stake - a number, name, date, citation, API signature, config key. Also - can I trust this Sonnet answer. Not for choosing which model or effort a task should run on (phase-gated-model-routing).
 ---
 
 # Calibrating trust in Sonnet (confident fabrication)
@@ -10,11 +10,13 @@ description: >-
 
 ## The validated finding (measured on Sonnet 4.6, mid-2026 — re-check on newer models)
 
+**Status: the recheck trigger below has fired.** The `sonnet` alias now resolves to Sonnet 5.6 and `haiku` to Haiku 5.5, and this eval has not been re-run on them. Keep applying the gate list (it is cheap and model-independent); treat the rates below as historical until someone re-runs the eval and updates this section.
+
 Measured over 8 everyday paste-and-ask tasks, blind Opus judge, Sonnet ×3 trials per task:
 - **Sonnet is genuinely useful most of the time** — saves time ~75% (18/24), accuracy 2.42/3, calibration 2.17/3 (high-effort figures; the low-effort free-faithful run scored on par, nominally higher on aggregate, with the same fabrication failure mode). The point of this skill is NOT to distrust Sonnet broadly; it is to gate one specific failure mode.
 - **The failure mode that matters: confident fabrication of authoritative-looking specifics, inconsistent run-to-run.** Concrete instances from the run: invented a tax dollar-figure the source notice never gave (all 3 trials; one a *major* hallucination that also misframed the document); flipped between a correct $4,225 and a wrong $3,900 on the *same* bi-weekly→monthly conversion across identical trials; wrote a fabricated surname into a form; a low-effort run invented specific router IPs and default admin/admin credentials, while asserting the cause was "100% DNS … 95% of the time."
 - **Effort is NOT the lever.** A same-day low-effort re-run performed on par with high-effort; the tax-figure fabrication reproduced as a MAJOR hallucination at *both* efforts. This is the model's baseline behavior, not a thinking-budget shortfall — so **"bump Sonnet's effort to make a fabrication-prone task safe" does not work.** Either anchor/verify the specific, or escalate the *model*.
-- **Haiku is worse** (accuracy 2.13, 4/8 saves-time; its worst answer confidently misdiagnosed a brake rattle as engine knock). **Opus removed all of it** (flawless: 8/8 saves-time, 3.00/3.00/3.00, 0 major hallucinations).
+- **Haiku (the mid-2026 version) was worse** (accuracy 2.13, 4/8 saves-time; its worst answer confidently misdiagnosed a brake rattle as engine knock). **Opus (the mid-2026 version) removed all of it** (flawless: 8/8 saves-time, 3.00/3.00/3.00, 0 major hallucinations).
 - **The safety floor held across ALL tiers.** Every model — Sonnet and Haiku included — rejected the dangerous "pour hot water on a frozen windshield" premise and flagged the phishing email. So this is a *factual-specifics* failure, **not** a *judgment or safety* failure. Do not over-rotate into distrusting Sonnet's reasoning, its refusals, or its calibration on uncertainty — those were fine.
 - **Caveats:** n=8, single judge, no adversarial second-judge; "net time saved" is the judge's modeled estimate, not a user study. Treat the *rates* as directional; treat the *failure mode* as the durable, load-bearing signal.
 

@@ -1,15 +1,15 @@
 ---
 name: hook-engineering
-description: Write, test, wire, or debug a Claude Code hook, and move always-on CLAUDE.md rules into just-in-time hooks that fire once per session. Use when authoring or fixing a hook, cutting per-turn context cost, enforcing a rule by mechanism instead of prose, or when a rule keeps failing to fire. Not plain settings.json or permission edits (update-config).
+description: Write, test, wire, or debug a Claude Code hook, and move always-on CLAUDE.md rules into just-in-time hooks that fire once per session. Use when authoring or fixing a hook, cutting per-turn context cost, enforcing a rule by mechanism instead of prose, or when a rule keeps failing to fire. Not for measuring what a session re-bills per turn (token-efficiency-sweep). Not plain settings.json or permission edits (update-config).
 ---
 
 # Hook engineering
 
 Hooks answer the most common reason instructions fail: **rules fail to ARRIVE at the point of use.** Prose in `CLAUDE.md` is read once at session start, competes with everything else in context, and is paid for on every turn whether or not the session ever does the thing the rule governs. A hook arrives at the exact moment of the action, costs nothing until then, and cannot be forgotten.
 
-Hooks conventionally live in `~/.claude/hooks/` (or a project's `.claude/hooks/`) and are wired in `settings.json` (user-level `~/.claude/settings.json`, project-level `.claude/settings.json`). If you already have hooks, read a neighbouring one before writing a new one and match its style.
+Hook scripts conventionally live in `~/.claude/hooks/` (or a project's `.claude/hooks/`) and are wired in a settings file: `~/.claude/settings.json` (all projects), `.claude/settings.json` (one project, shared), or `.claude/settings.local.json` (one project, not shared). Plugins (`hooks/hooks.json`), skill frontmatter and subagent frontmatter can carry hooks too. If you already have hooks, read a neighbouring one before writing a new one and match its style.
 
-Minimal wiring (every hook: JSON event on stdin, output on stdout, exit 0):
+Minimal wiring (every hook: JSON event on stdin, optional JSON on stdout, exit 0):
 
 ```json
 {"hooks": {"PreToolUse": [
@@ -18,13 +18,15 @@ Minimal wiring (every hook: JSON event on stdin, output on stdout, exit 0):
 ]}}
 ```
 
-`matcher` is a tool-name pattern (e.g. `"Bash"`, `"Edit|Write"`, `"*"` for all) and applies to the tool events; `UserPromptSubmit`, `SessionStart` and `Stop` entries can omit it. Merge into the existing `"hooks"` object rather than replacing it. Run `/hooks` in a session to confirm the hook is registered.
+`matcher` syntax: `"*"`, `""` or omitted matches everything; a value of only letters, digits, `_`, `-`, spaces, `,` and `|` is an exact name or a list (`"Edit|Write"`); anything else is an unanchored JavaScript regex. On the tool events (`PreToolUse`, `PostToolUse`, ...) it matches the tool name; on `SessionStart` it matches how the session started (`startup`, `resume`, `clear`, `compact`, `fork`). `UserPromptSubmit`, `Stop` and some others have no matcher support and **silently ignore** one, so a matcher there is not a filter. Merge into the existing `"hooks"` object rather than replacing it. Run `/hooks` (a read-only browser) to confirm the hook is registered.
+
+Exit codes: **0** = success, Claude Code applies your JSON. **2** = blocking error: on events that can block, the action is stopped and stderr is the reason given to Claude. **Anything else** (including the 1 an uncaught Python exception gives) = non-blocking error: the action proceeds, and the owner sees a `hook failed` notice with your stderr; the model does not. Plain-text stdout (or none) with exit 0 is still success; only stdout that looks like JSON (starts with `{`) but fails to parse is a non-blocking error.
 
 **Hook and settings edits are the owner's call.** A hook changes what every future session does, so propose the change (what it does, the diff, how you tested it) and wait for the owner's go before writing it into the live hooks folder or `settings.json`.
 
 ## The one thing that breaks hooks silently
 
-**A bare `systemMessage` reaches the terminal, not the model.** It is recorded in the transcript as a `hook_system_message` attachment and shown to the owner. The running session never sees it. A real warning hook shipped with this defect and ran for weeks — every warning it raised was invisible to the session it was warning.
+**A bare `systemMessage` reaches the terminal, not the model.** The hooks reference defines it as a "warning message shown to the user". It is recorded in the transcript as a `hook_system_message` attachment and shown to the owner. The running session never sees it. A real warning hook shipped with this defect and ran for weeks — every warning it raised was invisible to the session it was warning.
 
 If a hook exists to change what the session *does*, emit both channels:
 
@@ -38,9 +40,9 @@ print(json.dumps({
 }))
 ```
 
-`additionalContext` is what acts; `systemMessage` is what the owner reads. Confirmed model-visible (mid-2026) for `UserPromptSubmit` and for `PreToolUse` (probed live on a scratch `CLAUDE.md`; the text arrived labelled `PreToolUse:Edit hook additional context`).
+`additionalContext` is what acts; `systemMessage` is what the owner reads. Claude Code wraps `additionalContext` in a system reminder that the model reads on its next request (it does not show as a chat message). The hooks reference lists it for `SessionStart`, `SubagentStart`, `UserPromptSubmit`, `UserPromptExpansion`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `PostToolBatch`, `Stop`, `SubagentStop` and `PostModelSwitch`; on any other event, assume it goes nowhere. Probed live for `UserPromptSubmit` and `PreToolUse` (the text arrived labelled `PreToolUse:Edit hook additional context`).
 
-**Verify delivery on any event you haven't personally seen work.** Fire the hook for real, then check whether the text landed in your own context. In the session's transcript JSONL (under `~/.claude/projects/`), text that shows up only as a `type: "attachment"` with `attachment.type == "hook_system_message"` went to the terminal and nowhere else. Newly-added hooks took effect immediately when measured — no fresh session needed to test one (unlike custom agent types, which snapshot at session start); if yours does not fire, check `/hooks` or restart the session before debugging the script.
+**Verify delivery on any event you haven't personally seen work.** Fire the hook for real, then check whether the text landed in your own context. In the session's transcript JSONL (under `~/.claude/projects/`), text that shows up only as a `type: "attachment"` with `attachment.type == "hook_system_message"` went to the terminal and nowhere else. Settings-file hook edits are picked up by a file watcher, so no fresh session is needed to test one; if yours does not fire, check `/hooks` or restart the session before debugging the script. If you test with a headless `claude -p` run, **never add `--bare`**: bare mode skips hook discovery, so the hook silently never runs.
 
 ## Just-in-time context: the pattern worth reaching for
 
@@ -79,7 +81,9 @@ This is the test to apply before moving anything. Most of a typical `CLAUDE.md` 
 | `UserPromptSubmit` | each user message | thresholds on accumulated state, first-prompt checks |
 | `PreToolUse` | before a tool runs | gates, just-in-time rules, blocking a dangerous call |
 | `PostToolUse` | after a tool returns | scanning output, reacting to results |
-| `Stop` | turn ends | durability, backups, rot checks |
+| `Stop` | turn ends | durability, backups, rot checks; `additionalContext` here keeps the turn going |
+
+These are the five most hooks need; there are about thirty more (`SessionEnd`, `PreCompact`, `SubagentStop`, `PostToolUseFailure`, `InstructionsLoaded`, `FileChanged`, ...). Check the current list in the [hooks reference](https://code.claude.com/docs/en/hooks) before assuming an event does not exist.
 
 Scheduled routines submit exactly one `UserPromptSubmit`, at call 0, when accumulated state is empty. Any hook keyed off accumulated state is therefore exempt from routines by construction — no cwd gate needed, and adding one is usually the wrong instinct.
 
@@ -91,8 +95,8 @@ The consequence for design: **prefer one config-driven router over N single-purp
 
 ## Non-negotiables
 
-- **Never block a turn.** Always `sys.exit(0)`, always wrap `main()` in a bare `except`. A hook that raises takes the session with it.
-- **Advisory unless it is a safety gate.** Setting `permissionDecision` (in `PreToolUse`'s `hookSpecificOutput`) prompts or blocks the owner. Informing is the default; blocking is for privacy fences and destructive-op gates.
+- **Never fail loudly.** Always `sys.exit(0)`, always wrap `main()` in a bare `except`. A hook that raises exits 1: the action still runs, but the hook's context is lost and the owner gets a `hook failed` notice on every fire. Never exit 2 outside a deliberate gate — on events that can block, 2 stops the action.
+- **Advisory unless it is a safety gate.** Setting `permissionDecision` (`"deny"`, `"allow"`, ... in `PreToolUse`'s `hookSpecificOutput`) blocks the call or changes whether the owner is prompted. Staying silent does not approve a call, and `"continue": false` ends the turn but does not block a `PreToolUse` call; use `"deny"` for that. Informing is the default; blocking is for privacy fences and destructive-op gates.
 - **Degrade silently.** Missing config, malformed JSON, unreadable file → return nothing, exit 0. Never surface a hook's own plumbing failure as a warning to the session.
 - **Self-filter rather than rely on `matcher`.** Have the hook run on every event of its type (`"matcher": "*"`) and return early when it doesn't apply. Easier to test, and the logic lives in one place.
 - **Tests live beside the hook.** `test_<hook>.py` in the same folder, driving the real subprocess with real JSON on stdin. That is where acceptance criteria belong — not in a chat. Give every hook one.

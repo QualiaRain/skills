@@ -1,0 +1,16 @@
+[
+  {"query": "my .ps1 prints â€” instead of dashes in windows powershell", "should_trigger": true},
+  {"query": "Set-Content wrote a file python's csv module cant read", "should_trigger": true},
+  {"query": "which -Encoding should I use for Out-File so jq can parse it", "should_trigger": true},
+  {"query": "running pwsh -Command from bash and the $_ disappears", "should_trigger": true},
+  {"query": "write a powershell script that exports my installed programs to csv", "should_trigger": true},
+  {"query": "should I save the script as utf-8 with bom or without", "should_trigger": true},
+  {"query": "redirecting output to a file in powershell 5.1 gives me utf-16 garbage", "should_trigger": true},
+  {"query": "smart quotes in my powershell script break it on 5.1 but not on 7", "should_trigger": true},
+  {"query": "git bash is eating my backslashes in a windows path", "should_trigger": false},
+  {"query": "run this script as admin and confirm it worked", "should_trigger": false},
+  {"query": "write a bash script that renames all jpgs in a folder", "should_trigger": false},
+  {"query": "my python script gets cp1252 errors reading gh output from git bash", "should_trigger": false},
+  {"query": "import this registry tweak", "should_trigger": false},
+  {"query": "what's the powershell equivalent of grep", "should_trigger": false}
+]

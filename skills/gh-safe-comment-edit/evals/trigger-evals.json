@@ -1,0 +1,16 @@
+[
+  {"query": "fix that comment, the quotes show up as â€œ junk", "should_trigger": true},
+  {"query": "update the PR body to mention the new test", "should_trigger": true},
+  {"query": "add an edit note to my comment on the issue saying I was wrong about the cause", "should_trigger": true},
+  {"query": "post this reply on issue 210 for me", "should_trigger": true},
+  {"query": "my PR description has double blank lines everywhere after I edited it from windows, clean it up", "should_trigger": true},
+  {"query": "rewrite the issue body so the repro steps are numbered", "should_trigger": true},
+  {"query": "the comment I posted via gh api has broken characters, repair it", "should_trigger": true},
+  {"query": "change the testing section in PR 45's description", "should_trigger": true},
+  {"query": "open the PRs for these 3 fix branches on the upstream repo", "should_trigger": false},
+  {"query": "tell me when the maintainer replies to my comment", "should_trigger": false},
+  {"query": "push my branch to origin", "should_trigger": false},
+  {"query": "review the diff in PR 12 and tell me if it's safe to merge", "should_trigger": false},
+  {"query": "why does my python script print cp1252 mojibake when it reads gh output in git bash", "should_trigger": false},
+  {"query": "create a new github repo for this project", "should_trigger": false}
+]

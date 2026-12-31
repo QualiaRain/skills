@@ -1,21 +1,38 @@
 #!/usr/bin/env python3
-"""Lint the skill pack. No dependencies; exits 1 on any error.
+"""Lint the skill pack. No dependencies; exits 1 on any error. Warnings are printed but do not fail.
 
-Checks, per skills/<name>/SKILL.md:
+Errors, per skills/<name>/SKILL.md:
   - frontmatter present and parseable as YAML (full parse when PyYAML is installed, as in CI;
     otherwise the common mistakes are caught: unmatched quotes, bad \\ escapes, `: ` in plain text)
   - `name` matches the folder and the Agent Skills rules (1-64 chars, a-z 0-9 and single
-    hyphens, no "anthropic"/"claude"); `description` 1..1024 chars with no angle brackets
+    hyphens, no "anthropic"/"claude"); `description` 1..1024 chars with no angle brackets;
+    `compatibility` at most 500 chars
   - the frontmatter description names no skill that is missing from this pack
   - body mentions of an unshipped skill carry "(not included in this pack)"
   - relative links in every bundled .md resolve (a `#fragment` is stripped, not skipped; fenced
     code and inline code on one line are ignored, where it is certain that they are code)
+  - a `scripts/...`, `references/...` (etc.) file path the SKILL.md names exists in the skill
+    (or in the pack skill named just before it)
+  - the body has a "Feedback" heading (the README promises every skill ends with one)
   - bundled Python compiles; shell / JS scripts pass a syntax check (when the tool exists)
-And pack-wide: README skill count and the issue-template dropdown match the folders.
+  - an evals/trigger-evals.json is what trigger_probe.py --eval-set reads: a list of
+    {"query", "should_trigger"} with at least one case of each kind, no duplicate query, and no
+    character cmd.exe re-parses (& | < > ^ % ! " or a newline; the probe refuses those through
+    a Windows claude.cmd shim)
+  - a .sh file has no CRLF line endings (bash reads the CR as part of each command)
+  - a .ps1 file with non-ASCII text starts with a UTF-8 BOM (Windows PowerShell 5.1 reads a
+    BOM-less script as the ANSI code page, which garbles it); also the pack's own root scripts
+And pack-wide: README skill count and the issue-template dropdown match the folders, and every
+test_*.py in the pack is run by a workflow under .github/workflows/.
+
+Warnings, per SKILL.md:
+  - a frontmatter key no surface documents (likely a typo: `allowed_tools`, `when-to-use`)
+  - SKILL.md over 500 lines (Anthropic's guidance: move detail into reference files)
+  - `description` + `when_to_use` over 1,536 chars (Claude Code cuts the listing there)
 
 Usage: python3 validate.py [pack-root]
 """
-import json, os, re, shutil, subprocess, sys, tempfile
+import difflib, json, os, re, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.dirname(os.path.abspath(__file__))
 SKILLS = os.path.join(ROOT, "skills")
@@ -28,13 +45,45 @@ KNOWN_UNSHIPPED = {
     "orchestrator-delegation-model",
 }
 MARKER = "(not included in this pack)"
+# Frontmatter keys some surface documents: Claude Code (code.claude.com/docs/en/skills), the
+# Agent Skills spec (agentskills.io/specification) and claude.ai's upload guide (`dependencies`).
+KNOWN_KEYS = {
+    "name", "description", "when_to_use", "argument-hint", "arguments", "disable-model-invocation",
+    "user-invocable", "allowed-tools", "disallowed-tools", "model", "effort", "context", "agent",
+    "background", "hooks", "paths", "shell", "metadata", "license", "compatibility", "dependencies",
+}
+TEXT_KEYS = ("name", "description", "when_to_use", "compatibility")  # the fields that are read as text
+MAX_LINES = 500  # "Keep SKILL.md under 500 lines" (Claude Code docs and the Agent Skills spec)
+LISTING_CAP = 1536  # Claude Code truncates description + when_to_use here in the skill listing
+# A bundled file named in SKILL.md prose or code: `scripts/x.py`, `references/y.md`, ...
+BUNDLED_REF = re.compile(r"(?<![\w./~$%-])((?:scripts|references|reference|assets|tools)/[\w./-]*\w"
+                         r"\.(?:py|sh|ps1|psm1|js|cjs|mjs|md|json|txt))\b")
 
 errors = []
+warnings = []
 tmpfiles = []
 
 
 def err(where, msg):
     errors.append(f"{where}: {msg}")
+
+
+def warn(where, msg):
+    warnings.append(f"{where}: {msg}")
+
+
+def check_bytes(rel):
+    """Line-ending and encoding traps that a syntax check on Linux does not see."""
+    try:
+        with open(os.path.join(ROOT, rel), "rb") as fh:
+            raw = fh.read()
+    except OSError:
+        return  # reported by whichever check reads the file as text
+    if rel.endswith(".sh") and b"\r\n" in raw:
+        err(rel, "has CRLF line endings; bash reads the CR as part of each command (save as LF)")
+    if rel.endswith((".ps1", ".psm1")) and not raw.startswith(b"\xef\xbb\xbf") and any(b > 127 for b in raw):
+        err(rel, "non-ASCII text without a UTF-8 BOM; Windows PowerShell 5.1 reads it as ANSI "
+                 "(save as UTF-8 with BOM, or use ASCII only)")
 
 
 try:
@@ -104,8 +153,9 @@ def escaped_end(line):
 
 
 def parse_frontmatter(fm_text):
-    """Return (fields, problem): name and description as text (None where only PyYAML could work
-    the text out), and why a YAML loader would reject the frontmatter, or None."""
+    """Return (fields, problem): the text fields (name, description, when_to_use, compatibility;
+    None where only PyYAML could work the text out) plus "keys", every top-level key; and why a
+    YAML loader would reject the frontmatter, or None."""
     if yaml is not None:
         try:
             data = yaml.safe_load(fm_text)
@@ -113,8 +163,8 @@ def parse_frontmatter(fm_text):
             return {}, " ".join(str(e).split())
         if not isinstance(data, dict):
             return {}, "frontmatter is not a key: value mapping"
-        fields = {}
-        for key in ("name", "description"):
+        fields = {"keys": [str(k) for k in data]}
+        for key in TEXT_KEYS:
             val = data.get(key)
             if isinstance(val, (list, dict)):
                 return {}, f"{key}: YAML reads this as a {type(val).__name__}, not text; quote it or use >-"
@@ -151,11 +201,11 @@ def parse_frontmatter(fm_text):
             continue
         if entries[-1][2] != "block" and entries[-1][1][:1] == '"':
             entries[-1][1] += escaped_end(line)  # between double quotes, an escaped space ends no line
-    fields, anchors = {}, {}
+    fields, anchors = {"keys": [e[0] for e in entries]}, {}
     for key, val, kind, properties, n in entries:
         anchor = properties.group(1) or properties.group(2)
         # A quoted value may also start on the line after the key.
-        if val[:1] in ('"', "'") and (kind == "inline" or kind == "below" and key in ("name", "description")):
+        if val[:1] in ('"', "'") and (kind == "inline" or kind == "below" and key in TEXT_KEYS):
             m = QUOTED.fullmatch(val)
             if not m:
                 return fields, f"{key}: unmatched {val[0]} quote or bad \\ escape"
@@ -172,7 +222,7 @@ def parse_frontmatter(fm_text):
             if alias not in anchors and not re.search(r"(?<![^\s\[{,])&%s(?![\w-])" % alias, "\n".join(lines[:n])):
                 return fields, f"{key}: alias *{alias} has no anchor (&{alias}) before it"
             val = anchors.get(alias)
-        elif kind == "inline" and key in ("name", "description") and re.match(r"[\[\]{}&*!|>%@`,]|[-?:](?: |$)", val):
+        elif kind == "inline" and key in TEXT_KEYS and re.match(r"[\[\]{}&*!|>%@`,]|[-?:](?: |$)", val):
             return fields, f"{key}: starts with {val[0]}, which YAML reads as syntax; quote it or use >-"
         elif kind == "inline" and val[0] not in "[{&*!|>":
             if re.search(r":(?:\s|$)", val) or (key == "description" and " #" in val):
@@ -180,15 +230,16 @@ def parse_frontmatter(fm_text):
             val = val.split(" #", 1)[0].rstrip()
         elif kind != "block" and val[:1] in ("[", "{"):
             val = [] if val[0] == "[" else {}
-        elif kind == "below" and key not in ("name", "description"):
+        elif kind == "below" and key not in TEXT_KEYS:
             val = None  # text, a list or a mapping: it is not read here
-        if isinstance(val, (list, dict)) and key in ("name", "description"):
+        if isinstance(val, (list, dict)) and key in TEXT_KEYS:
             return fields, f"{key}: YAML reads this as a {type(val).__name__}, not text; quote it or use >-"
         if anchor in anchors:
             return fields, f"{key}: anchor &{anchor} is used twice"
         if anchor:
             anchors[anchor] = val
-        fields[key] = val.strip() if isinstance(val, str) else val
+        if key != "keys":
+            fields[key] = val.strip() if isinstance(val, str) else val
     return fields, None
 
 
@@ -397,6 +448,41 @@ def without_code(md):
     return "\n".join(out)
 
 
+# skill-execution-hardening's scripts/trigger_probe.py refuses to run when claude resolves to a
+# Windows batch shim (claude.cmd from npm) and a query holds a character cmd.exe re-parses.
+CMD_META = re.compile(r'[&|<>^%!"\r\n]')
+
+
+def check_trigger_evals(rel, data):
+    """A trigger-eval set: a JSON list of {"query": text, "should_trigger": bool}, both kinds."""
+    if not isinstance(data, list) or not data:
+        err(rel, 'trigger evals must be a non-empty JSON list of {"query", "should_trigger"} objects')
+        return
+    seen = set()
+    for i, case in enumerate(data, 1):
+        if not isinstance(case, dict):
+            err(rel, f"case {i} is not an object")
+            continue
+        q, st = case.get("query"), case.get("should_trigger")
+        if not isinstance(st, bool):
+            err(rel, f"case {i}: 'should_trigger' must be true or false")
+        if not isinstance(q, str) or not q.strip():
+            err(rel, f"case {i}: 'query' must be non-empty text")
+            continue
+        m = CMD_META.search(q)
+        if m:
+            err(rel, f"case {i}: query contains {m.group()!r}, which trigger_probe.py refuses "
+                     "through a Windows claude.cmd shim; rephrase it")
+        key = " ".join(q.lower().split())
+        if key in seen:
+            err(rel, f"case {i}: duplicate query")
+        seen.add(key)
+    kinds = {c.get("should_trigger") for c in data if isinstance(c, dict)}
+    for want, label in ((True, "should-trigger"), (False, "should-not-trigger")):
+        if want not in kinds:
+            err(rel, f"no {label} case; a trigger-eval set needs both")
+
+
 names = sorted(d for d in os.listdir(SKILLS) if os.path.isfile(os.path.join(SKILLS, d, "SKILL.md")))
 _alt = "|".join(map(re.escape, sorted(KNOWN_UNSHIPPED)))
 # "handoff" is also an English word, so only hyphenated names count in a description, and only
@@ -433,6 +519,22 @@ for name in names:
         err(where, f"description is {len(desc)} chars (max 1024)")
     if re.search(r"[<>]", desc):
         err(where, "description contains < or > (claude.ai upload rejects tag-like text)")
+    if len(fm.get("compatibility") or "") > 500:
+        err(where, f"compatibility is {len(fm['compatibility'])} chars (max 500)")
+    for key in fm.get("keys", []):
+        if key not in KNOWN_KEYS:
+            close = difflib.get_close_matches(key.lower().replace("_", "-"),
+                                              [k.replace("_", "-") for k in KNOWN_KEYS], 1, 0.75)
+            hint = f"; did you mean {close[0].replace('when-to-use', 'when_to_use')!r}?" if close else ""
+            warn(where, f"unknown frontmatter key {key!r}{hint}")
+    listing = len(desc) + len(fm.get("when_to_use") or "")
+    if listing > LISTING_CAP:
+        warn(where, f"description + when_to_use is {listing} chars; Claude Code's listing cuts it at {LISTING_CAP}")
+    nlines = text.count("\n") + (not text.endswith("\n"))
+    if nlines > MAX_LINES:
+        warn(where, f"{nlines} lines; keep SKILL.md under {MAX_LINES} and move detail into reference files")
+    if not re.search(r"^#{1,6}[ \t]+Feedback\b", without_code(body), re.M | re.I):
+        err(where, 'no "Feedback" heading (the README says every skill ends with one)')
     for m in unshipped_re.finditer(desc):
         err(where, f"description names unshipped skill {m.group(1)!r}")
     offset = text[: len(text) - len(body)].count("\n")
@@ -442,12 +544,23 @@ for name in names:
         if MARKER not in tail:
             line = offset + 1 + body.count("\n", 0, m.start())
             err(f"{where}:{line}", f"{m.group(1)!r} lacks {MARKER!r}")
+    for m in BUNDLED_REF.finditer(body):
+        ref = m.group(1)
+        if os.path.exists(os.path.join(folder, ref)):
+            continue
+        # "`other-skill`'s `scripts/x.py`" points into another skill of the pack
+        before = body[max(0, m.start() - 80):m.start()]
+        if any(re.search(r"(?<![\w-])" + re.escape(n) + r"(?![\w-])", before) and os.path.exists(os.path.join(SKILLS, n, ref)) for n in names):
+            continue
+        line = offset + 1 + body.count("\n", 0, m.start())
+        err(f"{where}:{line}", f"names {ref!r}, which is not in the skill")
 
     for dirpath, _, files in os.walk(folder):
         for f in files:
             p = os.path.join(dirpath, f)
             rel = os.path.relpath(p, ROOT).replace(os.sep, "/")
             cmd = None
+            check_bytes(rel)
             if f.endswith(".md"):
                 # frontmatter holds no links
                 md = without_code(body if f == "SKILL.md" else read(rel) or "")
@@ -482,9 +595,12 @@ for name in names:
             elif f.endswith(".json"):
                 src = read(rel)
                 try:
-                    json.loads(src if src is not None else "null")
+                    data = json.loads(src if src is not None else "null")
                 except ValueError as e:
                     err(rel, f"invalid JSON: {e}")
+                else:
+                    if src is not None and rel.endswith("/evals/trigger-evals.json"):
+                        check_trigger_evals(rel, data)
             if cmd:
                 r = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace")
                 if r.returncode:
@@ -508,11 +624,32 @@ if os.path.exists(tmpl):
         if name not in listed:
             err(".github/ISSUE_TEMPLATE/skill-report.yml", f"dropdown missing {name!r}")
 
+for f in sorted(os.listdir(ROOT)):
+    if f.endswith((".sh", ".ps1")) and os.path.isfile(os.path.join(ROOT, f)):
+        check_bytes(f)
+
+# A test file nobody runs protects nothing: every test_*.py must be named in a workflow.
+wf_dir = os.path.join(ROOT, ".github", "workflows")
+if os.path.isdir(wf_dir):
+    workflows = "".join(read(f".github/workflows/{f}") or "" for f in sorted(os.listdir(wf_dir))
+                        if f.endswith((".yml", ".yaml")))
+    for dirpath, dirs, files in os.walk(ROOT):
+        # Skip hidden, build and virtualenv folders: third-party tests there are not the pack's.
+        dirs[:] = [d for d in dirs if not d.startswith(".")
+                   and d not in ("dist", "build", "__pycache__", "node_modules", "venv", "env", "site-packages")
+                   and not os.path.isfile(os.path.join(dirpath, d, "pyvenv.cfg"))]
+        for f in sorted(files):
+            if re.fullmatch(r"test_\w+\.py", f) and not re.search(r"\b" + re.escape(f[:-3]) + r"\b", workflows):
+                rel = os.path.relpath(os.path.join(dirpath, f), ROOT).replace(os.sep, "/")
+                err(rel, "not run by any workflow in .github/workflows/")
+
 for t in tmpfiles:
     os.unlink(t)
 
+for w in warnings:
+    print("warning: " + w)
 if errors:
     print("\n".join(errors))
     print(f"\n{len(errors)} problem(s) in {len(names)} skills.")
     sys.exit(1)
-print(f"OK: {len(names)} skills valid.")
+print(f"OK: {len(names)} skills valid." + (f" {len(warnings)} warning(s)." if warnings else ""))

@@ -23,3 +23,14 @@ jobs:
       - name: trigger_probe preflight tests
         run: python3 -m unittest test_trigger_probe
         working-directory: skills/skill-execution-hardening/scripts
+      - name: gh-comment-watch watcher tests
+        run: python3 -m unittest test_watch_issue
+        working-directory: skills/gh-comment-watch/scripts
+      - name: installer tests (install.sh, and install.ps1 under PowerShell 7)
+        run: python3 -m unittest test_install
+  install-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: installer tests (install.ps1 under Windows PowerShell 5.1 and PowerShell 7)
+        run: python -m unittest -v test_install

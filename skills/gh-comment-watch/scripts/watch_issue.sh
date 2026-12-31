@@ -57,11 +57,15 @@ if [ -z "$ME" ]; then
   exit 1
 fi
 export ME
-# State from the previous version: its .baselined marker meant every channel was read in full.
-# A seen-file without that marker may be a half-finished baseline, so it is baselined again
-# (silently) rather than trusted, which would replay the unread part of the thread as NEW.
-if [ ! -f "$BASE" ] && [ -f "$DIR/gcw-$slug.baselined" ]; then
-  printf 'conv\nrc\nrv\n' > "$BASE"
+# A baseline record only describes the seen-file it was written with. Without a seen-file (first
+# launch, or a reset) any record left over is stale: trusting it would replay the whole thread as NEW.
+OLD="$DIR/gcw-$slug.baselined"   # the previous version's record that its baseline was taken
+[ -f "$SEEN" ] || rm -f "$BASE" "$OLD"
+# Take over the old record once, then remove it so that it can't undo a later reset. A seen-file with
+# no record at all may be a half-finished baseline, so it is baselined again (silently), not trusted.
+if [ -f "$OLD" ]; then
+  [ -f "$BASE" ] || printf 'conv\nrc\nrv\n' > "$BASE"
+  rm -f "$OLD"
 fi
 touch "$SEEN" "$BASE"
 
@@ -100,6 +104,8 @@ poll(){
     printf '%s poll failed: %s\n' "$(date -u +%FT%TZ)" "$url" >> "$ERR"
     return 1
   fi
+  # The seen-file was deleted while this was running: that is a reset too, so take the baselines again.
+  if [ ! -f "$SEEN" ]; then : > "$BASE"; : > "$SEEN"; fi
   [ -n "$out" ] && printf '%s\n' "$out" | emit_new "$pfx" "$label" "$chan"
   grep -qxF "$chan" "$BASE" 2>/dev/null || printf '%s\n' "$chan" >> "$BASE"
   return 0

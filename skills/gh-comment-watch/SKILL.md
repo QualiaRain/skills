@@ -51,9 +51,9 @@ posting. Capture the numeric comment id (printed by
 The watcher script is `scripts/watch_issue.sh` (in this skill). It polls every 60s and emits one
 line per NEW comment (anyone but the authenticated account) or state change, dedup'd by comment id.
 
-- **First launch records a baseline.** Every comment, review and the current state that already
-  exist when the watch starts are written to the seen-file and **not** reported. Only activity that
-  arrives after launch is NEW — so arming a watch on a long-running thread does not dump its history
+- **First launch records a baseline.** Every comment and review that already exists when the watch
+  starts is written to the seen-file and **not** reported. Only activity that arrives after launch is
+  NEW — so arming a watch on a long-running thread does not dump its history
   on you as if it were fresh. The baseline is taken per channel (comments, review comments, reviews)
   on that channel's first *successful* read, so a launch that fails before any read works baselines
   again next time, and one failing channel does not swallow new items on the others.
@@ -84,8 +84,8 @@ across a restart but never gets committed). On Windows/Git-Bash use forward-slas
 
 **State files** in `GCW_DIR` (`<slug>` = `OWNER_REPO-<number>`):
 - `gcw-<slug>.seen` — ids already handled (the baseline plus everything reported since).
-- `gcw-<slug>.base` — the channels whose baseline has been taken. Delete it with the seen-file to
-  start over.
+- `gcw-<slug>.base` — the channels whose baseline has been taken. It only counts together with the
+  seen-file: to start over, delete the seen-file (even while the watch is running).
 - `gcw-<slug>.alive` — heartbeat, touched **only after a successful poll**. A stale heartbeat
   therefore means the watch is dead *or* failing every poll — either way, look.
 - `gcw-<slug>.err` — `gh api` errors (auth expired, rate limit, network). Read it whenever the

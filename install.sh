@@ -4,32 +4,69 @@
 set -euo pipefail
 src="$(cd "$(dirname "$0")" && pwd)/skills"
 dst="$HOME/.claude/skills"
+# New copies are built here. Claude Code loads every folder directly under skills/, even a hidden one,
+# but looks no deeper, so an unfinished copy in here is never picked up as a second copy of the skill.
+work="$dst/.installing"
 preserve=(baseline.md)
+stamp="$(date -u +%Y%m%d%H%M%S)-$$"  # UTC: local time jumps back when summer time ends, and the newest must sort last
 mkdir -p "$dst"
 n=0; skipped=(); stage=""
 removing=0
 # On failure, drop an unfinished stage, unless the old folder was already being deleted: then the
 # stage holds the only complete copy (with baseline.md), so keep it and say where it is.
-trap 'if [ -n "$stage" ]; then if [ "$removing" = 1 ]; then echo "install: could not replace $target; the new copy with your baseline.md is in $stage" >&2; else rm -rf "$stage"; fi; fi' EXIT
+on_exit() {
+  if [ -n "$stage" ]; then
+    if [ "$removing" = 1 ]; then echo "install: could not replace $target; the new copy (with your baseline.md, if you had one) is in $stage. Fix the problem, then run the same command again." >&2
+    else echo "install: $name was not replaced. Fix the problem, then run the same command again." >&2; rm -rf "$stage"; fi
+  fi
+  rmdir "$work" 2>/dev/null || true  # only if nothing is left in it
+}
+trap on_exit EXIT
 for d in "$src"/*/; do
   name="$(basename "$d")"
   target="$dst/$name"
   if [ -e "$target" ] && [ "${FORCE:-0}" != "1" ]; then skipped+=("$name"); continue; fi
-  # Stage the new copy beside the old one and swap it in only once it is complete, so a failed
-  # copy (disk full, permissions) leaves the installed skill and its baseline.md untouched.
-  stage="$dst/.$name.installing"
-  prev=""
-  if [ -e "$stage" ]; then prev="$stage.prev-$(date +%Y%m%d%H%M%S)"; mv "$stage" "$prev"; echo "$name: an earlier unfinished install was moved to $prev" >&2; fi
+  # Build the new copy first and swap it in only once it is complete, so a failed copy (disk full,
+  # permissions) leaves the installed skill and its baseline.md untouched.
+  mkdir -p "$work"
+  # What failed runs left behind, oldest first. The previous version of this script kept its copies in
+  # the first two places.
+  left=("$dst/.$name.installing.prev-"* "$dst/.$name.installing" "$work/$name.prev-"*)
+  # The last run's stage may hold the only baseline.md. Set it aside, never delete it, under a name every
+  # later run searches until one succeeds.
+  if [ -e "$work/$name" ]; then mv "$work/$name" "$work/$name.prev-$stamp"; left+=("$work/$name.prev-$stamp"); fi
+  stage="$work/$name"  # from here on it is this run's own, so on_exit may delete it
   cp -R "$d" "$stage"
+  chmod -R u+w "$stage"  # a read-only pack gives read-only folders, and those can't be moved to another folder
   find "$stage" \( -name __pycache__ -o -name .pytest_cache \) -type d -prune -exec rm -rf {} +
   for k in "${preserve[@]}"; do
-    if [ -f "$target/$k" ]; then cp -p "$target/$k" "$stage/$k"
-    elif [ -n "$prev" ] && [ -f "$prev/$k" ]; then cp -p "$prev/$k" "$stage/$k"; fi
+    from=""
+    # The last match wins: the installed copy, or else the newest leftover that has the file.
+    for s in "${left[@]}" "$target"; do if [ -f "$s/$k" ]; then from="$s/$k"; fi; done
+    if [ -z "$from" ]; then continue; fi
+    # Copied under another name first, so a run cut off here can't leave half a file for the next one to use.
+    cp -p "$from" "$stage/$k.part"
+    mv "$stage/$k.part" "$stage/$k"
+    if [ "$from" != "$target/$k" ]; then echo "$name: $k was missing, so it was taken from an earlier unfinished install" >&2; fi
   done
   removing=1
   rm -rf "$target"
   mv "$stage" "$target"; stage=""; removing=0
   n=$((n+1))
+  # Everything worth keeping is in place. Rename the leftovers so they are not searched again:
+  # otherwise a baseline.md you delete later would come back on the next FORCE=1.
+  i=0
+  for s in "${left[@]}"; do
+    if [ -d "$s" ]; then
+      i=$((i+1)); old="$work/$name.old-$stamp-$i"
+      mv "$s" "$old" || old="$s"
+      note="delete it once the new copy works"
+      for k in "${preserve[@]}"; do
+        if [ -f "$old/$k" ] && ! cmp -s "$old/$k" "$target/$k"; then note="its $k is not the same as the installed one, so check it before you delete it"; fi
+      done
+      echo "$name: an earlier unfinished install is in $old; $note" >&2
+    fi
+  done
 done
 echo "Installed $n skill(s) into $dst"
 if [ "${#skipped[@]}" -gt 0 ]; then echo "Skipped (already present, FORCE=1 to replace): ${skipped[*]}"; fi

@@ -1,0 +1,16 @@
+[
+  {"query": "write me a PreToolUse hook that blocks force pushes", "should_trigger": true},
+  {"query": "my SessionStart hook isnt firing, debug it", "should_trigger": true},
+  {"query": "move this always-on CLAUDE.md rule into a hook so it stops eating context", "should_trigger": true},
+  {"query": "claude keeps ignoring the rule about running tests first, enforce it mechanically", "should_trigger": true},
+  {"query": "how do I test a hook script without starting a real session", "should_trigger": true},
+  {"query": "wire up a PostToolUse hook to run the formatter after edits", "should_trigger": true},
+  {"query": "the hook runs but its output never shows up for the model", "should_trigger": true},
+  {"query": "turn this rule into something that fires once per session instead of every turn", "should_trigger": true},
+  {"query": "why does every turn in this chat cost so much, measure it", "should_trigger": false},
+  {"query": "add Bash(npm test) to my allowed permissions", "should_trigger": false},
+  {"query": "set up a git pre-commit hook that runs eslint", "should_trigger": false},
+  {"query": "test whether my CLAUDE.md rule reaches a fresh session", "should_trigger": false},
+  {"query": "write a react useEffect hook that fetches user data", "should_trigger": false},
+  {"query": "change my default model in settings.json", "should_trigger": false}
+]

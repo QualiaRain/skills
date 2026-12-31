@@ -1,0 +1,16 @@
+[
+  {"query": "I just posted that comment on the upstream issue, keep an eye on it and tell me when they reply", "should_trigger": true},
+  {"query": "ping me when the maintainer responds on #4821", "should_trigger": true},
+  {"query": "watch this PR for replies pls", "should_trigger": true},
+  {"query": "monitor issue 312 on their repo and draft a followup if they ask for more info", "should_trigger": true},
+  {"query": "let me know if anyone answers my bug report upstream", "should_trigger": true},
+  {"query": "notify me when that PR gets merged or closed", "should_trigger": true},
+  {"query": "arm a watch on the thread we just commented on", "should_trigger": true},
+  {"query": "the maintainer might ask for a repro, set something up so we catch it when they reply", "should_trigger": true},
+  {"query": "edit my last comment on the issue, the code block got mangled", "should_trigger": false},
+  {"query": "push the fix branches and open the PRs upstream", "should_trigger": false},
+  {"query": "post a comment on issue 77 saying I can reproduce it", "should_trigger": false},
+  {"query": "list the open PRs on my repo", "should_trigger": false},
+  {"query": "set up a github action that runs tests on every PR", "should_trigger": false},
+  {"query": "summarize the discussion on OWNER/REPO issue 55 for me", "should_trigger": false}
+]

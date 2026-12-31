@@ -1,0 +1,16 @@
+[
+  {"query": "sonnet gave me this API signature, can I trust it", "should_trigger": true},
+  {"query": "haiku says the config key is maxRetries, is that real", "should_trigger": true},
+  {"query": "the subagent cited a paper from 2019, how do I know it's not made up", "should_trigger": true},
+  {"query": "can I trust this sonnet answer", "should_trigger": true},
+  {"query": "the cheap model gave a very specific version number, should I verify it", "should_trigger": true},
+  {"query": "Sonnet claims the flag is --no-cache-dir, double-check before I rely on it", "should_trigger": true},
+  {"query": "how much should I trust dates and numbers from a sonnet subagent", "should_trigger": true},
+  {"query": "will bumping sonnet to high effort stop it from making stuff up", "should_trigger": true},
+  {"query": "do I need opus for this or will sonnet do", "should_trigger": false},
+  {"query": "which model should the verifier subagent use", "should_trigger": false},
+  {"query": "fact-check this news article", "should_trigger": false},
+  {"query": "summarize this pdf", "should_trigger": false},
+  {"query": "is this python code correct", "should_trigger": false},
+  {"query": "benchmark sonnet vs opus on my eval set", "should_trigger": false}
+]

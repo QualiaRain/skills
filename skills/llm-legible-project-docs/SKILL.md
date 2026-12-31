@@ -1,7 +1,7 @@
 ---
 name: llm-legible-project-docs
 description: >-
-  Reference for structuring code projects and writing project docs - and any instruction or warning surface - so fast, cheap inference reads them correctly and ACTS on them. Use when scaffolding a project, writing or extending a CLAUDE.md, deciding where a new file belongs, debugging why a Haiku session misread the structure, or authoring any SKILL.md.
+  Reference for structuring code projects and writing project docs - and any instruction or warning surface - so fast, cheap inference reads them correctly and ACTS on them. Use when scaffolding a project, writing or extending a CLAUDE.md, deciding where a new file belongs, debugging why a Haiku session misread the structure, or authoring any SKILL.md. Not for testing whether a fresh session actually follows a rule (headless-instruction-selftest) or cutting what CLAUDE.md costs per turn (token-efficiency-sweep).
 ---
 
 # LLM-legible project structure and CLAUDE.md as a validated index

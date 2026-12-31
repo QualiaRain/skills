@@ -126,6 +126,48 @@ class ValidateTest(unittest.TestCase):
         r = self.run_validate()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    EVALS = os.path.join("skills", "gh-comment-watch", "evals", "trigger-evals.json")
+
+    def test_every_skill_ships_trigger_evals(self):
+        for name in os.listdir(os.path.join(HERE, "skills")):
+            if os.path.isfile(os.path.join(HERE, "skills", name, "SKILL.md")):
+                self.assertTrue(os.path.isfile(os.path.join(HERE, "skills", name, "evals", "trigger-evals.json")), name)
+
+    def test_trigger_evals_schema(self):
+        import json
+        pos = {"query": "watch this PR", "should_trigger": True}
+        neg = {"query": "list my repos", "should_trigger": False}
+        for data, problem in (
+                ("[", "invalid JSON"),
+                (json.dumps({"query": "x", "should_trigger": True}), "trigger evals must be a non-empty JSON list"),
+                ("[]", "trigger evals must be a non-empty JSON list"),
+                (json.dumps([pos, "watch it"]), "case 2 is not an object"),
+                (json.dumps([pos, {"prompt": "x", "should_trigger": False}]), "case 2: 'query' must be"),
+                (json.dumps([pos, {"query": "x", "should_trigger": "false"}]), "case 2: 'should_trigger' must be"),
+                (json.dumps([pos, {"query": "x", "expected": False}]), "case 2: 'should_trigger' must be"),
+                (json.dumps([pos, {"query": "  ", "should_trigger": False}]), "case 2: 'query' must be"),
+                (json.dumps([pos]), "no should-not-trigger case"),
+                (json.dumps([neg]), "no should-trigger case"),
+                (json.dumps([pos, neg, {"query": "Watch  this PR", "should_trigger": True}]), "case 3: duplicate query"),
+                (json.dumps([pos, {"query": "fix A & B", "should_trigger": False}]), "case 2: query contains '&'"),
+                (json.dumps([pos, {"query": "say \"hi\"", "should_trigger": False}]), "case 2: query contains '\"'"),
+                (json.dumps([pos, {"query": "is <tag> ok", "should_trigger": False}]), "case 2: query contains '<'"),
+                (json.dumps([pos, {"query": "100% done", "should_trigger": False}]), "case 2: query contains '%'"),
+                (json.dumps([pos, {"query": "done!", "should_trigger": False}]), "case 2: query contains '!'"),
+                (json.dumps([pos, {"query": "a | b", "should_trigger": False}]), "case 2: query contains '|'"),
+                (json.dumps([pos, {"query": "line one\nline two", "should_trigger": False}]), "case 2: query contains '\\n'")):
+            with self.subTest(data=data):
+                self.write(self.EVALS, data.encode("utf-8"))
+                self.assertFails(self.EVALS.replace(os.sep, "/") + ": " + problem)
+
+    def test_trigger_evals_valid_forms(self):
+        # Non-ASCII, apostrophes, ? and $ are fine; so is another JSON file in evals/ that is not a list.
+        self.write(self.EVALS, '[{"query": "it\'s showing \u00e2\u20ac\u201d, why? $_ too", "should_trigger": true},'
+                               ' {"query": "list my repos", "should_trigger": false}]'.encode("utf-8"))
+        self.write(os.path.join("skills", "gh-comment-watch", "evals", "other.json"), b'{"a": 1}')
+        r = self.run_validate()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
 
 class InputFormsTest(unittest.TestCase):
     NAME = "name: demo\n"

@@ -48,3 +48,11 @@ jobs:
         run: python -m unittest -v test_install
       - name: ZIP builder tests (zip-skills.ps1 under Windows PowerShell 5.1 and PowerShell 7)
         run: python -m unittest -v test_zip_skills
+  watcher-windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - name: gh-comment-watch watcher tests (Git Bash)
+        run: python -m unittest -v test_watch_issue
+        working-directory: skills/gh-comment-watch/scripts

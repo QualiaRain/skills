@@ -52,44 +52,60 @@ The watcher script is `scripts/watch_issue.sh` (in this skill). It polls every 6
 line per NEW comment (anyone but the authenticated account) or state change, dedup'd by comment id.
 
 - **First launch records a baseline.** Every comment and review that already exists when the watch
-  starts is written to the seen-file and **not** reported. Only activity that arrives after launch is
-  NEW — so arming a watch on a long-running thread does not dump its history
+  starts is written to the seen-file and **not** reported, and the current state is noted. Only
+  activity after launch is NEW — so arming a watch on a long-running thread does not dump its history
   on you as if it were fresh. The baseline is taken per channel (comments, review comments, reviews)
   on that channel's first *successful* read, so a launch that fails before any read works baselines
   again next time, and one failing channel does not swallow new items on the others.
+- **Later launches pick up where the last one stopped.** They report every comment and review since
+  then, and whether the thread was closed or reopened. That includes what a watch left running after a
+  crash found while nobody was reading.
 - **All pages are read** (no 100-item cap), so busy threads are covered.
-- **It refuses to start without an account to exclude.** If `gh api user` fails (not logged in,
-  network down) and `GCW_ME` isn't set, it exits with an error instead of running with an empty
-  exclusion — which would make your own replies look like new comments.
+- **Events come 3 seconds apart**, because Monitor cuts long messages and drops ones that come too
+  fast. A review with 20 inline comments takes a minute to arrive.
+- **It refuses to start without an account to exclude.** If `gh api user` fails three times (not
+  logged in, network down) and `GCW_ME` isn't set, it exits with an error instead of running with an
+  empty exclusion — which would make your own replies look like new comments.
 
-Smoke-test the two calls it depends on, then launch it **persistent** under the `Monitor` tool:
+Smoke-test the two calls it depends on, then launch it under the `Monitor` tool:
 
 ```
 # Smoke-test: both must print a value with no error (your login; a comment count).
 gh api user --jq .login
 gh api --paginate "repos/OWNER/REPO/issues/123/comments" --jq length
 
-# Launch under Monitor (persistent=true, timeout_ms=3600000), description e.g.
+# Launch under Monitor (timeout_ms=1800000; before Claude Code 2.1.271 also persistent=true), description e.g.
 #   "new comments / state changes on OWNER/REPO#123":
 GCW_REPO=OWNER/REPO GCW_NUMBER=123 GCW_DIR=<project>/tmp \
   bash "<this-skill>/scripts/watch_issue.sh"
 ```
 
+**Launch it again each time it ends.** Since Claude Code 2.1.271, Monitor ends every watch after at
+most 30 minutes, even with `persistent=true`, and gives you one notice when it does. Run the same
+command again on that notice, until the thread is resolved (step 5). If the watch stopped with an
+error instead, read `gcw-<slug>.err` first. An expired login needs the owner; after a network or
+server error, wait a minute and launch again.
+
+**After updating this skill**, stop any `watch_issue.sh` still running from before: older versions
+mark replies as seen even when nobody is reading them.
+
 After launch, on a thread that already has discussion, **no output is correct** — the existing
 items went into the baseline. Within ~60s `gcw-<slug>.alive` should exist and `gcw-<slug>.err`
 should be empty or absent; if not, read the `.err` file.
 
-Set `GCW_DIR` to a writable, gitignored scratch dir (so the `.seen`/`.alive`/`.err` state persists
-across a restart but never gets committed). On Windows/Git-Bash use forward-slash absolute paths.
+Set `GCW_DIR` to a writable, gitignored scratch dir (so the state files persist across a restart but
+never get committed). On Windows/Git-Bash use forward-slash absolute paths.
 
 **State files** in `GCW_DIR` (`<slug>` = `OWNER_REPO-<number>`):
 - `gcw-<slug>.seen` — ids already handled (the baseline plus everything reported since).
 - `gcw-<slug>.base` — the channels whose baseline has been taken. It only counts together with the
   seen-file: to start over, delete the seen-file (even while the watch is running).
-- `gcw-<slug>.alive` — heartbeat, touched **only after a successful poll**. A stale heartbeat
-  therefore means the watch is dead *or* failing every poll — either way, look.
+- `gcw-<slug>.state` — open or closed; the last line is the last known state, so that a change while the
+  watch was off is still reported.
+- `gcw-<slug>.alive` — heartbeat, touched **only after a successful poll**. A missing or stale
+  heartbeat therefore means the watch is dead *or* failing every poll — either way, look.
 - `gcw-<slug>.err` — `gh api` errors (auth expired, rate limit, network). Read it whenever the
-  heartbeat is stale or the watch has been suspiciously quiet.
+  heartbeat is stale or the watch has been suspiciously quiet. Each launch starts both files afresh.
 
 `Monitor`, `ScheduleWakeup` and `TaskStop` are Claude Code tools; which ones you have depends on your
 version and surface. If `Monitor` is missing, use the `run_in_background` pattern in "Watching a
@@ -99,16 +115,19 @@ thread you did NOT just comment on" below.
 A long `ScheduleWakeup` (~30 min) whose ONLY job is to relaunch the monitor if it died — it checks
 the heartbeat file `GCW_DIR/gcw-<slug>.alive` (touched after each successful poll, ~60s):
 `find "<GCW_DIR>/gcw-<slug>.alive" -mmin -5` → prints path = healthy (re-arm, silent); prints
-nothing = dead or failing → read `gcw-<slug>.err`; if it shows an auth or network error, tell the
-owner (relaunching won't fix an expired login); otherwise relaunch the Monitor and re-arm. The
+nothing = dead or failing → read `gcw-<slug>.err`; if it shows an auth error, tell the owner
+(relaunching won't fix an expired login); otherwise relaunch the Monitor and re-arm. The
 backstop **never polls or posts** — replies are driven only by the monitor's emitted events
-(prevents double-posting). Because the seen-file and `.base` persist, a relaunched monitor does not re-baseline:
-it still reports anything that arrived during the downtime.
+(prevents double-posting). Because the state files persist, a relaunched monitor does not re-baseline:
+it still reports anything that happened during the downtime, a close or merge included.
 
 ### 4. Handle each emitted event
-When a `NEW COMMENT …` or `STATE changed …` event lands, act per the autonomy boundary above. Record
-what you drafted and posted in the project's notes/handoff file (e.g. `next.md`), if it has one. Then the monitor keeps running (no re-arm needed —
-it's persistent).
+When a `NEW …` or `STATE changed …` event lands, act per the autonomy boundary above. Several events
+can belong together, like a review and its inline comments, and each shows only the first 300
+characters. So read the thread itself before you draft, also when a `NOTE …` asks for it or Monitor
+says it cut or dropped output. Record
+what you drafted and posted in the project's notes/handoff file (e.g. `next.md`), if it has one. An
+event does not end the watch: relaunch it only when Monitor says that it ended.
 
 ### 5. Stop when resolved
 "Resolved" = the issue/PR is **closed or merged**, OR the maintainer/reporter **confirms and nothing
@@ -279,7 +298,7 @@ exit 0
   (`pulls/{n}/comments`, emitted with `file:line`), and review submissions
   (`pulls/{n}/reviews`, emitted with `[APPROVED]`/`[CHANGES_REQUESTED]`/etc.). The empty `COMMENTED`
   review wrapper GitHub auto-creates to hold inline notes is filtered out so it isn't double-counted.
-  For a plain issue the pulls/* channels are detected-absent once and skipped (no per-cycle 404).
+  For a plain issue the pulls/* channels are skipped.
 - **`GCW_REPO` is the UPSTREAM repo for a fork PR.** A fork→upstream PR object lives on the upstream
   repo, so point the watch at e.g. `OWNER/REPO`, never `yourfork/REPO`, or it watches nothing.
 - Authenticated GitHub rate limit is 5000/hr; 60s polling (~4 calls/cycle for a PR, more only on

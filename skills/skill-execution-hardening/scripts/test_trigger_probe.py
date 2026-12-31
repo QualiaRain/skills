@@ -61,5 +61,24 @@ class ShimTests(unittest.TestCase):
         self.assertEqual(trigger_probe.unsafe_for_shim(evals), [2, 3, 4])
 
 
+class NamesSkillTests(unittest.TestCase):
+    def test_exact_name_in_skill_and_read_inputs(self):
+        for text in ('{"skill": "hook-engineering"}', '{"skill":"my-plugin:hook-engineering"}',
+                     '{"file_path": "/home/u/.claude/skills/hook-engineering/SKILL.md"}',
+                     "hook-engineering"):
+            with self.subTest(text=text):
+                self.assertTrue(trigger_probe.names_skill(text, "hook-engineering"))
+
+    def test_neighbouring_names_do_not_count(self):
+        for name in ("hook", "engineering", "hook-eng"):
+            with self.subTest(name=name):
+                self.assertFalse(trigger_probe.names_skill('{"skill": "hook-engineering"}', name))
+
+    def test_partial_input_waits_for_a_delimiter(self):
+        self.assertFalse(trigger_probe.names_skill('{"skill": "hook', "hook", complete=False))
+        self.assertTrue(trigger_probe.names_skill('{"skill": "hook"', "hook", complete=False))
+        self.assertTrue(trigger_probe.names_skill('{"skill": "hook', "hook"))
+
+
 if __name__ == "__main__":
     unittest.main()

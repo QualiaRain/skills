@@ -7,7 +7,7 @@ next to them must still fail.
 
 Usage: python3 -m unittest test_validate
 """
-import os, shutil, subprocess, sys, tempfile, unittest
+import os, re, shutil, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL = os.path.join("skills", "gh-comment-watch", "SKILL.md")
@@ -84,6 +84,48 @@ class ValidateTest(unittest.TestCase):
         self.edit(p, "[game]", "<game>")
         self.assertFails("contains < or >")
 
+    def write(self, rel, data):
+        p = os.path.join(self.root, rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "wb") as fh:
+            fh.write(data)
+
+    def test_crlf_shell_script(self):
+        self.write(os.path.join("skills", "gh-comment-watch", "scripts", "crlf.sh"), b"#!/bin/sh\r\necho hi\r\n")
+        self.assertFails("crlf.sh: has CRLF line endings")
+
+    def test_non_ascii_ps1_needs_bom(self):
+        rel = os.path.join("skills", "gh-comment-watch", "x.ps1")
+        self.write(rel, "Write-Host '\u2014'\r\n".encode("utf-8"))
+        self.assertFails("x.ps1: non-ASCII text without a UTF-8 BOM")
+        self.write(rel, b"\xef\xbb\xbf" + "Write-Host '\u2014'\r\n".encode("utf-8"))
+        self.assertEqual(self.run_validate().returncode, 0)
+        self.write("install.ps1", "# caf\u00e9\r\n".encode("utf-8"))  # the pack's own root scripts too
+        self.assertFails("install.ps1: non-ASCII text without a UTF-8 BOM")
+
+    def test_missing_feedback_heading(self):
+        p = os.path.join(self.root, SKILL)
+        text = open(p, encoding="utf-8").read()
+        text, n = re.subn(r"^(#+[ \t]+)Feedback", r"\1Notes", text, flags=re.M | re.I)
+        self.assertTrue(n)
+        open(p, "w", encoding="utf-8").write(text)
+        self.assertFails('no "Feedback" heading')
+
+    def test_named_script_missing(self):
+        self.append(SKILL, "\nRun `python scripts/not_there.py` first.\n")
+        self.assertFails("names 'scripts/not_there.py', which is not in the skill")
+
+    def test_test_file_not_run_by_ci(self):
+        self.write(os.path.join("skills", "gh-comment-watch", "scripts", "test_orphan.py"), b"")
+        self.assertFails("test_orphan.py: not run by any workflow")
+
+    def test_virtualenv_tests_are_ignored(self):
+        self.write(os.path.join("myenv", "pyvenv.cfg"), b"home = /usr\n")
+        self.write(os.path.join("myenv", "lib", "test_thirdparty.py"), b"")
+        self.write(os.path.join("venv", "test_other.py"), b"")
+        r = self.run_validate()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
 
 class InputFormsTest(unittest.TestCase):
     NAME = "name: demo\n"
@@ -105,8 +147,9 @@ class InputFormsTest(unittest.TestCase):
         with open(p, "wb") as fh:
             fh.write(data if isinstance(data, bytes) else data.encode("utf-8"))
 
-    def verdict(self, fm=NAME + "description: Watch.", body="", env=None):
-        self.write("skills/demo/SKILL.md", "---\n" + fm + "\n---\n" + body)
+    def verdict(self, fm=NAME + "description: Watch.", body="", env=None, feedback=True):
+        # Every skill needs a Feedback heading; put it first so it is outside any fence in `body`.
+        self.write("skills/demo/SKILL.md", "---\n" + fm + "\n---\n" + ("## Feedback\n" if feedback else "") + body)
         r = subprocess.run([sys.executable, os.path.join(HERE, "validate.py"), self.root],
                            capture_output=True, text=True, env=env)
         self.assertNotIn("Traceback", r.stderr)
@@ -127,7 +170,8 @@ class InputFormsTest(unittest.TestCase):
                    self.NAME + "description: Watch.\nmetadata: # extra\n  version: 1.0",
                    self.NAME + 'description: Watch.\nallowed-tools: # list\n- "Bash(git: *)"',
                    self.NAME + 'description: Watch.\nallowed-tools: [Read, "Bash(git: *)"]',
-                   self.NAME + 'description: Watch.\ni18n: true\nfoo.bar: 1\n"a:b": 2\nlicense : MIT',
+                   self.NAME + "description: Watch.\nwhen_to_use: Use when a thread changes.\nlicense : MIT",
+                   self.NAME + "description: Watch.\ncompatibility: Needs gh\ndisable-model-invocation: true",
                    self.NAME + "description: Old\ndescription: New",
                    self.NAME + 'description: "Old"\ndescription: New',
                    self.NAME + 'description: "%s"' % ('\\"' * 1024)):
@@ -157,6 +201,56 @@ class InputFormsTest(unittest.TestCase):
             for reader, env in self.envs.items():
                 with self.subTest(fm=fm[:90], reader=reader):
                     self.assertIn(problem, self.verdict(fm, env=env))
+
+    def test_unknown_keys_warn_but_pass(self):
+        fm = self.NAME + 'description: Watch.\ni18n: true\nfoo.bar: 1\n"a:b": 2\nallowed_tools: Read\nlicense : MIT'
+        for reader, env in self.envs.items():
+            with self.subTest(reader=reader):
+                out = self.verdict(fm, env=env)
+                self.assertTrue(out.endswith("OK: 1 skills valid. 4 warning(s).\n"), out)
+                self.assertIn("unknown frontmatter key 'i18n'", out)
+                self.assertIn("unknown frontmatter key 'a:b'", out)
+                self.assertIn("unknown frontmatter key 'allowed_tools'; did you mean 'allowed-tools'?", out)
+                out = self.verdict(self.NAME + "description: Watch.\nwhen-to-use: x", env=env)
+                self.assertIn("did you mean 'when_to_use'?", out)
+
+    def test_length_warnings(self):
+        out = self.verdict(body="line\n" * 496)  # 501 lines in all
+        self.assertIn("501 lines; keep SKILL.md under 500", out)
+        self.assertIn("OK", out)
+        self.assertEqual(self.verdict(body="line\n" * 495), "OK: 1 skills valid.\n")
+        fm = self.NAME + "description: %s\nwhen_to_use: %s" % ("d" * 1000, "w" * 537)
+        for reader, env in self.envs.items():
+            with self.subTest(reader=reader):
+                out = self.verdict(fm, env=env)
+                self.assertIn("description + when_to_use is 1537 chars", out)
+                self.assertIn("OK", out)
+                self.assertEqual(self.verdict(fm[:-1], env=env), "OK: 1 skills valid.\n")
+
+    def test_compatibility_limit(self):
+        for reader, env in self.envs.items():
+            with self.subTest(reader=reader):
+                self.assertIn("compatibility is 501 chars", self.verdict(self.NAME + "description: W.\ncompatibility: " + "x" * 501, env=env))
+
+    def test_feedback_heading(self):
+        self.assertIn('no "Feedback" heading', self.verdict(feedback=False, body="Feedback welcome.\n"))
+        self.assertIn('no "Feedback" heading', self.verdict(feedback=False, body="```\n## Feedback\n```\n"))
+        self.assertEqual(self.verdict(feedback=False, body="# Watch\n\n### feedback (optional)\n"), "OK: 1 skills valid.\n")
+
+    def test_named_bundled_files(self):
+        self.write("skills/demo/scripts/run.py", "print(1)\n")
+        self.write("skills/other/SKILL.md", "---\nname: other\ndescription: O.\n---\n## Feedback\n")
+        self.write("skills/other/scripts/probe.py", "print(1)\n")
+        self.write("README.md", "`demo` `other`")
+        for body in ("Run `python scripts/run.py`.\n", "```\npython scripts/run.py --x\n```\n",
+                     "Use `other`'s `scripts/probe.py`.\n", "See ~/.claude/scripts/x.py and $HOME/scripts/y.sh.\n",
+                     "Keep references/applies short.\n"):
+            with self.subTest(body=body):
+                self.assertEqual(self.verdict(body=body), "OK: 2 skills valid.\n")
+        for body in ("Run scripts/gone.py.\n", "```\npwsh scripts/gone.ps1\n```\n", "Read `references/gone.md`.\n",
+                     "Use `scripts/probe.py`.\n", "Use `another`'s `scripts/probe.py`.\n"):
+            with self.subTest(body=body):
+                self.assertIn("which is not in the skill", self.verdict(body=body))
 
     def test_code_that_looks_like_a_link(self):
         for body in ("```powershell\n[int]($a/2)\n```\n", "~~~md\n[x](no.md)\n```\n[x](no.md)\n~~~\n",

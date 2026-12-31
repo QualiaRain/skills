@@ -5,7 +5,9 @@ description: "Get the text of a YouTube video - yt-dlp caption download in secon
 
 # YouTube transcript via captions
 
-Captions beat local transcription for YouTube sources: a ~75 KB download vs. a media download plus a Whisper run. Needs `yt-dlp` on PATH (`yt-dlp --version`; install with `pip install -U yt-dlp` if missing, after asking).
+Captions beat local transcription for YouTube sources: a ~75 KB download vs. a media download plus a Whisper run. Needs `yt-dlp` on PATH (`yt-dlp --version`; install with `pip install -U yt-dlp` if missing, after asking). YouTube changes often, so an old yt-dlp is the most common cause of failures: update it first (`pip install -U yt-dlp`, or `yt-dlp -U` for the standalone executable).
+
+**JavaScript runtime.** Since release 2025.11.12, yt-dlp needs an external JavaScript runtime plus its `yt-dlp-ejs` solver scripts for full YouTube support ([announcement](https://github.com/yt-dlp/yt-dlp/issues/15012), [EJS wiki](https://github.com/yt-dlp/yt-dlp/wiki/EJS)). Without one, YouTube is "deprecated": it still works to a degree, but formats are limited and the maintainers expect it to get worse. Only **Deno** is enabled by default; Node, QuickJS and Bun must be turned on with `--js-runtimes node` (or `node:/path/to/node`). The official executables bundle the solver scripts; a pip install should add `yt-dlp-ejs` (`pip install -U yt-dlp-ejs`), or pass `--remote-components ejs:github` to let yt-dlp fetch them. Check what exists (`deno --version`, `node --version`) and ask before installing a runtime.
 
 ## Steps
 
@@ -79,20 +81,27 @@ whisper "downloads/AUDIO.m4a" --model small --output_format txt --output_dir tra
 ```
 
 `small` is a reasonable CPU default; `medium`/`large` are more accurate and much
-slower without a GPU. Add `--language en` (or the right code) to skip language
+slower without a GPU. If step 1 failed or found only a few formats, see the
+JavaScript-runtime note at the top: media downloads need it more than captions do. Add `--language en` (or the right code) to skip language
 detection.
 
 ### 2b. Speakers separated — WhisperX with diarization
 
 ```
-whisperx "downloads/AUDIO.m4a" --model small --diarize --hf_token <TOKEN> --output_dir transcripts
+whisperx "downloads/AUDIO.m4a" --model small --diarize --hf_token "$HF_TOKEN" --output_dir transcripts
 ```
 
-Diarization uses pyannote models from Hugging Face: the owner needs a Hugging Face
-access token and must accept those models' terms on huggingface.co first. Never ask
-for the token in chat — have the owner set it themselves. On a CPU-only machine,
-`--compute_type int8` is usually needed. Flags change between releases; confirm with
-`whisperx --help` before relying on any of them.
+Install is `pip install whisperx` (ffmpeg on PATH too). Diarization uses a gated
+pyannote model from Hugging Face — the WhisperX README currently names
+[`pyannote/speaker-diarization-community-1`](https://huggingface.co/pyannote/speaker-diarization-community-1):
+the owner needs a Hugging Face access token and must accept that model's terms on
+its page first ([WhisperX README](https://github.com/m-bain/whisperX)). Never ask
+for the token in chat — have the owner put it in the `HF_TOKEN` environment variable
+themselves; the command above reads it (in PowerShell, write `$env:HF_TOKEN` in
+place of `$HF_TOKEN`). On a
+CPU-only machine (or a Mac) add `--device cpu --compute_type int8`. If the speaker
+count is known, `--min_speakers 2 --max_speakers 2` helps. Flags and the model name
+change between releases; confirm with `whisperx --help` before relying on any of them.
 
 On Windows, set `PYTHONIOENCODING=utf-8` (PowerShell: `$env:PYTHONIOENCODING = 'utf-8'`)
 before running either tool — they print Unicode, and the default console codec can
@@ -126,7 +135,7 @@ summary. Present the summary plus the path to the full transcript.
 
 ## Landmines
 
-- yt-dlp prints a loud "No supported JavaScript runtime" deprecation WARNING — ignorable, captions still download fine (seen on yt-dlp 2026.06.09).
+- yt-dlp prints a loud "No supported JavaScript runtime" deprecation WARNING when it finds no enabled runtime. For the captions-only step 2 it has been harmless (captions still downloaded fine on yt-dlp 2026.06.09), so don't stop for it. It is NOT ignorable for the audio fallback: missing or few formats there usually means this. Fix per the JavaScript-runtime note at the top (Node installed but not used = it needs `--js-runtimes node`).
 - Official channels retitle uploads (e.g. a channel that prefixes "Article:"); a mirror/response video's duration can confirm which upload is canonical.
 - `OUTNAME.en.vtt` (manual or best) and `OUTNAME.en-orig.vtt` (auto) may both appear; prefer `en.vtt`.
 - **A watch page returning HTTP 429 does NOT mean the transcript is unobtainable — the captions endpoint is a separate path and often still works.** Never record "no transcript available" on the strength of a watch-page/oEmbed failure; run step 2 first. (In one case a source had been filed for days as permanently unretrievable after persistent 429s and "not indexed in any secondary source"; `yt-dlp --write-auto-subs` returned the full transcript first try. The 429 was a property of one retrieval path, not of the video.)

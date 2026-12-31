@@ -1,7 +1,7 @@
 ---
 name: windows-display-fault-triage
 description: >-
-  Find WHY a Windows display looks wrong by MEASURING the colour stack instead of guessing. Triggers: colours look off, washed out, too dark, a green or purple tint, fringing on text, blurry or pixelated text, scaling looks weird, HDR looks wrong, my monitor might be dying, something looks off on my screen. Not for FPS or stutter tuning, or mouse feel (mouse-dpi).
+  Find WHY a Windows display looks wrong by MEASURING the colour stack instead of guessing. Triggers: colours look off, washed out, too dark, a green or purple tint, fringing on text, blurry or pixelated text, scaling looks weird, HDR looks wrong, my monitor might be dying, something looks off on my screen. Not for crashes, black screens, GPU driver resets or a whole-PC problem with no suspect (pc-health-sweep), FPS or stutter tuning, or mouse feel (mouse-dpi).
 ---
 
 # Windows display fault triage
@@ -19,6 +19,11 @@ screenshot, and each result rules a layer IN or OUT so the next step is smaller.
 5 link        does a lower refresh rate make it go away
 6 panel       only after 0-5 are clean
 ```
+
+Scope: this skill is for a picture that looks wrong while the PC otherwise works. If the display goes
+black, the driver resets (Display 4101 / nvlddmkm), the machine crashes, or the complaint is not
+really about the picture, run `pc-health-sweep` (in this pack) instead; it owns event-log and
+stability diagnosis.
 
 Script paths below are relative to this skill's folder (`cd` there first). Windows only. Steps 1-4 are read-only and unelevated. Writes, all reversible:
 `set_hz.ps1` (step 5) changes the live display mode until the next sign-in; `nvapi_color.ps1
@@ -72,7 +77,7 @@ Script paths below are relative to this skill's folder (`cd` there first). Windo
    TV or display deliberately running YCbCr, that changes the output format too. It is the only
    persistent write in this skill, so tell the owner exactly that before running it, and get a go.
    Struct-version probing is deliberate - driver 616.56 rejects v3 and accepts v2/size 12. The
-   script tries 12/2, 12/3, 16/4, 16/5 in order; do not hard-code one.
+   script tries 12/2, 12/3, 16/4, 16/5 first, then a few other size/version pairs; do not hard-code one.
 
 4. **OS-level rendering and colour tampering** - `pwsh -File scripts/display_text_color.ps1`
    ClearType on/off and subpixel orientation (RGB vs BGR - wrong here IS colour fringing on text),
@@ -81,8 +86,8 @@ Script paths below are relative to this skill's folder (`cd` there first). Windo
    database write times, monitor vendor tooling, and any running gamma-bending process.
 
 5. **Refresh-rate A/B** - `pwsh -File scripts/set_hz.ps1 -Hz 120`, look, then set it back.
-   The script prints the `Current:` mode before changing anything - note that refresh rate and
-   restore it with `-Hz <that rate>` (the script does not remember it for you). Use rates the monitor
+   The script prints the `Current:` mode and a `Restore with:` line before changing anything; run
+   that line afterwards (the script does not remember the old rate for you). Use rates the monitor
    supports: the script prints `CDS_TEST ... -> 0 (0 = ok)` and a `Now: ... Hz` line when it worked;
    any other CDS_TEST value means that mode was refused and nothing changed. Primary display only. Not saved to the
    registry; also reverts at next sign-in. If the fault disappears at the lower rate the

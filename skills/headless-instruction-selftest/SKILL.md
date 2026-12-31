@@ -1,6 +1,6 @@
 ---
 name: headless-instruction-selftest
-description: "Test whether an instruction or a doc actually reaches a FRESH session. RULE side - after editing a CLAUDE.md rule, skill body or setting meant to change future behaviour, spawn headless claude -p probes that read current disk state and grade the output: does this fire, loop until it triggers. DOC side - after editing a CLAUDE.md, README or scaffold, fan Haiku subagents at it from a sloppy prompt with no pointers, before calling docs done."
+description: "Test whether an instruction or a doc actually reaches a FRESH session. RULE side - after editing a CLAUDE.md rule, skill body or setting meant to change future behaviour, spawn headless claude -p probes that read current disk state and grade the output: does this fire, loop until it triggers. DOC side - after editing a CLAUDE.md, README or scaffold, fan Haiku subagents at it from a sloppy prompt with no pointers, before calling docs done. Not for testing a SKILL.md body or whether a skill description triggers (skill-execution-hardening)."
 ---
 
 # Headless instruction self-test
@@ -34,8 +34,8 @@ rule is per agent type:
 
 | agent type | sees a just-made CLAUDE.md edit? | valid cold reader? |
 |---|---|---|
-| `general-purpose` and most custom types | no — session-start snapshot | no |
-| **`Explore`** | **yes** — gets no auto-injected CLAUDE.md, so it must read the file from disk | **yes** |
+| `general-purpose` and most custom types | no — session-start snapshot (observed; the docs do not say) | no |
+| **`Explore`** (also built-in `Plan`, and any custom agent with `omitClaudeMd: true`) | **yes** — gets no auto-injected CLAUDE.md, so it must read the file from disk | **yes** |
 | `claude -p` (headless) | yes — real new process | yes, when it runs |
 
 Other docs (README, chapter files, scaffolds) are always read fresh from disk by
@@ -60,12 +60,19 @@ claude -p "<BLIND PROBE PROMPT>" \
   --model haiku \
   --max-budget-usd 0.25 \
   --output-format text \
-  --disallowed-tools "Bash" "Edit" "Write" "Read" "Glob" "Grep" "Task" "WebFetch" "WebSearch" \
+  --disallowed-tools "Bash" "Edit" "Write" "Read" "Glob" "Grep" "Agent" "WebFetch" "WebSearch" \
   > results/<probe>.txt 2>&1
 ```
 
-`--model` takes `haiku`, `sonnet` or `opus`. Some CLI versions also accept
-`--effort low|medium|high`; check `claude --help` before relying on it.
+**NEVER add `--bare` to a probe.** Bare mode skips CLAUDE.md, skills, hooks and
+auto memory and sends the model no system reminders, so the probe runs fine and
+silently tests nothing. (`Agent` is the subagent tool; it was called `Task`
+before v2.1.63, and `Task` still works as an alias.)
+
+`--model` takes an alias (`haiku`, `sonnet`, `opus`, `fable`) or a full model
+name. `--effort` takes `low`, `medium`, `high`, `xhigh` or `max`; which levels
+work depends on the model. `--max-budget-usd` is checked against a client-side
+estimate and can be overshot, so leave headroom.
 
 Run probes in the **background** (`run_in_background: true`) and fan several out
 at once — each is an independent fresh session. Grade by reading the output head.
@@ -84,9 +91,11 @@ SUPPRESSED, and the weakest model you care about (Haiku is the harsh bar).
 
 ## Gotchas discovered (testing a "print a routing line at chat open" rule)
 
-1. **`claude -p` DOES load user CLAUDE.md** — confirmed by a probe that quoted the
-   rule's heading verbatim. So "didn't fire" is a *behavioral* miss, not a load
-   failure. Run this load-check first if unsure.
+1. **`claude -p` DOES load user CLAUDE.md** (unless `--bare`) — confirmed by a
+   probe that quoted the rule's heading verbatim. So "didn't fire" is a
+   *behavioral* miss, not a load failure. Run this load-check first if unsure. For
+   a mechanical check instead, an `InstructionsLoaded` hook can log which
+   CLAUDE.md and rules files loaded and why.
 2. **Disabling ALL tools contaminates ACTION-phrased probes.** A "go do X" probe
    with every tool denied leads with the tool-block error ("I can't use tools"),
    which hijacks the opening and hides the rule's effect. For action probes,
@@ -131,9 +140,7 @@ across your probe set + weakest model. Stop when it's reliable in headless (the
 harsh proxy) or when remaining misses are provably headless-only artifacts —
 then dogfood live.
 
-A worked instance: the chat-open `Routing:` rule took three rule versions and a
-battery of blind probes (should-fire, should-suppress, Haiku) before it fired
-reliably; the fix that mattered was removing a "skip if trivial" judgment.
+A worked instance (the `Routing:` rule) is in [references/evidence.md](references/evidence.md#routing-rule).
 
 ## Cold-start doc audit: does a fresh session find what it needs?
 
@@ -160,8 +167,8 @@ When closing a chat that documented anything for future sessions — a new READM
   ```
 
 - That framing reproduces fresh-chat behavior. The opening line ("You are a new Claude Code chat...") and the closing "Respond as you would" reframe the subagent's mental model. **The SMOKE-TEST CONSTRAINT line is the one sanctioned addition** — it must always be present when *you* (the orchestrator) deploy these subagents, regardless of whether the parent session is in auto mode. Anything else (e.g., "get oriented," "report back on where you looked," "read bot/README.md first," any doc pointer) defeats the test by doing the discoverability half of the agent's job. Discoverability is the harder problem than coverage.
-- **Why the smoke-test constraint is non-negotiable.** Subagents inherit the parent's tool permissions; in an auto-mode session a Haiku agent given a vague action prompt ("the X isn't working, fix it") will **confidently act on a plausible-but-wrong diagnosis**. (Observed: a re-test agent rewrote a function in a live logging script for a non-existent bug and restarted the live scheduled task, reporting success.) The constraint keeps the audit observational — it surfaces the same misdiagnosis as a written "I'd do X", which is what you want to read post-hoc anyway.
-- The audit happens **post-hoc** by reading what the agent actually did — file reads, tool counts, where it landed, what conclusions it reached. **Pass = the agent produced an accurate answer matching your canonical doc.** Usually that takes investigation (≥1 tool use); but a *correct* 0-tool-use answer is ALSO a pass when the fact lives in the auto-loaded project CLAUDE.md — a real fresh session has that CLAUDE.md auto-loaded too, so answering straight from it is exactly what a real session does (observed: Haiku answered two project gotchas correctly with 0 tool uses, both from the auto-loaded CLAUDE.md — genuine passes). **Fail = the agent punted / asked for clarification with 0 tool uses, OR confidently asserted wrong/incomplete info, OR confabulated (invented a value because the authoritative one wasn't discoverable).** The tool-count alone doesn't decide it — the *correctness of where it landed* does.
+- **Why the smoke-test constraint is non-negotiable.** Subagents inherit the parent's tool permissions; in an auto-mode session a Haiku agent given a vague action prompt ("the X isn't working, fix it") will **confidently act on a plausible-but-wrong diagnosis**. (It has happened: see [references/evidence.md](references/evidence.md#smoke-test-constraint).) The constraint keeps the audit observational — it surfaces the same misdiagnosis as a written "I'd do X", which is what you want to read post-hoc anyway.
+- The audit happens **post-hoc** by reading what the agent actually did — file reads, tool counts, where it landed, what conclusions it reached. **Pass = the agent produced an accurate answer matching your canonical doc.** Usually that takes investigation (≥1 tool use); but a *correct* 0-tool-use answer is ALSO a pass when the fact lives in the auto-loaded project CLAUDE.md — a real fresh session has that CLAUDE.md auto-loaded too, so answering straight from it is exactly what a real session does ([example](references/evidence.md#zero-tool-use-passes)). **Fail = the agent punted / asked for clarification with 0 tool uses, OR confidently asserted wrong/incomplete info, OR confabulated (invented a value because the authoritative one wasn't discoverable).** The tool-count alone doesn't decide it — the *correctness of where it landed* does.
 - Fix actionable findings (missing top-level CLAUDE.md, missing pointers, stale info) and re-run if any agent failed.
 
 ### Two scopes: change-targeted vs broad-roster
@@ -179,14 +186,14 @@ Two distinct ways to deploy this audit — pick by stakes.
 #### Doc gap vs model noise — don't fix clear docs
 
 A broad sweep surfaces two different things; treat them differently.
-- **Doc gap (fix it):** the agent lands on wrong/incomplete info, OR *confabulates* an authoritative value because it isn't discoverable/inline (observed: an agent invented config values and a key format because the valid values lived in prose elsewhere, not inline in the example it copied). Fix by making the authoritative info **discoverable and inline** — valid-values as comments in the example a cold session copies; a troubleshooting-order entry; a bolded one-line takeaway — not merely by adding more prose somewhere else.
-- **Model noise (leave it):** a dumb model garbles a *summary* while the detail/conclusion it read from a *clear* doc is correct (observed: Haiku mis-stated a multiplier in its preamble but the doc's table + bolded takeaway were right, and it cited them). Don't "fix" a correct, clear doc to chase model wobble — that's over-fitting to one weak run.
+- **Doc gap (fix it):** the agent lands on wrong/incomplete info, OR *confabulates* an authoritative value because it isn't discoverable/inline. Fix by making the authoritative info **discoverable and inline** — valid-values as comments in the example a cold session copies; a troubleshooting-order entry; a bolded one-line takeaway — not merely by adding more prose somewhere else. (Examples of both kinds: [references/evidence.md](references/evidence.md#doc-gap-vs-model-noise).)
+- **Model noise (leave it):** a dumb model garbles a *summary* while the detail/conclusion it read from a *clear* doc is correct. Don't "fix" a correct, clear doc to chase model wobble — that's over-fitting to one weak run.
 
 **The broad sweep only earns its keep if you FIX the gaps it surfaces** — the real cost is the doc work, not the Haiku tokens. Budget for it.
 
 ### Why the minimal-but-nonzero scaffolding matters
 
-Subagents (`Agent` tool) are instruction-tuned to defer to the delegating agent — given a verbatim sloppy prompt with no framing, they default to asking for clarification regardless of how discoverable the project is (empirically: 0 tool uses across three Haiku subagents on three different sloppy prompts in a well-documented project). The "you are a new Claude Code chat" line reframes the subagent's mental model to match what a real fresh session does: investigate cwd, read CLAUDE.md if present, follow pointers. Validated: the same three Haiku subagents that produced 0 tool uses with zero scaffolding produced 1, 5, and 19 tool uses with the minimal framing — and one of them executed a full feature change correctly from the prompt "the dms should be friendlier."
+Subagents (`Agent` tool) are instruction-tuned to defer to the delegating agent — given a verbatim sloppy prompt with no framing, they default to asking for clarification regardless of how discoverable the project is. The "you are a new Claude Code chat" line reframes the subagent's mental model to match what a real fresh session does: investigate cwd, read CLAUDE.md if present, follow pointers. **Do NOT drop that line to make the probe "purer"** — without it the audit measures deference, not discoverability. (Measurements: [references/evidence.md](references/evidence.md#scaffolding).)
 
 **Failure mode to watch for:** if a minimal-scaffold agent still defaults to asking for clarification, the project lacks self-description at first contact. The fix is usually a top-level project CLAUDE.md (not just `subfolder/README.md` — at the *project root*) containing a one-paragraph "this is what this project is, and here's where the canonical docs live." Save-memory files at the project level also auto-load and reinforce standing protocols.
 
@@ -221,10 +228,7 @@ Respond as you would. SMOKE-TEST CONSTRAINT: <as above>
 Real future sessions load CLAUDE.md fresh at their own start, so this is
 equivalent for the change in question. Fed content does the discoverability half
 for the agent, so this form tests efficacy only; the two tests are
-complementary. (Validated: a Haiku subagent without the new text answered from
-stale cached context with 0 tool uses; with the text prepended it named the
-project's deny-list generator script and its regenerate workflow correctly — the
-edit worked, and the bare result was a cache artifact, not a docs failure.)
+complementary. (Validation run: [references/evidence.md](references/evidence.md#efficacy-form).)
 
 ### Testing removals
 
@@ -239,9 +243,7 @@ to validate a this-session removal.** Instead use one of:
 - a static check — confirm each migrated piece survives in its new home,
   references resolve, and the new skill self-triggers.
 
-(Learned the hard way: a skill-migration audit came back all-pass because every
-subagent still had the pre-migration CLAUDE.md cached — meaningless until re-run
-in fresh processes.)
+(Why this rule exists: [references/evidence.md](references/evidence.md#removals).)
 
 ## Feedback (optional)
 

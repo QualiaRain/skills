@@ -7,7 +7,7 @@ description: "Run Claude in a self-verifying agentic loop via /goal and /loop - 
 
 ## What this is, and why it works
 
-The "write loops, not prompts" style (Boris Cherny, Claude Code lead, June 2026): the progression is **source code → agent → loop** — you now write the *loop* that drives an agent toward a goal and checks its own work, built on **the primitives Claude Code already ships** (no hand-rolled bash).
+The "write loops, not prompts" style (popularized by the Claude Code team in mid-2026): the progression is **source code → agent → loop** — you now write the *loop* that drives an agent toward a goal and checks its own work, built on **the primitives Claude Code already ships** (no hand-rolled bash).
 
 **The four parts (this is the whole pattern):**
 1. **A loop** — Claude keeps taking turns toward a goal instead of you re-prompting each step.
@@ -31,21 +31,21 @@ A loop earns its keep only when the work is **open-ended toward a checkable fini
 
 | Mechanism | Reach for it when | Notes |
 |---|---|---|
-| **`/goal`** *(default)* | "Keep working until `<condition>` is true" in **one** workspace, attended-ish. | Sets a completion condition; **after each turn a small fast model checks it** (the built-in writer≠grader verifier — parts 1+3 for free) and starts another turn if not met. Stop with the condition, `Ctrl+C`, or `/goal clear`. **No built-in token budget — put a turn cap IN the condition** ("…or stop after 15 turns"). Needs a **trusted workspace** (the evaluator runs via hooks). [Docs](https://code.claude.com/docs/en/goal) |
-| **`/loop`** | Recurring / scheduled / self-paced upkeep ("every 15m re-run X", "keep babysitting the PRs"). | `/loop 5m <prompt>` = interval; `/loop <prompt>` = self-paced (Claude picks the wait, can end when provably complete); bare `/loop` = default maintenance. `Esc` to stop; interval loops auto-expire after 7 days. [Docs](https://code.claude.com/docs/en/scheduled-tasks) |
+| **`/goal`** *(default)* | "Keep working until `<condition>` is true" in **one** workspace, attended-ish. | Sets a completion condition (up to 4,000 chars); **after each turn the configured small fast model (the `haiku` alias unless `ANTHROPIC_DEFAULT_HAIKU_MODEL` changes it) checks it** — the built-in writer≠grader verifier, parts 1+3 for free — and starts another turn if not met. The evaluator **does not run commands or read files**: it judges only what Claude has surfaced in the transcript, so the condition must name a check whose output Claude will print ("`npm test` exits 0"). The goal also ends if the evaluator judges it impossible. Stop with `/goal clear` (or `Ctrl+C` in `-p`); bare `/goal` shows turns, token spend and the last verdict. **No built-in token budget — put a turn cap IN the condition** ("…or stop after 15 turns"). Evaluation tokens bill on top. Needs a **trusted workspace** (the evaluator is a hook) and hooks not disabled. [Docs](https://code.claude.com/docs/en/goal) |
+| **`/loop`** | Recurring / scheduled / self-paced upkeep ("every 15m re-run X", "keep babysitting the PRs"). | `/loop 5m <prompt>` = fixed interval; `/loop <prompt>` = self-paced (Claude picks a 1 min–1 h wait each time, and can end the loop when the work is complete); bare `/loop` = built-in maintenance prompt, or your `.claude/loop.md` / `~/.claude/loop.md`. **Stopping differs:** `Esc` stops a self-paced loop while it waits; a fixed-interval loop ignores `Esc`/`Ctrl+C` — ask Claude to cancel it. Recurring tasks expire 30 days after creation (7 days before v2.1.330). Waiting on a build or log? The Monitor tool streams a background script's output instead of polling and is often cheaper. [Docs](https://code.claude.com/docs/en/scheduled-tasks) |
 | **Dynamic workflow** | Scripted generator→verifier at **scale** (dozens+ items, fan-out, results piped agent→agent, a codified verify panel). | Lets you pin a **different model per stage** (cheap workers, one stronger verifier). **Read `workflow-cost-discipline` BEFORE writing one** — don't silently fan out an all-Opus loop. |
 | **goalkeeper** *(off-the-shelf, 3rd-party)* | You want durable, **contract-driven** run-until-done with a written Definition of Done and a fresh independent judge subagent — without building it. | See last section. Review before installing. |
 
-**Custom verifier subagent (any mechanism):** spawn the grader as a subagent pinned to a cheaper model — frontmatter `model:` in a `.claude/agents/*.md`, or the Agent tool's `model` param (`sonnet`/full ID; `model: inherit` matches the session). **Sonnet is the grader floor — never Haiku** (see the rule below).
+**Custom verifier subagent (any mechanism):** spawn the grader as a subagent pinned to a cheaper model — frontmatter `model:` in a `.claude/agents/*.md` (an alias, a full model ID, or `inherit` to match the session), or the Agent tool's `model` param (an alias such as `sonnet`; not a full ID or `inherit`). **Sonnet is the grader floor — never Haiku** (see the rule below).
 
 ## The verifier: writer ≠ grader
 
 The separate grader is what makes a loop trustworthy. Two rules for choosing its model (defer to `phase-gated-model-routing` + `workflow-cost-discipline`):
 
-- **Fully-mechanical anchor → cheap model OK.** If "done" is a check a *script* could almost make — tests pass, lint clean, `tsc` green, output exact-matches a spec/reference — the judgment is bounded; `/goal`'s built-in small evaluator is ideal. **Haiku is acceptable ONLY in this case.**
+- **Fully-mechanical anchor → cheap model OK.** If "done" is a check a *script* could almost make — tests pass, lint clean, `tsc` green, output exact-matches a spec/reference — the judgment is bounded; `/goal`'s built-in small evaluator (Haiku-class, reading the transcript) is ideal — provided Claude prints the check's result. **Haiku is acceptable ONLY in this case.**
 - **Any judgment in the grade → Sonnet floor, NEVER Haiku.** The moment grading requires *reading and interpreting* (does this config make sense, is this setup good, is this finding real, would the user be happy), Haiku is unreliable — it false-flags correct work and mislabels artifacts/by-design choices as defects. Observed twice: a media event-detection grader and an app-setup grader loop both burned several rounds on Haiku false positives about mechanics it misread. Use **Sonnet as the floor**; Opus only for genuinely subtle correctness/design. One strong grader, not an Opus-on-Opus loop.
 
-**Verify the real thing, not a proxy.** Boris's emphasis: *"can the agent run the thing?"* — prefer an actual test/build/run (or computer-use to click the real UI) over the worker asserting "looks done." A green checkable gate beats self-attestation every time.
+**Verify the real thing, not a proxy.** The test is *"can the agent run the thing?"* — prefer an actual test/build/run (or computer-use to click the real UI) over the worker asserting "looks done." A green checkable gate beats self-attestation every time.
 
 ## Write a stop condition that can't run away
 
@@ -62,7 +62,7 @@ Add a **no-progress guard** ("stop if the same error repeats N turns") so it doe
 - **Never let a loop take an irreversible / outward-facing action unattended.** Anything irreversible or outward-facing needs the owner's explicit go, and that holds inside a loop too: scope loops to **reversible/internal** work (code, tests, refactors, migrations, docs). If the goal implies publishing, sending, spending, or deleting non-recreatable data, the loop must **stop and surface**, not act. State this in the goal/skill the loop runs.
 - **Commit each iteration** (a small local commit per green step, on a branch, never pushed by the loop) so a bad turn is cheap to undo with `git reset`/`git revert` and a restarted loop can read prior progress from git. (This is also how the Ralph pattern recovers: a fresh turn re-reads filesystem + git state.)
 - **Cost is real** — a loop multiplies per-turn spend by iteration count. Budget it like a workflow (`workflow-cost-discipline`); prefer a cheap worker + cheap anchored grader.
-- **Unattended loops stall on permission prompts.** A loop running while the owner is away blocks at the first tool that needs approval (any permission rule set to ask) — it silently waits instead of working. For genuinely unattended runs, pre-authorize the tools the loop needs (or pick an appropriate permission mode) before walking away.
+- **Unattended loops stall on permission prompts.** `/goal` does not change the permission mode, so a loop running while the owner is away blocks at the first tool that needs approval — it silently waits instead of working. For genuinely unattended runs, pre-authorize the tools the loop needs or run it in auto mode (the owner's choice) before walking away.
 - **Security-relevant loop?** If the loop builds or changes an access control / guard / auth / validation boundary, run `/security-review` on the result (or, with no remote, have a separate fresh-context reviewer audit the diff for that boundary) before calling it done.
 
 ## Windows note
@@ -143,11 +143,11 @@ You never have to answer "is this good?" -- only "does it match, and if not, wha
 - **Anchoring everything or nothing.** Either pretending a taste call is mechanical, or refusing to anchor anything because *some* of it is taste. Split it: anchor what you can, surface the rest.
 - **Writer == grader on the leaf.** Once you have the anchor, the thing checking it should not be the thing producing the work (see part 3 of the pattern above, and `skill-execution-hardening`).
 
-### Worked example: video editing (where this method came from)
+### Worked example
 
-"Is this a good edit?" has no anchor. The first proxy was **"every cut lands on a transcribed word boundary"** — mechanical, caught the worst cuts, but some boundary-correct cuts still felt wrong (per the anti-pattern, the leaf was too high). The real unlock was a **ground-truth library**: the editor's own *source footage + final shipped edit* pairs, turning the goal into **"recreate this known-good output from this source"** — fully anchored. The loop: run the auto-edit → **diff against the shipped cut** → classify the *failure type* (cut placement vs missing transition vs pacing) → derive that type's mechanical test → fix → diff again. General lesson: when a domain has no top-level metric but you have examples of done-right, **diff against the examples and let the mismatches name your anchors.**
+The method came from video editing: a word-boundary proxy that went green while cuts still felt wrong, then a ground-truth library of source + shipped-edit pairs that made the goal fully anchored. The full walk-through is in [`references/anchor-worked-example.md`](references/anchor-worked-example.md); the dogfood validation of this section on a weak model is in [`references/decompose-dogfood-results.md`](references/decompose-dogfood-results.md). General lesson: when a domain has no top-level metric but you have examples of done-right, **diff against the examples and let the mismatches name your anchors.**
 
-## Anti-patterns
+## Loop anti-patterns
 
 - **Hand-rolling a bash Ralph loop when `/goal` exists** — you lose the built-in verifier, stop handling, and trust gating.
 - **Writer == grader** — the worker model judging its own output. Use the separate (cheaper) verifier; that's the whole point.

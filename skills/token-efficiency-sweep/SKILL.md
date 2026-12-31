@@ -17,7 +17,7 @@ session cost  ~=  api_calls  x  resident_context_per_call
 
 Every always-on surface is paid again on every call. A 3,000-char rule in a file that loads every turn costs ~750 tokens x 40 calls = 30k tokens in one session, and again in the next one. That is why a small standing cut beats a large one-off cut, and why a *saved call* beats both — it removes a whole context re-read.
 
-Two levers: **shorter chats, and fewer standing instructions.**
+Two levers: **shorter chats, and fewer standing instructions.** Shorter chats is usually the bigger one by an order of magnitude (see the ledger's starter entries): close a chat at a natural break, keep bulk tool output out of the transcript, and let subagents absorb large reads. On current 1M-context models the default `auto` compaction window is about 400K tokens; `/autocompact <size>` sets a smaller one if long chats are the cost. The levers below are the standing-instruction half.
 
 ## Measure before you cut. The census is never where it feels like it is.
 
@@ -48,7 +48,7 @@ for f in sorted(glob.glob("*.jsonl")):
     print(f, "calls=%d out=%d cache_create=%d read=%d read_per_call=%d" % measure(f))
 ```
 
-`output + cache_creation` are the expensive tokens; `cache_read` bills at roughly a tenth the rate but is the biggest raw number and the one that responds to standing cuts.
+`output + cache_creation` are the expensive tokens; `cache_read` bills at a tenth of the input rate or less (about 0.05× on Opus and Sonnet 5.6) but is the biggest raw number and the one that responds to standing cuts.
 
 ### Where the floor actually comes from: read the harness's own attachments
 

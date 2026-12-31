@@ -1,6 +1,6 @@
 ---
 name: skill-execution-hardening
-description: "Stress-test a skill. EXECUTION - run it blind on a cheap weak subagent, find where the weak model stumbles, fix, re-test on a FRESH one. TRIGGERING - measure whether the description fires on the right prompts, using the bundled scripts/trigger_probe.py, since skill-creator's run_eval.py and run_loop.py mis-measure on Windows. Triggers - harden or pressure-test a skill, optimize a description, WinError 10038. Not authoring (skill-creator)."
+description: "Stress-test a skill. EXECUTION - run it blind on a cheap weak subagent, find where the weak model stumbles, fix, re-test on a FRESH one. TRIGGERING - measure whether the description fires on the right prompts, using the bundled scripts/trigger_probe.py, since skill-creator's run_eval.py and run_loop.py mis-measure on Windows. Triggers - harden or pressure-test a skill, optimize a description, WinError 10038. Not authoring (skill-creator), and not testing a CLAUDE.md rule or project doc (headless-instruction-selftest)."
 ---
 
 # Hardening a skill's execution with a weak-model stress test
@@ -8,12 +8,13 @@ description: "Stress-test a skill. EXECUTION - run it blind on a cheap weak suba
 A skill's description controls whether it *fires*; its body controls whether the work is done *correctly* once it fires. This skill optimizes the body. The method: a weak/cheap model (Haiku) is a cheap proxy for "will fast inference read these instructions and do the right thing?" Where the weak model improvises badly, the skill is under-specified -- that gap is the bug, not the model.
 
 Pairs with, does not replace:
-- `skill-creator` (Anthropic's skill; may be listed as `anthropic-skills:skill-creator`) -- authoring a skill, general improvement, benchmarking, and TRIGGERING/description eval.
+- `skill-creator` (Anthropic's skill, not included in this pack; install it as the plugin `skill-creator@claude-plugins-official`, and it may be listed as `anthropic-skills:skill-creator`) -- authoring a skill, general improvement, benchmarking, and TRIGGERING/description eval.
+- `headless-instruction-selftest` (in this pack) -- when the thing under test is a CLAUDE.md rule or a project doc rather than a skill.
 
 ## Reactive entry: a skill mis-guided you mid-task
 
 A skill that mis-guides you gets hardened. If a skill steered you wrong during real work -- a misleading step, a wrong default, a missing branch -- that incident IS your failing trace; you don't need to manufacture one. Repair it with two constraints:
-- **Structural fix, not a landmine catalogue.** Correct the structural defect (misleading step / wrong default / missing branch / vague success word) so the skill stays LEAN. Do NOT append "watch out for X / also beware Y" entries until the body becomes a junk drawer -- that taxes every future load and buries the load-bearing steps. The landmine that prompted the fix goes in the **commit message** (`git log -- skills/<name>/` is its record -- records over forecasts), not the skill body. A genuinely recurring, structurally-illuminating failure may earn ONE line in the existing `Worked example (provenance)` section below -- never a new running list. **But if the only correct fix truly is a warning at a decision point** (not a rewrite), add it as an imperative directive per `llm-legible-project-docs` -- that IS structural; the catalogue ban is on *running lists of past landmines*, not on a single load-bearing warning the procedure needs.
+- **Structural fix, not a landmine catalogue.** Correct the structural defect (misleading step / wrong default / missing branch / vague success word) so the skill stays LEAN. Do NOT append "watch out for X / also beware Y" entries until the body becomes a junk drawer -- that taxes every future load and buries the load-bearing steps. The landmine that prompted the fix goes in the **commit message** (`git log -- skills/<name>/` is its record -- records over forecasts), not the skill body. A genuinely recurring, structurally-illuminating failure may earn ONE line in [references/worked-example.md](references/worked-example.md) -- never a new running list in the body. **But if the only correct fix truly is a warning at a decision point** (not a rewrite), add it as an imperative directive per `llm-legible-project-docs` -- that IS structural; the catalogue ban is on *running lists of past landmines*, not on a single load-bearing warning the procedure needs.
 - **Don't derail the current task.** Finish the user's immediate need first (with the corrected understanding); run the test on an Agent subagent (the hardening loop is Agent-tool-based, `model: "haiku"`). Applying the fix globally is self-modification -- high blast surface, so it gets an independent review and the owner's go before it lands.
 
 Then run **The loop** below to verify the fix on a fresh weak subagent. If this skill's output is NOT cheaply checkable (subjective / prose -- see Scope), the weak-model test doesn't apply: make the structural fix, get an independent adversarial review, and surface the diff instead.
@@ -51,7 +52,7 @@ Keep this wrapper byte-identical between baseline and re-test so the skill body 
 ## Pinning the weak model + effort (read carefully)
 
 - `model: "haiku"` on the Agent call sets the model tier.
-- The Agent/Task tool has **NO effort parameter**. A subagent inherits the **session's** reasoning effort. The ONLY way to pin a floor effort is a custom agent definition (`.claude/agents/<name>.md`) with effort in its frontmatter, invoked via the agent-type. So either (a) accept session-effort inheritance and **state your session effort when you report results**, or (b) author a low-effort-pinned Haiku agent type and use it. Model tier is usually the larger lever, but effort can matter -- don't present a clean run as representative without naming the effort it ran at.
+- Effort: on Claude Code v2.1.292 or later the Agent call takes an `effort` parameter for a non-fork subagent (it overrides the agent type's `effort` frontmatter). On older versions there is no such parameter and the subagent inherits the **session's** effort; the only way to pin it is a custom agent definition (`.claude/agents/<name>.md`) with `effort` in its frontmatter. Either way, **state the effort each run used when you report results**, and keep it identical between baseline and re-test. Model tier is usually the larger lever, but effort can matter -- don't present a clean run as representative without naming the effort it ran at.
 
 ## Windows gotcha (cp1252)
 
@@ -61,22 +62,18 @@ This loop reads/pastes SKILL.md bodies, which often contain em-dashes/arrows. An
 
 Haiku subagents ran ~75-110k subagent tokens each in the worked example. Budget = (1 baseline + 2-3 re-tests) x iterations; with hydra re-iteration this can reach ~1M tokens for one skill, so set a hard iteration cap (step 8) and stop at it. Grading + the skill edits are the strong-model cost -- keep those tight.
 
-## Worked example (provenance)
+## Worked example
 
-Target: a path-audit skill (checks that every model-loading call in a codebase routes its cache directory correctly). Haiku via the Agent tool.
-- **Baseline:** ignored scope (flagged out-of-scope files "critical"), fabricated counts ("~200+"), skipped 61/63 `pipelines/` files, claimed "95%+ follows policy" having sampled ~60%.
-- **Iter 1:** scope → imperative boundary with named tempters; enumeration-first with an exact grep denominator; truthful `Coverage: X of N`. Re-test: scope respected, exact counts, no false positives — but some runs narrowed `pipelines/**` and called the rest "out of scope" to fake 100%.
-- **Iter 2:** glob is recursive (subdirs IN scope); deferred-in-scope is `X < N`, never "out of scope". Re-test x2: loophole closed — but both equated "grepped all N" with "audited all N".
-- **Iter 3:** "enumeration is not audit". Re-test x2: both reported PARTIAL honestly (28/138, 156/173).
-
-Net: 4 of 5 failure classes fixed cleanly; the 5th (coverage honesty) took three iterations because it kept mutating (fabricate → mis-scope → grep-as-audit) — the central lesson this skill encodes: hydra-like failure modes.
+A path-audit skill took three iterations to close one failure class (coverage honesty), because each fix exposed a subtler form of the same failure: fabricated counts, then mis-scoping, then treating a grep as an audit. Full iteration log: [references/worked-example.md](references/worked-example.md).
 
 ## Testing a skill's TRIGGERING (description), not its execution
 
-When last checked, the skill-creator's triggering harness did not work on Windows. This section
-explains why and ships a working replacement so you get a real measurement instead of a
-silently-wrong one. skill-creator's scripts may have changed since; if you see neither symptom
-below, its own harness is fine to use.
+skill-creator's triggering harness does not work on Windows (its `run_eval.py` still called
+`select.select` on a pipe when checked on 2026-12-31). This section explains why and ships a
+working replacement so you get a real measurement instead of a silently-wrong one. If you see
+neither symptom below, its own harness is fine to use. For a skill that ships in a plugin,
+`claude plugin eval` with a `tool_used: Skill` grader is the built-in alternative
+(see the [skills docs](https://code.claude.com/docs/en/skills#skill-not-triggering)).
 
 ### The bug (recognize it fast)
 `skill-creator/scripts/run_eval.py` (and `run_loop.py`, which calls it for the Description
@@ -102,15 +99,16 @@ but keep `PYTHONUTF8=1` in mind for any skill-creator script on Windows.
 ### The fix — `scripts/trigger_probe.py`
 A thread-reader replacement (no `select`). For each query it spawns `claude -p <query>
 --output-format stream-json --verbose --include-partial-messages`, reads stdout on a **background
-thread**, and decides from the **first tool action** whether the skill triggered, then **kills the
+thread**, and decides from the **first tool action** whether the skill triggered (an exact-name
+match: a probe for `hook` does not count a consult of `hook-engineering`), then **kills the
 process early** so a genuine trigger doesn't run the whole task. It tests the **REAL installed
 skill by name** (no synthetic command file, no moving the skill) — so it measures exactly what the
 user experiences.
 
 **Neutral cwd is automatic.** The script runs every probe (and its preflight) inside one fresh
-empty temp dir, so no project `CLAUDE.md` or project settings can change what is measured — only
-the skill's own name+description in the skill listing drive the decision. You can launch it from
-anywhere:
+empty temp dir, so no project `CLAUDE.md` or project settings can change what is measured. Your
+user-level `~/.claude/CLAUDE.md`, settings and other installed skills still load, as they do in a
+real session. You can launch it from anywhere:
 
 ```bash
 # stdlib only; Python 3.8+. On Windows use your python.exe path and keep PYTHONUTF8=1.
@@ -138,7 +136,11 @@ not a measurement -- fix the cause and re-run.
 
 **Smoke-test first**: run one obvious should-trigger and one obvious should-NOT with `--only-id N`
 (1-based) before spending the full set. If an obvious trigger reads 0, something's off (wrong
-`--skill-name`, skill not installed, model id wrong) — fix before the full run. The probe finds
+`--skill-name`, skill not installed, model id wrong) — fix before the full run. With many skills installed, Claude Code drops the descriptions of the
+skills you invoke least to fit the listing budget (1% of the context window by default), so a
+rarely-used skill can read 0 because its description was never shown: run `/doctor` or
+`claude --debug` to check for a listing overflow, and raise `skillListingBudgetFraction` if needed.
+The probe finds
 `claude` on PATH (on Windows that includes npm's `claude.cmd` shim); if it reports it can't find the
 executable, fix PATH. If probes fail with an auth error, run `claude` in a terminal and use `/login`.
 
@@ -168,12 +170,8 @@ along "how do I set up X" (fires) vs "just do X / what's the difference" (doesn'
 act-first behavior, not a description gap** — before "fixing" the description, capture one miss's full
 `claude -p` output and check whether it references/applies the skill. It is also **model-dependent**:
 on Sonnet, headless `claude -p` surfaces almost no consults (recall reads ≈ 0); Opus consults far more
-readily — use the user's real session model and treat recall as a floor, not the true rate. (Observed:
-loop-engineering scored 10/10 precision but 3/10 recall on Opus; a captured "miss" showed Claude citing
-loop-engineering and "setting up the loop" immediately after a Glob — i.e. applied, not ignored.)
-
-### Provenance
-Built + validated testing a real skill: the stock harness reported a bogus 10/20 (all-pass/all-fail signature); this shim reported a true 19/20 (lone "miss" a defensible borderline).
+readily — use the user's real session model and treat recall as a floor, not the true rate. (Measured case:
+[references/worked-example.md](references/worked-example.md#act-first-recall).)
 
 ## Editing the skill is self-modification
 

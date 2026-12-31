@@ -1,0 +1,16 @@
+[
+  {"query": "pressure-test my new skill on a cheap model", "should_trigger": true},
+  {"query": "does my skill description trigger on the right prompts? measure it", "should_trigger": true},
+  {"query": "run_eval.py fails with WinError 10038 on windows", "should_trigger": true},
+  {"query": "optimize the description of my backup skill so it fires more reliably", "should_trigger": true},
+  {"query": "harden this skill so a weak subagent can follow it", "should_trigger": true},
+  {"query": "my skill never triggers when I ask for it, test the description", "should_trigger": true},
+  {"query": "run the trigger evals for the mouse skill", "should_trigger": true},
+  {"query": "blind-test the skill on haiku and fix where it stumbles", "should_trigger": true},
+  {"query": "create a new skill for summarizing PDFs", "should_trigger": false},
+  {"query": "test whether my new CLAUDE.md rule fires in a fresh session", "should_trigger": false},
+  {"query": "write unit tests for this function", "should_trigger": false},
+  {"query": "check that a haiku agent can find the tests from the README alone", "should_trigger": false},
+  {"query": "write a hook that reminds me to run tests", "should_trigger": false},
+  {"query": "how should I lay out the folders in a new project", "should_trigger": false}
+]

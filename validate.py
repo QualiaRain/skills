@@ -15,6 +15,10 @@ Errors, per skills/<name>/SKILL.md:
     (or in the pack skill named just before it)
   - the body has a "Feedback" heading (the README promises every skill ends with one)
   - bundled Python compiles; shell / JS scripts pass a syntax check (when the tool exists)
+  - an evals/trigger-evals.json is what trigger_probe.py --eval-set reads: a list of
+    {"query", "should_trigger"} with at least one case of each kind, no duplicate query, and no
+    character cmd.exe re-parses (& | < > ^ % ! " or a newline; the probe refuses those through
+    a Windows claude.cmd shim)
   - a .sh file has no CRLF line endings (bash reads the CR as part of each command)
   - a .ps1 file with non-ASCII text starts with a UTF-8 BOM (Windows PowerShell 5.1 reads a
     BOM-less script as the ANSI code page, which garbles it); also the pack's own root scripts
@@ -181,6 +185,41 @@ def without_code(md):
     return INLINE_CODE.sub(" ", "\n".join(lines))
 
 
+# skill-execution-hardening's scripts/trigger_probe.py refuses to run when claude resolves to a
+# Windows batch shim (claude.cmd from npm) and a query holds a character cmd.exe re-parses.
+CMD_META = re.compile(r'[&|<>^%!"\r\n]')
+
+
+def check_trigger_evals(rel, data):
+    """A trigger-eval set: a JSON list of {"query": text, "should_trigger": bool}, both kinds."""
+    if not isinstance(data, list) or not data:
+        err(rel, 'trigger evals must be a non-empty JSON list of {"query", "should_trigger"} objects')
+        return
+    seen = set()
+    for i, case in enumerate(data, 1):
+        if not isinstance(case, dict):
+            err(rel, f"case {i} is not an object")
+            continue
+        q, st = case.get("query"), case.get("should_trigger")
+        if not isinstance(st, bool):
+            err(rel, f"case {i}: 'should_trigger' must be true or false")
+        if not isinstance(q, str) or not q.strip():
+            err(rel, f"case {i}: 'query' must be non-empty text")
+            continue
+        m = CMD_META.search(q)
+        if m:
+            err(rel, f"case {i}: query contains {m.group()!r}, which trigger_probe.py refuses "
+                     "through a Windows claude.cmd shim; rephrase it")
+        key = " ".join(q.lower().split())
+        if key in seen:
+            err(rel, f"case {i}: duplicate query")
+        seen.add(key)
+    kinds = {c.get("should_trigger") for c in data if isinstance(c, dict)}
+    for want, label in ((True, "should-trigger"), (False, "should-not-trigger")):
+        if want not in kinds:
+            err(rel, f"no {label} case; a trigger-eval set needs both")
+
+
 names = sorted(d for d in os.listdir(SKILLS) if os.path.isfile(os.path.join(SKILLS, d, "SKILL.md")))
 _alt = "|".join(map(re.escape, sorted(KNOWN_UNSHIPPED)))
 # "handoff" is also an English word, so only hyphenated names count in a description, and only
@@ -292,9 +331,12 @@ for name in names:
             elif f.endswith(".json"):
                 src = read(rel)
                 try:
-                    json.loads(src if src is not None else "null")
+                    data = json.loads(src if src is not None else "null")
                 except ValueError as e:
                     err(rel, f"invalid JSON: {e}")
+                else:
+                    if src is not None and rel.endswith("/evals/trigger-evals.json"):
+                        check_trigger_evals(rel, data)
             if cmd:
                 r = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace")
                 if r.returncode:

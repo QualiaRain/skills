@@ -1,0 +1,16 @@
+[
+  {"query": "why is this chat so expensive", "should_trigger": true},
+  {"query": "my scheduled routine is costing way too much per run", "should_trigger": true},
+  {"query": "cut what this session re-bills every turn", "should_trigger": true},
+  {"query": "shrink my CLAUDE.md, it's huge", "should_trigger": true},
+  {"query": "how many tokens does the skill listing cost me", "should_trigger": true},
+  {"query": "token efficiency pass on my setup please", "should_trigger": true},
+  {"query": "costs keep climbing, what gets loaded into every turn", "should_trigger": true},
+  {"query": "trim the always-loaded stuff so each turn is cheaper", "should_trigger": true},
+  {"query": "which model should this phase use", "should_trigger": false},
+  {"query": "this workflow fans out to 30 agents, how do I keep it cheap", "should_trigger": false},
+  {"query": "write a hook that blocks secrets in commits", "should_trigger": false},
+  {"query": "count the words in this document", "should_trigger": false},
+  {"query": "how much does the claude api charge per million tokens", "should_trigger": false},
+  {"query": "do I need opus or will sonnet do", "should_trigger": false}
+]

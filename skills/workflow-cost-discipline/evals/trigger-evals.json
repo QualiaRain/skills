@@ -1,0 +1,16 @@
+[
+  {"query": "/deep-research best vector db for my use case", "should_trigger": true},
+  {"query": "fan out an audit across every module in the repo", "should_trigger": true},
+  {"query": "workflow: migrate all our tests from jest to vitest", "should_trigger": true},
+  {"query": "should this be a workflow or a background subagent", "should_trigger": true},
+  {"query": "before we launch the big audit, which model should each stage use", "should_trigger": true},
+  {"query": "ultracode this migration", "should_trigger": true},
+  {"query": "spin up parallel agents to research these 12 vendors, keep cost sane", "should_trigger": true},
+  {"query": "every agent in the fan-out inherits opus at high effort, how do I stop that", "should_trigger": true},
+  {"query": "what model should this session use for the planning phase", "should_trigger": false},
+  {"query": "spawn one subagent to read this file", "should_trigger": false},
+  {"query": "why does each turn cost so much", "should_trigger": false},
+  {"query": "loop until the tests pass", "should_trigger": false},
+  {"query": "write a github actions workflow that runs pytest", "should_trigger": false},
+  {"query": "can I trust this haiku answer", "should_trigger": false}
+]

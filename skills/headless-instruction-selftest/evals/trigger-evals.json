@@ -1,0 +1,16 @@
+[
+  {"query": "I just added a rule to CLAUDE.md, check whether a fresh session actually follows it", "should_trigger": true},
+  {"query": "does this new CLAUDE.md instruction fire? test it headless", "should_trigger": true},
+  {"query": "probe it with claude -p until the rule triggers", "should_trigger": true},
+  {"query": "I rewrote the README, can a haiku agent with zero context figure out how to run the project", "should_trigger": true},
+  {"query": "test whether my settings change actually changes behaviour in a new session", "should_trigger": true},
+  {"query": "before we call the docs done, throw some cheap subagents at them with a sloppy prompt", "should_trigger": true},
+  {"query": "verify the new rule reaches future sessions, not just this one", "should_trigger": true},
+  {"query": "will a new chat actually obey the instruction I just wrote", "should_trigger": true},
+  {"query": "measure whether my skill description triggers on the right prompts", "should_trigger": false},
+  {"query": "run my skill on a weak model and see where it stumbles", "should_trigger": false},
+  {"query": "write a CLAUDE.md for this repo", "should_trigger": false},
+  {"query": "write a hook that blocks rm -rf", "should_trigger": false},
+  {"query": "run the unit tests", "should_trigger": false},
+  {"query": "trigger_probe keeps returning 0 hits, and run_eval.py gave WinError 10038", "should_trigger": false}
+]

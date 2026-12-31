@@ -1,0 +1,16 @@
+[
+  {"query": "my computer is acting weird lately, no idea why", "should_trigger": true},
+  {"query": "pc keeps rebooting randomly", "should_trigger": true},
+  {"query": "got a blue screen again this morning, figure out whats going on", "should_trigger": true},
+  {"query": "is my ssd dying? everything has been slow", "should_trigger": true},
+  {"query": "run a health check on this windows box", "should_trigger": true},
+  {"query": "screen goes black and then the nvidia driver recovers, happens daily", "should_trigger": true},
+  {"query": "laptop feels super sluggish since last week", "should_trigger": true},
+  {"query": "something's wrong with my pc but i cant tell what", "should_trigger": true},
+  {"query": "colours look washed out since I turned on HDR", "should_trigger": false},
+  {"query": "there's a green tint on my monitor", "should_trigger": false},
+  {"query": "no sound from my headphones on windows", "should_trigger": false},
+  {"query": "how do I get more fps in my game", "should_trigger": false},
+  {"query": "text looks blurry with colour fringes in chrome", "should_trigger": false},
+  {"query": "run this diskpart command as admin to clean the drive", "should_trigger": false}
+]

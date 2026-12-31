@@ -1,0 +1,16 @@
+[
+  {"query": "what dpi is my mouse actually on", "should_trigger": true},
+  {"query": "set my valorant sens to 35 cm/360", "should_trigger": true},
+  {"query": "make cs2 feel like apex for aim", "should_trigger": true},
+  {"query": "new logitech mouse, help me set it up for fps games", "should_trigger": true},
+  {"query": "my sens feels way too fast since i changed something", "should_trigger": true},
+  {"query": "whats my eDPI if im at 800 dpi and 0.4 in game", "should_trigger": true},
+  {"query": "should I use 1000 or 4000 hz polling rate", "should_trigger": true},
+  {"query": "convert my overwatch sensitivity to fortnite", "should_trigger": true},
+  {"query": "text on my 4k monitor is tiny, what display scaling should I use", "should_trigger": false},
+  {"query": "my mouse cursor freezes and lags randomly", "should_trigger": false},
+  {"query": "my fps drops in every game, help me tune it", "should_trigger": false},
+  {"query": "colors look washed out on my second monitor", "should_trigger": false},
+  {"query": "my mouse double clicks when I single click", "should_trigger": false},
+  {"query": "what's a good gaming mouse under 50 bucks", "should_trigger": false}
+]

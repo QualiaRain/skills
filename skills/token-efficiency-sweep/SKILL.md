@@ -50,34 +50,15 @@ for f in sorted(glob.glob("*.jsonl")):
 
 `output + cache_creation` are the expensive tokens; `cache_read` bills at a tenth of the input rate or less (about 0.05× on Opus and Sonnet 5.6) but is the biggest raw number and the one that responds to standing cuts.
 
-### Where the floor actually comes from: read the harness's own attachments
+### Where the floor actually comes from: the harness's own attachments
 
-The transcript records what the harness injected, as `attachment` records. This is ground truth, and the only way to prove a surface was withheld rather than assume it:
+The transcript records what the harness injected as `attachment` records (`skill_listing`, `deferred_tools_delta`, `agent_listing_delta`, `mcp_instructions_delta`, `hook_additional_context`). That is ground truth, and the only way to prove a surface was withheld rather than assume it. Filter `skill_listing` on `isInitial` (later records are single-skill re-injections). The rest of turn 1 is the base system prompt plus built-in tool schemas — fixed, not worth attacking.
 
-| `attachment.type` | what it is |
-|---|---|
-| `skill_listing` | the exact skill listing sent — has `content`, `names`, `skillCount`, `isInitial` |
-| `deferred_tools_delta` | the deferred-tool name list |
-| `agent_listing_delta` | the available-agent-types block |
-| `mcp_instructions_delta` | per-MCP-server instructions |
-| `hook_additional_context` | whatever a SessionStart hook injected |
+**Count every startup component, not just the one you were pointed at** — `CLAUDE.md` files, the auto-memory `MEMORY.md` (on one setup the listing was 59% of startup and `MEMORY.md`, never looked at, was 17%), total `description:` chars across installed skills, and the SessionStart hook's injection (read it from the transcript; re-running the hook can block). In one sweep three of four premises in the brief were stale and all overstated the win.
 
-A few lines read the first of these. Always filter on `isInitial` — later `skill_listing` records are single-skill re-injections, not the budget:
+**Never accept a prior session's claim about how the harness behaves** — both ground-truth checks are free (one session shipped a "fix" for a bug that did not exist). **Settings never show in the session that made them** — startup context is snapshotted at session start, so probe a session opened *after* the change. To see what the harness will accept, grep the installed CLI binary for its own settings schema; it outranks the docs.
 
-```python
-# Print the initial skill listing a session was sent. Arg: path to a session .jsonl
-import json, sys
-for line in open(sys.argv[1], encoding="utf-8", errors="replace"):
-    try: d = json.loads(line)
-    except Exception: continue
-    a = d.get("attachment") or {}
-    if a.get("type") == "skill_listing" and a.get("isInitial"):
-        print(a.get("skillCount"), "skills,", len(a.get("content", "")), "chars"); break
-```
-
-Field names are as observed in mid-2026; check one record before trusting a parser. Plugin skills may be listed and budgeted differently from local ones, so split local (`~/.claude/skills`) from plugin entries before judging a result.
-
-The rest of turn 1 is the base system prompt plus built-in tool schemas, which is fixed and not worth attacking.
+Parser snippets, the attachment table, the binary grep, the startup census commands, and the full `skillOverrides` key table: **[`references/startup-census.md`](references/startup-census.md)** — read it before measuring startup or changing a listing setting.
 
 ### Census an instruction file before editing it
 
@@ -93,11 +74,11 @@ Long unwrapped lines make `wc -l` useless here (rendered prose is one line per p
 
 **0. Delete the work before optimising it.** The cheapest turn is the one that never runs. Example: cutting a set of scheduled routines from 5 runs a day to 2 dwarfed every per-turn saving available anywhere else. Before censusing a surface, ask whether the thing that reads it needs to run at all, or that often. This lever is first because it is the only one that removes whole sessions rather than shaving their floor.
 
-**1. Cap the skill listing where descriptions do nothing (routines only).** Descriptions exist to make a skill *auto-trigger*. A scheduled routine follows a fixed SKILL.md and names the skill it wants, so every description is dead weight re-read on every call. Settings, scoped per directory in `.claude/settings.local.json` (full key table under *Measuring the skill listing* below):
+**1. Cap the skill listing where descriptions do nothing (routines only).** Descriptions exist to make a skill *auto-trigger*. A scheduled routine follows a fixed SKILL.md and names the skill it wants, so every description is dead weight re-read on every call. Settings, scoped per directory in `.claude/settings.local.json` (full key table in `references/startup-census.md`):
 
 - `"skillListingBudgetFraction": 0.0005` — fraction of the context window (in characters) reserved for the listing; over budget, descriptions are dropped (lowest-priority skills first) to fit. Default 0.01.
-- `env.SLASH_COMMAND_TOOL_CHAR_BUDGET: "1000"` — the same budget as a hard char number, and it overrides the fraction. (A generous user-level value such as 100000 keeps interactive chats from silently losing descriptions — see "The budget is a ceiling" below.)
-- `"skillOverrides": {"<skill>": "name-only"}` — the surgical form: `on` | `name-only` | `user-invocable-only` | `off`. `name-only` lists the skill without its description, so `Skill(<name>)` still resolves. Use this instead of a budget in any **interactive** project: a tight budget silences skills you cannot choose (see *The budget is a ceiling* below).
+- `env.SLASH_COMMAND_TOOL_CHAR_BUDGET: "1000"` — the same budget as a hard char number, and it overrides the fraction. (A generous user-level value such as 100000 keeps interactive chats from silently losing descriptions; the budget is a ceiling, not a fill target — control cost through description content.)
+- `"skillOverrides": {"<skill>": "name-only"}` — the surgical form: `on` | `name-only` | `user-invocable-only` | `off`. `name-only` lists the skill without its description, so `Skill(<name>)` still resolves. Use this instead of a budget in any **interactive** project: a tight budget silences skills you cannot choose (over budget, the harness silently degrades the lowest-priority skills to bare names, so they stop auto-triggering).
 
 **Names stay listed at any budget.** That is what makes this safe: nothing loses the ability to be invoked, only the ability to fire on its own. Before applying it anywhere, grep the routine's SKILL.md for skill names it calls, and confirm none of them depends on description-triggering.
 
@@ -135,119 +116,14 @@ print([l[:120] for l in orig if l.strip() and l not in new])   # must be []
 
 Append one dated line to `references/findings-ledger.md` — what you measured, what you changed, what it saved, and whether it is verified or still waiting on a run. A finding that only exists in a closed chat's scrollback is not a finding. If this skill is installed as a read-only copy (e.g. synced from claude.ai/Cowork), append to the source copy instead, or give the user the line to add.
 
-Bound it: past ~25 entries, keep the newest ~15 and fold anything that has held three separate times up into this skill body as a rule. An unbounded ledger becomes the waste it was written to prevent.
+Bound it: past ~25 entries, keep the newest ~15 and fold anything that has held three separate times up into this skill body as a rule. An unbounded ledger becomes the waste it was written to prevent. The ledger's starter entries were measured on one setup in mid-2026; read them for prior measurements before re-running one, and re-measure on yours.
 
----
+## Moving a skill or probing a change
 
-## Findings ledger
+- **Moving a skill to `<project>/.claude/skills/`** is the biggest single listing lever (its description leaves every *other* chat), but first grep every `SKILL.md`, hook and scheduled routine for its name (a routine's cwd decides which skills it sees, so a moved skill silently stops firing), check your backup covers project skill folders, and delete the personal copy (personal outranks project and would shadow it).
+- **If headless `claude -p` fails with "OAuth session expired"**, the owner runs `claude` interactively and `/login`; until then, measure from transcripts of real sessions opened after the change.
 
-Lives in `references/findings-ledger.md` (starter entries measured on one setup in mid-2026; re-measure on yours). Read it when you want prior measurements before re-running one; append your own there, not here.
-
-## Measuring the skill listing: two free ground-truth methods
-
-Never accept a prior session's claim about how the harness behaves. Both of these
-cost nothing and settle it in one call. A session that skipped them shipped a
-"fix" for a bug that did not exist.
-
-**1. What the harness actually sent the model.** It writes its own listing into the
-session transcript as an `attachment` record of `type: "skill_listing"`. That is
-ground truth - it is the only way to prove a skill was silenced rather than infer it.
-Use the snippet under "Where the floor actually comes from" on a session's `.jsonl`
-in `~/.claude/projects/<project-slug>/`, extended to print `names` if you need the list.
-
-Filter on `isInitial` - later records are mid-session re-injections of one skill,
-not a budget measurement. Startup context is snapshotted at session start, so
-**no settings edit is ever visible to the session that made it**; probe a session
-that opened *after* the change, or you are measuring the old state.
-
-**2. What the harness will accept.** The installed CLI binary has its JS bundle
-embedded and carries its own settings schema as literal strings. This outranks the
-docs, because it is the code that will actually run. The binary's path varies by
-install (`which claude` / `where claude`; a native install is usually
-`~/.local/bin/claude`, an npm install has a `cli.js` instead — grep that):
-
-```
-grep -a -o ".\{0,160\}skillOverrides.\{0,400\}" "$(which claude)" | head
-```
-
-Verified this way on v2.1.233, and cross-checked against code.claude.com/docs/en/skills; re-run the grep on your version:
-
-| key | effect |
-|---|---|
-| `skillOverrides: "on"` | name + description listed (default when absent) |
-| `skillOverrides: "name-only"` | name listed, description dropped; **still model-invocable** |
-| `skillOverrides: "user-invocable-only"` | absent from the model's listing; **model cannot invoke it** (errorCode 7); owner can still type `/name` |
-| `skillOverrides: "off"` | hidden from model and from the `/` menu |
-| frontmatter `disable-model-invocation: true` | forces `user-invocable-only` for that skill everywhere, no settings entry needed |
-| `skillListingMaxDescChars` | per-skill description cap, default **1536**; truncates with an ellipsis |
-| `skillListingBudgetFraction` | fraction of the context window **in chars**, default 0.01 |
-| `SLASH_COMMAND_TOOL_CHAR_BUDGET` | env override for that budget |
-
-Pick `name-only` when the model should still be able to reach the skill; pick
-`user-invocable-only` when it genuinely never applies in that project.
-
-### The budget is a ceiling, not a fill target
-
-When the listing exceeds the budget the harness does not truncate evenly - it
-switches to priority mode and **silently degrades the lowest-priority skills to
-bare names**, so they can no longer auto-trigger. A tight ceiling therefore
-starves skills at random as the collection grows. Control cost by controlling
-description **content**; keep the ceiling well above it (e.g. 100,000 chars).
-
-### What actually costs what
-
-Measure before optimising - in one sweep, three of the four premises in the brief
-were stale or false, and all three overstated the win. Count every startup
-component, not just the one you were pointed at:
-
-```
-wc -c ~/.claude/CLAUDE.md <project>/CLAUDE.md \
-      ~/.claude/projects/<slug>/memory/MEMORY.md
-```
-
-plus the total length of the `description:` fields across your installed
-`SKILL.md` files:
-
-```python
-# description chars per installed personal skill, largest first
-import glob, os, re
-rows = []
-for f in glob.glob(os.path.expanduser("~/.claude/skills/*/SKILL.md")):
-    fm = open(f, encoding="utf-8").read().split("---")[1]
-    m = re.search(r"^description:(.*?)(?=^\S|\Z)", fm, re.S | re.M)
-    if m: rows.append((len(m.group(1).strip()), f))
-print("total", sum(n for n, _ in rows))
-for n, f in sorted(rows, reverse=True)[:15]: print(n, f)
-```
-
-Also count the SessionStart hook's injection - read it out of the session's own
-transcript rather than re-running the hook, which can block. On one setup the
-skill listing was 59% of startup, but the auto-memory `MEMORY.md` was second at
-17% and had never been looked at. Only `MEMORY.md` loads at startup; the
-individual memory files load on recall and cost nothing until then.
-
-### Moving a skill out of `~/.claude/skills`
-
-Project skills live in `<project>/.claude/skills/<name>/` and load only when cwd
-is that project (or a parent) - that is the biggest single lever, because it
-removes the description from every *other* chat. Two traps before moving any:
-
-- **Backup orphaning.** If you back up or sync `~/.claude/skills`, check whether
-  that backup also covers project skill folders; a move can silently drop a skill from backup.
-- **Broken chains.** Grep every `SKILL.md`, hook, and scheduled routine for the
-  name first. A routine's cwd decides which skills it can see, so a moved skill
-  silently stops firing for it, with no error.
-
-Personal skills outrank project ones of the same name, so a leftover copy in
-`~/.claude/skills` shadows the moved one.
-
-### If headless `claude -p` fails
-
-A fresh-session probe via `claude -p` is the cleanest way to see a settings change
-take effect. If it fails with "OAuth session expired and could not be refreshed",
-the CLI's login has lapsed: run `claude` in an interactive terminal and use
-`/login` (the owner's step, not the session's). Until then, measure from the transcripts of real
-sessions opened after the change instead.
+Details for both: [`references/startup-census.md`](references/startup-census.md).
 
 ## Feedback (optional)
 

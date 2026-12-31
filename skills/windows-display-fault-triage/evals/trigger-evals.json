@@ -1,0 +1,16 @@
+[
+  {"query": "colors look off on my monitor", "should_trigger": true},
+  {"query": "everything looks washed out since I enabled HDR", "should_trigger": true},
+  {"query": "there's a purple tint on my screen", "should_trigger": true},
+  {"query": "text has colored fringes in some apps", "should_trigger": true},
+  {"query": "is my monitor dying? blacks look gray", "should_trigger": true},
+  {"query": "scaling looks weird on my second display", "should_trigger": true},
+  {"query": "screen seems too dark even at max brightness", "should_trigger": true},
+  {"query": "something looks off on my screen but I can't say what", "should_trigger": true},
+  {"query": "my screen goes black and the driver resets", "should_trigger": false},
+  {"query": "pc keeps crashing with blue screens", "should_trigger": false},
+  {"query": "my mouse feels too fast on the new monitor", "should_trigger": false},
+  {"query": "how do I get higher fps in cyberpunk", "should_trigger": false},
+  {"query": "recommend a good 27 inch monitor", "should_trigger": false},
+  {"query": "my computer is slow and acting weird", "should_trigger": false}
+]

@@ -1,0 +1,16 @@
+[
+  {"query": "run this as admin", "should_trigger": true},
+  {"query": "import this .reg file and check it actually applied", "should_trigger": true},
+  {"query": "reg add a key under HKLM to turn off telemetry", "should_trigger": true},
+  {"query": "set bcdedit to disable hypervisor launch", "should_trigger": true},
+  {"query": "install this INF driver", "should_trigger": true},
+  {"query": "use diskpart to clean the usb stick", "should_trigger": true},
+  {"query": "apply this nvidia profile inspector .nip file", "should_trigger": true},
+  {"query": "the UAC prompt came up and nothing happened, did it work?", "should_trigger": true},
+  {"query": "reg query to see what the current value is", "should_trigger": false},
+  {"query": "my .ps1 has mojibake in windows powershell", "should_trigger": false},
+  {"query": "git bash halves my backslashes", "should_trigger": false},
+  {"query": "what does this registry key do", "should_trigger": false},
+  {"query": "write a .ps1 that lists running services", "should_trigger": false},
+  {"query": "sudo apt install nginx on my ubuntu server", "should_trigger": false}
+]

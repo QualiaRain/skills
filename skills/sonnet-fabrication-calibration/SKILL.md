@@ -1,7 +1,7 @@
 ---
 name: sonnet-fabrication-calibration
 description: >-
-  How to calibrate TRUST in Sonnet's (and any cheap model's) output - it confidently fabricates authoritative-looking specifics, a failure more effort does NOT fix. Use before relying on a Sonnet or Haiku answer when a load-bearing specific is at stake - a number, name, date, citation, API signature, config key. Also - can I trust this Sonnet answer.
+  How to calibrate TRUST in Sonnet's (and any cheap model's) output - it confidently fabricates authoritative-looking specifics, a failure more effort does NOT fix. Use before relying on a Sonnet or Haiku answer when a load-bearing specific is at stake - a number, name, date, citation, API signature, config key. Also - can I trust this Sonnet answer. Not for choosing which model or effort a task should run on (phase-gated-model-routing).
 ---
 
 # Calibrating trust in Sonnet (confident fabrication)

@@ -128,7 +128,10 @@ class WatchTest(unittest.TestCase):
             out = os.open(os.path.join(self.tmp, "out"), os.O_WRONLY)
         p = subprocess.Popen([BASH, os.path.join(HERE, "watch_issue.sh")], env=env, stdout=out, stderr=subprocess.PIPE, text=True)
         os.close(out)
-        self.stderr = p.communicate(timeout=60)[1]
+        try:
+            self.stderr = p.communicate(timeout=60)[1]
+        finally:
+            p.kill()  # does nothing unless it hung
         self.stopped_itself = p.returncode == 1
         for name in os.listdir(self.tmp):
             if name.startswith(("after-", "during-")):

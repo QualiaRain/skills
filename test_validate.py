@@ -341,6 +341,7 @@ class InputFormsTest(unittest.TestCase):
         # comes before the last, the line from which the linter can't tell (`lost`). The body
         # starts on line 5 of the file.
         outline = "".join(" " * 2 * n + "- x\n" for n in range(10))
+        twice = "".join(f"{n}. a\n" + "".join(" " * (len(str(n)) + 2 + 2 * k) + "- x\n" for k in range(4)) for n in (1, 10))
         for body, line, lost, also in (
                 ("```\n## Feedback\n```\n", 6, 0, ""),                             # a code block for every reader
                 ("```\n## Feedback\n", 6, 0, ""),                                  # nothing closes the block
@@ -352,7 +353,7 @@ class InputFormsTest(unittest.TestCase):
                 ("<search>b\n## Feedback\n```\nw\n", 6, 0, ""),                    # the fence that can't be placed comes later
                 ("<div>\n```\n## Feedback\n```\n", 7, 0, ""),                      # in an HTML block a fence is none
                 ("<pre>\n</style>\n<div>\n</pre>\n## Feedback\n", 9, 0, ""),       # it ends at the first end tag, and <div> starts one
-                ("w\n<br>\n<pre>\n\n## Feedback\n", 9, 0, ""),                     # <br> may start a block or not: <pre> does in either case
+                ("1 w\n<br>\n<pre>\n\n## Feedback\n", 9, 0, ""),                   # <br> may start a block or not: <pre> does in either case
                 ("> <!--\n<pre>\n-->\n## Feedback\n", 8, 0, ""),                    # the comment ended with its quote: <pre> starts a block
                 ("- a\n  <!--\n<pre>\n-->\n## Feedback\n", 9, 0, ""),              # and with its list item,
                 ("1. <details\n<pre>\n\n## Feedback\n", 8, 0, ""),                  # behind a list marker too
@@ -362,20 +363,27 @@ class InputFormsTest(unittest.TestCase):
                 ("<search>b\n<!--\n\n<div>\n-->\n## Feedback\n", 10, 0, ""),      # HTML for one parser: the other starts a block in it
                 ("<pre\xa0\n<div>\n</pre>\n## Feedback\n", 8, 0, ""),              # so with a tag name that only one of them ends there
                 ("<lin\u212a>\n```\n\n## Feedback\n", 8, 6, ""),                   # a Kelvin sign is no "k": that is no <link> tag
-                ("<div class=a>text\n## Feedback\n", 6, 0, ""), ("</details>\n## Feedback\n", 6, 0, ""),  # tags that start HTML
+                ("<div class=a>text\n## Feedback\n", 6, 0, ""), ("</details>x\n## Feedback\n", 6, 0, ""),  # tags that start HTML
                 ('<img src="a.png" alt="<b>">\n## Feedback\n', 6, 0, ""),        # any tag that has the line to itself does
                 ("<source src=a>b\n## Feedback\n", 6, 0, ""), ("<search>b\n## Feedback\n", 6, 0, ""),  # for one parser each
                 ("<search>b\n```\n## Feedback\n```\n", 7, 6, ""),                  # so the fence may be one or not
                 ("```\ncode\n```\n\n<search>b\n```\n## Feedback\n```\n", 11, 10, ""),  # the same below a block that is dropped
                 ("> ```\n> code\n<search>b\n```\n## Feedback\n```\n", 9, 8, ""),   # and below one that ends with its quote
                 ("- a\n# h\n  ```\n## Feedback\n```\n", 8, 7, ""),                 # the list item may hold the fence: it does not
-                ("w\n\n    ```\n```\n## Feedback\n", 9, 7, ""),                     # indented code: the second fence is the first
+                ("w\n\n    ```\n```\n## Feedback\n", 9, 0, ""),                     # indented code: the fence below it opens a block
+                ("> - a\n\n    ```\n```\n## Feedback\n", 9, 7, ""),                 # so below a list item in a quote, which may hold it
                 ("<!DOCTYPE html\n## Feedback\n", 6, 0, ""),                       # a declaration ends at a ">"
                 ("<hr>\n## Feedback\n\n```\n## Feedback\n```\n", 9, 0, "6"),       # two samples, and the first may be the heading
                 ("```\n## Feedback\n```\n```\n## Feedback\n```\n<div>\n## Feedback\n", 12, 0, "6, 9"),
                 ("## Feedback | x\n---|---\n", 5, 0, ""),                          # the header row of a table, for markdown-it
+                ("## Feedback | x |\n---|---\n", 5, 0, ""), ("## Feedback | x\n   |---|---|\n", 5, 0, ""),  # so with pipes at the ends
+                ("## Feedback \\| x | y\n--- | ---\n", 5, 0, ""),                  # a pipe behind a backslash divides nothing,
+                ("## Feedback \\| x\n---\n", 5, 0, ""),                            # so this is one cell above one
+                ("## Feedback | x |\xa0\n---|---\n", 5, 0, ""),                    # white space that not every version takes off,
+                ("## Feedback | x |\ufeff\n---|---\n", 5, 0, ""),                  # as JavaScript does a byte order mark
                 ("> > -\tw\n```\n## Feedback\n```\n", 7, 5, ""),                   # below a tab that parsers place differently
                 ("- - - - - - - - - - x\n\n## Feedback\n", 7, 5, ""),              # markdown-it reads nothing below 10 lists in each other
+                ("- - - - - a\n          - - - - - b\n\n## Feedback\n", 8, 6, ""),  # 5 that are open and 5 that the line starts
                 (outline + "\n## Feedback\n", 16, 14, "")):                        # nor if each of them starts on a line of its own
             with self.subTest(body=body):
                 want = f'skills/demo/SKILL.md:{line}: no "Feedback" heading that every Markdown reader shows: this line'
@@ -404,9 +412,56 @@ class InputFormsTest(unittest.TestCase):
                      "> <div>\n## Feedback\n", "> <!--\n## Feedback\n",             # HTML ends with its quote,
                      "- <div>\n## Feedback\n", "- a\n  <div>\n## Feedback\n",       # and with its list item
                      "- a\nb\n    <div>\n## Feedback\n",                           # 4 columns in, it is in one or is no HTML
-                     "- - - - - - - - - x\n\n## Feedback\n", "> - - - - - - - - - - x\n\n## Feedback\n"):  # 9 lists; 10 in a quote
+                     "- - - - - - - - - x\n\n## Feedback\n", "> - - - - - - - - - - x\n\n## Feedback\n",  # 9 lists; 10 in a quote
+                     "- - - - - a\n          - - - - b\n\n## Feedback\n",          # 5 that are open and 4 more
+                     twice + "\n## Feedback\n",                                   # 10 list items, but only 5 in each other,
+                     twice + " " * 12 + "w\n\n## Feedback\n",                       # and a line that starts none
+                     "    ~~~\n\n## Feedback\n", "- a\n\n      ~~~\n  more\n\n## Feedback\n",  # indented code is no fence
+                     "## Feedback | Questions\n---\n", "## Feedback | \u00dcn\u00ef\n---\n",  # no table: the rule has one cell, the row two
+                     "## Feedback | x | \n---|---|---\n",                           # or the ruler three, and a space ends the row
+                     "## Feedback | x\n---||---\n",                               # nor if the ruler has an empty cell in the middle,
+                     "## Feedback | x\n--- | -:- \n", "## Feedback | x\n---|:\n",   # or one that is not dashes between colons,
+                     "## Feedback | x\n    ---|---\n",                            # or one that is indented code,
+                     "## Feedback | x\n- | -\n", "## Feedback |\n-\n"):           # or a list item
             with self.subTest(body=body):
                 self.assertEqual(self.verdict(feedback=False, body=body), "OK: 1 skills valid.\n")
+
+    def test_feedback_heading_under_a_tag(self):
+        # One tag that has a line to itself starts an HTML block, which holds a heading straight
+        # under it. Not under the text of a paragraph: the tag carries that on. The text must be
+        # known for one: it starts in the first column with a letter, after a blank line, a code
+        # block or a heading, in no quote and no list item.
+        for body in ('Some text\n<img src="x.png">\n## Feedback\n', "# Title\nSome text\n<br>\n## Feedback\n",
+                     "w\n   more\n<br>\n</span>\n## Feedback\n", "```\nx\n```\nw\n<br>\n## Feedback\n"):
+            with self.subTest(body=body):
+                self.assertEqual(self.verdict(feedback=False, body=body), "OK: 1 skills valid.\n")
+        for body in ("<br>\n## Feedback\n", "# Title\n<br>\n## Feedback\n",          # no text above the tag,
+                     "w\n\n<br>\n## Feedback\n", "w\n```\nx\n```\n<br>\n## Feedback\n",  # or a blank line or a code block between
+                     "w\n<div>\n## Feedback\n", "w\n<pre>\n## Feedback\n",           # these tags start a block under text too
+                     # Text that is or may be in a list item or a quote: GitHub's parser starts a block under it.
+                     "- a\nw\n<br>\n## Feedback\n", "- a\n\n  w\n<br>\n## Feedback\n", "> w\n<br>\n## Feedback\n",
+                     "- a\n#b\nw\n<br>\n## Feedback\n", "- a\n####### b\nw\n<br>\n## Feedback\n",  # so under what is no heading,
+                     "- a\n      # b\nw\n<br>\n## Feedback\n",                       # or is text of the list item
+                     "[a]: b\n<br>\n## Feedback\n",                                  # a link definition is no paragraph for markdown-it
+                     "<!X\n\ni>\n<br>\n## Feedback\n",                               # "i>" ends an HTML block
+                     "w\n- <br>\n  x\n<br>\n## Feedback\n"):                         # behind a marker the tag starts a block, with x in it
+            with self.subTest(body=body):
+                want = f'SKILL.md:{4 + body.count(chr(10))}: no "Feedback" heading that every Markdown reader shows'
+                self.assertIn(want, self.verdict(feedback=False, body=body))
+        # What one tag is: each of these is one for a parser, and so starts a block. The last four
+        # hold white space that is not ASCII where only some versions of markdown-it take it for
+        # white space, in JavaScript a byte order mark too: there any text up to a ">" counts.
+        for tag in ("<x a=b>", "<x a='b' />", "</x >", "<x a = b>", "<x _a>", "<x :a>", "<x a.b-c:d_e1>", '<x a="b>c">', "<x a=b/>",
+                    "<x-y1>", "<x a=b c>", "<x> ", "<x\x0ba>", "<x a>\x0b", "<x a=b\xa0@>", "<br>\xa0",
+                    "<x\xa0a>", '<x\xa0a="b>c">', "<x\ufeffa>", "<x a>\ufeff"):
+            with self.subTest(tag=tag):
+                self.assertIn('SKILL.md:6: no "Feedback" heading that every Markdown reader shows',
+                              self.verdict(feedback=False, body=tag + "\n## Feedback\n"))
+        # And each of these is none, so the line is text.
+        for tag in ("<x @>", "<x a=b=c>", '<x a="1"b="2">', "<x a=`b`>", "</x a>", "<x 1a>", "<x a=>", "<x/ >", "<x_y>", '<x a=b"c>',
+                    "</x/>", "<x .a>", "<x.\xa0>", "<kbd>Ctrl</kbd>\xa0+ C"):
+            with self.subTest(tag=tag):
+                self.assertEqual(self.verdict(feedback=False, body=tag + "\n## Feedback\n"), "OK: 1 skills valid.\n")
 
     def test_named_bundled_files(self):
         self.write("skills/demo/scripts/run.py", "print(1)\n")
@@ -606,7 +661,9 @@ class InputFormsTest(unittest.TestCase):
             "[^" + "a" * 998 + "`b]: text [x](no.md) `c`\n\nsee [^" + "a" * 998 + "`b]\n",
             "[a](real.md \"" + "t" * 1100 + "`\") [x](no.md) ` and `more`\n",
             "see http://e.x/" + "a" * 1100 + "` [x](no.md) ` and `more`\n",
-            # In HTML, a backtick or a fence is not one.
+            # In HTML, a backtick or a fence is not one. And one tag on a line may start HTML, for
+            # the link check also under the text of a paragraph, where the Feedback check knows more.
+            "w\n<br>\n```\n[x](no.md)\n```\n",
             "a `\n<!-- c -->\n[x](no.md) `\n", "text <!-- ` --> [x](no.md) `tick`\n",
             "text <!-- > ` --> [x](no.md) `tick`\n", "text <a title=\"`\"> [x](no.md) `tick`\n",
             "text <a title=\">`\"> [x](no.md) ` and `more`\n", "text <![cdata[ a > ` ]]> [x](no.md) ` and `more`\n",

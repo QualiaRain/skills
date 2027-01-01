@@ -366,12 +366,16 @@ def without_spans(lines):
     return " ".join(pieces)
 
 
-def without_code(md):
-    """Drop fenced blocks and inline code, where `[int]($x)` or a sample link is not a link.
+def without_blocks(md, strict=False):
+    """Drop the fenced code blocks from a Markdown text, and return the lines that are left.
 
     Only what is certainly code is dropped: a link that is checked by mistake shows up as an error,
     and one that is skipped by mistake does not. After a fence that may or may not open a block,
-    parsers can disagree on every later one, so from there on all is checked."""
+    parsers can disagree on every later one, so from there on all is kept.
+
+    With `strict`, the doubt goes the other way, for a caller that must not take code for text:
+    what may be code, raw HTML or the header row of a table is dropped as well. Each line of `md`
+    then gives one line, empty if it is dropped, up to the first one from which nothing is sure."""
     # html: for each HTML block that the lines may be in, what ends it ("" for a blank line) and
     # how deep in quotes it started. A parser that does not skip a byte order mark reads the
     # first lines as a paragraph, whatever they look like: as unknown as HTML.
@@ -414,6 +418,9 @@ def without_code(md):
             if start not in open_here:
                 open_here.add(start)
                 count[start] = count.get(start, 0) + 1
+        # markdown-it reads no more of a text once 10 lists are open, each in the one before.
+        if strict and not cols and len(open_here) > 9:
+            break
         # The markers certainly start list items if the line follows a blank line: if it starts
         # none there, it is indented code, with all that its items would hold. Or if it is where
         # a block can start and does not carry on a paragraph, which "2." would unless the line
@@ -442,14 +449,14 @@ def without_code(md):
             if not (html or table or odd) and (starts if own else held or anchored):
                 end = fenced_block(lines, i, cols, len(fence.group(1)), fence.group(2), bool(own))
             if not end:
-                kept += lines[i:]
+                kept += [] if strict else lines[i:]
                 break
             sure += starts
             if end[0]:
-                kept.append("")
+                kept += [""] * (end[1] + 1 - i if strict else 1)
                 i, anchored = end[1] + 1, True
             else:  # a block that nothing closes is checked too
-                kept += lines[i:end[1]]
+                kept += [""] * (end[1] - i) if strict else lines[i:end[1]]
                 i, anchored = end[1], False
             continue
         if inner.startswith("<"):
@@ -458,18 +465,23 @@ def without_code(md):
             ends = [close for opening, close in HTML_ENDS if inner.startswith(opening)
                     and (not opening[1:].isalpha() or inner[len(opening):len(opening) + 1].strip() in ("", ">"))]
             html.add(((ends + [""])[0], len(cols)))
+        raw = strict and (html or table)  # it may be in an HTML block, or the header row of a table
         # A ">" that ends an HTML block is not one of the line's quote markers. A byte order
         # mark that a parser does not skip is text on the first line, which so ends nothing.
         if i or not bom:
             html = {(close, depth) for close, depth in html if not (
                 close in (inner if close == ">" else lines[i].lower()) if close
                 else not unquote(lines[i], depth)[1].strip(" "))}
-        kept.append(lines[i])
+        kept.append("" if raw else lines[i])
         sure += starts
         i, anchored = i + 1, not body
+    return kept if strict else kept + rest
 
+
+def without_code(md):
+    """Drop fenced blocks and inline code, where `[int]($x)` or a sample link is not a link."""
     out, group = [], []
-    for line in kept + rest + [""]:
+    for line in without_blocks(md) + [""]:
         if unquote(line)[1].strip(" "):
             group.append(line)
         else:  # a blank line always ends a paragraph
@@ -563,11 +575,24 @@ for name in names:
     nlines = text.count("\n") + (not text.endswith("\n"))
     if nlines > MAX_LINES:
         warn(where, f"{nlines} lines; keep SKILL.md under {MAX_LINES} and move detail into reference files")
-    if not re.search(r"^#{1,6}[ \t]+Feedback\b", without_code(body), re.M | re.I):
-        err(where, 'no "Feedback" heading (the README says every skill ends with one)')
+    # The heading must be one for every Markdown reader: a sample of it in what may be code is none.
+    offset = text[: len(text) - len(body)].count("\n")
+    feedback = re.compile(r"#{1,6}[ \t]+Feedback\b", re.I)
+    sure = without_blocks(body, strict=True)
+    if not any(feedback.match(line) for line in sure):
+        looks = [offset + n for n, line in enumerate(body.split("\n"), 1) if feedback.match(line)]
+        if looks:  # lines that look like the heading: the last one is named first, it is where a skill has it
+            also = f" (and line{'s' * (len(looks) > 2)} {', '.join(map(str, looks[:-1]))})" if looks[:-1] else ""
+            lost = ""
+            if offset + len(sure) < looks[-1]:
+                lost = (f" (from line {offset + len(sure) + 1} on the linter cannot tell: look there for a code fence "
+                        "that it cannot place, a tab behind quote markers, or lists 10 deep)")
+            err(f"{where}:{looks[-1]}", f'no "Feedback" heading that every Markdown reader shows: this line{also} may be '
+                f"read as code, raw HTML or part of a table{lost}")
+        else:
+            err(where, 'no "Feedback" heading (the README says every skill ends with one)')
     for m in unshipped_re.finditer(desc):
         err(where, f"description names unshipped skill {m.group(1)!r}")
-    offset = text[: len(text) - len(body)].count("\n")
     for m in unshipped_ref_re.finditer(body):
         # The marker must follow within a few words ("`x` skill (not included ...)").
         tail = " ".join(body[m.end():m.end() + len(MARKER) + 20].split())

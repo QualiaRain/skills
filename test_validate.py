@@ -327,9 +327,51 @@ class InputFormsTest(unittest.TestCase):
                 self.assertIn("compatibility is 501 chars", self.verdict(self.NAME + "description: W.\ncompatibility: " + "x" * 501, env=env))
 
     def test_feedback_heading(self):
-        self.assertIn('no "Feedback" heading', self.verdict(feedback=False, body="Feedback welcome.\n"))
+        for body in ("Feedback welcome.\n", "see ## Feedback\n",
+                     "#`x` Feedback\n", "## `x` Feedback\n"):  # inline code is no space behind the "#", and no part of the word
+            with self.subTest(body=body):
+                self.assertIn('SKILL.md: no "Feedback" heading (the README', self.verdict(feedback=False, body=body))
         self.assertIn('no "Feedback" heading', self.verdict(feedback=False, body="```\n## Feedback\n```\n"))
         self.assertEqual(self.verdict(feedback=False, body="# Watch\n\n### feedback (optional)\n"), "OK: 1 skills valid.\n")
+
+    def test_feedback_heading_in_what_may_be_code(self):
+        # Where the linter can't tell code from text it checks the links, but counts no heading:
+        # a sample of the heading in what some Markdown reader shows as code is no Feedback section.
+        # The error names the line of the last such sample, the earlier ones (`also`) and, if it
+        # comes before the last, the line from which the linter can't tell (`lost`). The body
+        # starts on line 5 of the file.
+        outline = "".join(" " * 2 * n + "- x\n" for n in range(10))
+        for body, line, lost, also in (
+                ("```\n## Feedback\n```\n", 6, 0, ""),                             # a code block for every reader
+                ("```\n## Feedback\n", 6, 0, ""),                                  # nothing closes the block
+                ("  ```\n## Feedback\n```\n", 6, 5, ""),                           # the fence is indented, the line under it is not
+                ("1. step\n   ```\n   code\n```\n\n## Feedback\n", 10, 6, ""),     # the list item ends the block, so "```" opens one
+                ("```\ncode\n```\n\n  ```\n## Feedback\n```\n", 10, 9, ""),        # the same below a block that is dropped
+                ("> ```\n> code\n  ```\n## Feedback\n```\n", 8, 7, ""),            # and below one that ends with its quote
+                ("<div>\n## Feedback\n</div>\n", 6, 0, ""), ("<!--\n## Feedback\n-->\n", 6, 0, ""),
+                ("<div>\n## Feedback\n  ```\nw\n", 6, 0, ""),                      # the fence that can't be placed comes later
+                ("<b>x</b>\n## Feedback\n\n```\n## Feedback\n```\n", 9, 0, "6"),   # two samples, and the first may be the heading
+                ("```\n## Feedback\n```\n```\n## Feedback\n```\n<div>\n## Feedback\n", 12, 0, "6, 9"),
+                ("## Feedback | x\n---|---\n", 5, 0, ""),                          # the header row of a table, for markdown-it
+                ("> > -\tw\n```\n## Feedback\n```\n", 7, 5, ""),                   # below a tab that parsers place differently
+                ("- - - - - - - - - - x\n\n## Feedback\n", 7, 5, ""),              # markdown-it reads nothing below 10 lists in each other
+                (outline + "\n## Feedback\n", 16, 14, "")):                        # nor if each of them starts on a line of its own
+            with self.subTest(body=body):
+                want = f'skills/demo/SKILL.md:{line}: no "Feedback" heading that every Markdown reader shows: this line'
+                want += f" (and line{'s' * (',' in also)} {also})" * bool(also) + " may be read as code, raw HTML or part of a table"
+                want += f" (from line {lost} on the linter cannot tell: look there for " if lost else "\n"
+                self.assertIn(want, self.verdict(feedback=False, body=body))
+        # The lines are counted from the top of the file, whatever the length of the frontmatter.
+        out = self.verdict(self.NAME + "description: >-\n  Watch\n  it.", feedback=False, body="  ```\n## Feedback\n```\n")
+        self.assertIn('SKILL.md:8: no "Feedback" heading', out)
+        self.assertIn("(from line 7 on the linter cannot tell", out)
+        for body in ("```\ncode\n```\n\n## Feedback\n", "- step\n\n  ```\n  code\n  ```\n\n## Feedback\n",
+                     "> ```\n> code\n## Feedback\n",                                # the quote ends, and the block with it
+                     "x\n    ```\n## Feedback\n```\n",                              # no fence: it carries on the paragraph
+                     "<div>\n</div>\n\n## Feedback\n", "<pre>x</pre>\n## Feedback\n", "| a | b |\n|---|---|\n## Feedback\n",
+                     "- - - - - - - - - x\n\n## Feedback\n", "> - - - - - - - - - - x\n\n## Feedback\n"):  # 9 lists; 10 in a quote
+            with self.subTest(body=body):
+                self.assertEqual(self.verdict(feedback=False, body=body), "OK: 1 skills valid.\n")
 
     def test_named_bundled_files(self):
         self.write("skills/demo/scripts/run.py", "print(1)\n")

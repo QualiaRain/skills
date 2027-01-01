@@ -349,8 +349,11 @@ class InputFormsTest(unittest.TestCase):
                 ("```\ncode\n```\n\n  ```\n## Feedback\n```\n", 10, 9, ""),        # the same below a block that is dropped
                 ("> ```\n> code\n  ```\n## Feedback\n```\n", 8, 7, ""),            # and below one that ends with its quote
                 ("<div>\n## Feedback\n</div>\n", 6, 0, ""), ("<!--\n## Feedback\n-->\n", 6, 0, ""),
+                ("<div class=a>text\n## Feedback\n", 6, 0, ""), ("</details>\n## Feedback\n", 6, 0, ""),  # tags that start HTML
+                ('<img src="a.png" alt="<b>">\n## Feedback\n', 6, 0, ""),        # any tag that has the line to itself does
+                ("<source src=a>b\n## Feedback\n", 6, 0, ""), ("<search>b\n## Feedback\n", 6, 0, ""),  # for one parser each
                 ("<div>\n## Feedback\n  ```\nw\n", 6, 0, ""),                      # the fence that can't be placed comes later
-                ("<b>x</b>\n## Feedback\n\n```\n## Feedback\n```\n", 9, 0, "6"),   # two samples, and the first may be the heading
+                ("<hr>\n## Feedback\n\n```\n## Feedback\n```\n", 9, 0, "6"),       # two samples, and the first may be the heading
                 ("```\n## Feedback\n```\n```\n## Feedback\n```\n<div>\n## Feedback\n", 12, 0, "6, 9"),
                 ("## Feedback | x\n---|---\n", 5, 0, ""),                          # the header row of a table, for markdown-it
                 ("> > -\tw\n```\n## Feedback\n```\n", 7, 5, ""),                   # below a tab that parsers place differently
@@ -369,6 +372,9 @@ class InputFormsTest(unittest.TestCase):
                      "> ```\n> code\n## Feedback\n",                                # the quote ends, and the block with it
                      "x\n    ```\n## Feedback\n```\n",                              # no fence: it carries on the paragraph
                      "<div>\n</div>\n\n## Feedback\n", "<pre>x</pre>\n## Feedback\n", "| a | b |\n|---|---|\n## Feedback\n",
+                     "<https://example.com>\n## Feedback\n", '<a id="feedback"></a>\n## Feedback\n',  # no HTML block starts so
+                     "<kbd>Ctrl</kbd> + C\n## Feedback\n", '<a id="x"></a>\n```\ncode\n```\n## Feedback\n',
+                     "<progress value=1></progress> done\n## Feedback\n",           # "p" is not the tag's whole name
                      "- - - - - - - - - x\n\n## Feedback\n", "> - - - - - - - - - - x\n\n## Feedback\n"):  # 9 lists; 10 in a quote
             with self.subTest(body=body):
                 self.assertEqual(self.verdict(feedback=False, body=body), "OK: 1 skills valid.\n")

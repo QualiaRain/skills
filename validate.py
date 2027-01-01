@@ -125,6 +125,14 @@ TICKS = re.compile(r"\\[\\`]|(`+)")
 # How an HTML block ends that starts like this. One that starts in any other way ends at a blank line.
 HTML_ENDS = (("<!--", "-->"), ("<?", "?>"), ("<![cdata[", "]]>"), ("<pre", "</pre>"), ("<script", "</script>"),
              ("<style", "</style>"), ("<textarea", "</textarea>"), ("<!", ">"))
+# What else can start an HTML block, one that a blank line ends: a tag with one of these names,
+# and any one tag that has the line to itself. "source" is such a name for GitHub's parser,
+# "search" for markdown-it. An address like <https://e.x> or <a id="x"></a> starts none.
+BLOCK_TAGS = ("address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt"
+              "|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main"
+              "|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|source|summary|table|tbody|td|tfoot|th"
+              "|thead|title|tr|track|ul")
+HTML_START = re.compile(r"""</?(?:(?:%s)(?=\s|/?>|$)|[a-z][a-z0-9-]*(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>\s*$)""" % BLOCK_TAGS)
 # Where a paragraph may hold raw text, in which a backtick is not one. HTML: a comment, an
 # instruction, CDATA (in any case) or, from any "<" with text straight behind it, a tag, in which
 # a quoted value may hold a ">". A link's target and title, from any "](". A link's label, from
@@ -464,7 +472,9 @@ def without_blocks(md, strict=False):
             # of which markdown-it knows more kinds than the space.
             ends = [close for opening, close in HTML_ENDS if inner.startswith(opening)
                     and (not opening[1:].isalpha() or inner[len(opening):len(opening) + 1].strip() in ("", ">"))]
-            html.add(((ends + [""])[0], len(cols)))
+            # With `strict`, the line must be one that can start an HTML block at all.
+            if ends or not strict or HTML_START.match(inner):
+                html.add(((ends + [""])[0], len(cols)))
         raw = strict and (html or table)  # it may be in an HTML block, or the header row of a table
         # A ">" that ends an HTML block is not one of the line's quote markers. A byte order
         # mark that a parser does not skip is text on the first line, which so ends nothing.

@@ -367,6 +367,10 @@ class InputFormsTest(unittest.TestCase):
             "- a\n\n  - b\n\n    text\n    ```\n    [x](no.md)\n    ```\n", "1. a\n\n   - b\n     ```\n     [x](no.md)\n     ```\n",
             "> - a\n>   - b\n>     ```\n>     [x](no.md)\n>     ```\n", "- a\n\n\n  ```\n  [x](no.md)\n  ```\n",
             "10. ```\n    x\n    ```\n    more\n    ```\n    [x](no.md)\n    ```\n",
+            # Up to 99 markers on one line start list items. A tab behind one quote marker, or
+            # straight behind a second one, is in the same column for every parser.
+            "- " * 99 + "~~~\n" + " " * 198 + "[x](no.md)\n" + " " * 198 + "~~~\n",
+            "> -\t~~~\n>   [x](no.md)\n>   ~~~\n", "> > ```\n> >\tcode [x](no.md)\n> > ```\n",
             # What a block holds is code whatever it looks like. One that is never closed ends
             # with its list item or quote, and the next fence opens a block again.
             "```\n> [x](no.md)\n```\n", "```\n---\n[x](no.md)\n```\n", "> ```\n> example\n\n```\n[x](no.md)\n```\n",
@@ -379,6 +383,9 @@ class InputFormsTest(unittest.TestCase):
             "* item\n  text:\n      ```\n      x\n      ```\n\n```\n[x](no.md)\n```\n",
             "- a\n\ntext\n    ~~~\n    x\n    ~~~\n\n```\n[x](no.md)\n```\n",
             "text\n      - b\n    ~~~\n    x\n    ~~~\n\n```\n[x](no.md)\n```\n",
+            "- > q\n\ntext\n    ~~~\n    x\n    ~~~\n\n```\n[x](no.md)\n```\n",
+            # A byte order mark on a line of its own is at most a paragraph of its own.
+            "\ufeff\n\n```\n[x](no.md)\n```\n",
             # Inline code on one line.
             "Write `[text](url)` or ``[a](`b`)``.\n", "[a]`x`(no.md)\n", "a \\\\`[x](no.md)` b\n",
             "- Run `git status [x](no.md)` now,\n  then `git add`.\n", "> Run `git status [x](no.md)` now,\n> then `git add`.\n",
@@ -393,6 +400,8 @@ class InputFormsTest(unittest.TestCase):
             # What would be raw text is code when it starts inside inline code.
             "Run `curl https://e.x/` and `[x](no.md)`.\n", "Write `<br` and `[x](no.md)`.\n",
             "Write `[text](url` and `[x](no.md)`.\n",
+            # A label of more than 1,000 characters is none, so a backtick in it is one.
+            "[a][" + "b" * 999 + "`c] [x](no.md) ` and `more`\n\n[" + "b" * 999 + "`c]: real.md\n",
             # Next to HTML, next to a "<" or a quote that is no HTML, and in a table.
             "Use <project>/tmp and `git status [x](no.md)` now.\n", "If a < b then `x [x](no.md)` and c > d.\n",
             "don't <b>x</b> `[x](no.md)` it's\n", "<!-- prettier-ignore -->\n```\n[x](no.md)\n```\n",
@@ -423,6 +432,16 @@ class InputFormsTest(unittest.TestCase):
             "- a\n  > ```\n  > code\n> [x](no.md)\n> ```\n", "> - a\n>   > ```\n> > [x](no.md)\n> > ```\n",
             "> ~~~\n    > x\n> ~~~\n> [x](no.md)\n> ~~~\n", "- > ~~~\n  > code\n  > ~~~\n  > [x](no.md)\n  > ~~~\n",
             "> ~~~\n >  code\n > ~~~\n > [x](no.md)\n > ~~~\n",
+            # Behind a quote marker that is not at the front of its line, nothing is known about
+            # the list items that the line starts: a fence far in may be in one of them.
+            "- > 1. x\n  >       ~~~\n  >    ~~~\n  >    [x](no.md)\n  >    ~~~\n",
+            "> a\n    > - x\n>     ~~~\n>   ~~~\n>   [x](no.md)\n>   ~~~\n",
+            # GitHub's parser starts no list item behind 99 markers on one line, quote markers
+            # among them. markdown-it places a tab in another column than other parsers do when
+            # it is behind two quote markers and one more marker.
+            "- " * 100 + "~~~\n" + " " * 200 + "[x](no.md)\n" + " " * 200 + "~~~\n",
+            "> " * 50 + "- " * 50 + "~~~\n" + "> " * 50 + " " * 100 + "[x](no.md)\n" + "> " * 50 + " " * 100 + "~~~\n",
+            "> > -\t~~~\n> >   ~~~\n> >   [x](no.md)\n> >   ~~~\n",
             # Behind a list marker, a closing fence is at most 3 columns in and text at most 4.
             "- ```\n  a\n      ```\n  ```\n  [x](no.md)\n  ```\n", "-     a\n  b\n      ~~~\n      [x](no.md)\n      ~~~\n",
             # Straight under a paragraph, a fence far in or behind "2." is more of that paragraph.
@@ -469,9 +488,14 @@ class InputFormsTest(unittest.TestCase):
             "`a\n\xa0\nb` [x](no.md) `c`\n", "<div>\n\xa0\n```\n</div>\n\n[x](no.md)\n\n```\ncode\n```\n",
             "\xa0- a\n    ~~~\n    [x](no.md)\n    ~~~\n", "\u0661. ~~~\n   [x](no.md)\n   ~~~\n",
             "1234567890. ~~~\n             [x](no.md)\n             ~~~\n",
-            # A parser that does not skip a byte order mark reads line 1 as text.
+            # Except behind a tag name: there GitHub's parser takes a form feed for white space
+            # too, and markdown-it every kind.
+            "<pre\x0c>\n\n```\n</pre>\n[x](no.md)\n```\ncode\n```\n", "<pre\xa0>\n\n```\n</pre>\n[x](no.md)\n```\ncode\n```\n",
+            # A parser that does not skip a byte order mark reads line 1 as text, also when
+            # nothing else is on it.
             "\ufeff```\ncode\n```\n[x](no.md)\n```\ncode\n```\n", "\ufeff```\n[x](no.md)\n```\n",
             "\ufeff<!--\n\n```\n-->\n[x](no.md)\n```\ncode\n```\n",
+            "\ufeff\n    ~~~\n    [x](no.md)\n    ~~~\n", "\ufeff   \n    ~~~\n    [x](no.md)\n    ~~~\n",
             # GitHub reads a footnote as a block that holds what is 4 columns in below it.
             "[^a]: text\n    ~~~\n\n    ~~~\n    [x](no.md)\n    ~~~\n\nsee [^a]\n",
             "[^a]: ~~~\n    code\n\n    ~~~\n    [x](no.md)\n    ~~~\n\nsee [^a]\n",
@@ -500,12 +524,20 @@ class InputFormsTest(unittest.TestCase):
             "[a](real.md\n\"ti`tle\") [x](no.md) ` and `more`\n", "[a](<real.md> (a\\)`b)) [x](no.md) ` and `more`\n",
             "[a](r(e(a)l).md \"`\") [x](no.md) ` and `more`\n", "[a][b`c] [x](no.md) ` and `more`\n\n[b`c]: real.md\n",
             "[^a`b]: text [x](no.md) `c`\n\nsee [^a`b]\n",
+            # Nor where one of those is long: a label of up to 1,000 characters, a title or a web address of any length.
+            "[a][" + "b" * 998 + "`c] [x](no.md) ` and `more`\n\n[" + "b" * 998 + "`c]: real.md\n",
+            "[^" + "a" * 998 + "`b]: text [x](no.md) `c`\n\nsee [^" + "a" * 998 + "`b]\n",
+            "[a](real.md \"" + "t" * 1100 + "`\") [x](no.md) ` and `more`\n",
+            "see http://e.x/" + "a" * 1100 + "` [x](no.md) ` and `more`\n",
             # In HTML, a backtick or a fence is not one.
             "a `\n<!-- c -->\n[x](no.md) `\n", "text <!-- ` --> [x](no.md) `tick`\n",
             "text <!-- > ` --> [x](no.md) `tick`\n", "text <a title=\"`\"> [x](no.md) `tick`\n",
             "text <a title=\">`\"> [x](no.md) ` and `more`\n", "text <![cdata[ a > ` ]]> [x](no.md) ` and `more`\n",
             "text <?x > ` ?> [x](no.md) ` and `more`\n", "text <mailto:a'`b> [x](no.md) ` and `more`\n",
             "if x<y <!-- > ` --> [x](no.md) ` and `more`\n",
+            # A tag can run over a line break, past the quote markers that the next line starts with.
+            "> <a\n> b=\"`\"> [x](no.md) `\n", "> <a\n    > b=\"`\"> [x](no.md) `\n",
+            "> - <a\n>   b=\"`\"> [x](no.md) `\n",
             "text <!-- > ` " + "x" * 1100 + " --> [x](no.md) ` and `more`\n",
             "<!--\n```\n-->\n[x](no.md)\n```\ncode\n```\n", "1. <div>\n   tick `\n[x](no.md) `\n",
             "<pre>\n```\n</pre>\n\n```bash\ncode\n```\n[x](no.md)\n```\n",
@@ -534,10 +566,13 @@ class InputFormsTest(unittest.TestCase):
 
     def test_one_line_cannot_stall_the_linter(self):
         # A backslash in a link target was once read in two ways, so each one doubled the time.
+        # A run of "://" or "[^" was read to its end from each of them, and the list items that
+        # one line may start were gone through again on every later line.
         self.assertEqual(self.verdict(), "OK: 1 skills valid.\n")
         self.write("skills/demo/references/slow.md", "[a](" + "\\a" * 60 + " x\n"
                    "[log](C:\\Users\\me\\AppData\\Local\\Temp\\a\\b\\c\\d\\e\\f\\g\\h\\i\\j my file.txt)\n"
-                   + "<!-- x > " * 5000 + "\n\n" + "- " * 5000 + "x\n\n[a](b" + " " * 50000 + "x)\n")
+                   + "<!-- x > " * 5000 + "\n\n" + "- " * 5000 + "x\n\n[a](b" + " " * 50000 + "x)\n\n"
+                   + "://" * 60000 + "\n\n" + "[^" * 90000 + "\n\n" + "> " + "1.   " * 20000 + "x\n" + "\nx\n" * 20000)
         r = subprocess.run([sys.executable, os.path.join(HERE, "validate.py"), self.root],
                            capture_output=True, text=True, timeout=60)
         self.assertEqual(r.stdout, "OK: 1 skills valid.\n")

@@ -115,23 +115,31 @@ LABEL = r"\[\^[^\]]*\]:"
 # that ends in a rule such as "- - -", which starts no list item.
 FENCE = re.compile(r"((?:[ >]|%s |%s)*)(`{3,}|~{3,})(.*)" % (BULLET, LABEL))
 ITEMS = re.compile(r"(?:%s {1,4}(?! ))*" % BULLET)
-MARKERS = re.compile(r"(?:(?:>|%s|%s) *)*" % (BULLET, LABEL))
+MARKERS = re.compile(r"(?:(?:>|%s(?: +|$)|%s) *)*" % (BULLET, LABEL))
 RULE = re.compile(r"([-*_])(?: *\1){2,}")
+# A line, tabs not yet expanded, with a tab behind two quote markers and one more marker:
+# markdown-it places what follows such a tab in another column than other parsers do.
+SPACED = r"(?:[ \t]|%s(?=[ \t]))" % BULLET
+TABBED = re.compile(r"(?:%s*>){2}[ \t]*(?:>|%s(?=[ \t]))(?:>|%s)*\t" % (SPACED, BULLET, SPACED))
 TICKS = re.compile(r"\\[\\`]|(`+)")
 # How an HTML block ends that starts like this. One that starts in any other way ends at a blank line.
 HTML_ENDS = (("<!--", "-->"), ("<?", "?>"), ("<![cdata[", "]]>"), ("<pre", "</pre>"), ("<script", "</script>"),
              ("<style", "</style>"), ("<textarea", "</textarea>"), ("<!", ">"))
 # Where a paragraph may hold raw text, in which a backtick is not one. HTML: a comment, an
 # instruction, CDATA (in any case) or, from any "<" with text straight behind it, a tag, in which
-# a quoted value may hold a ">"; with no end, or none near (which keeps a long run of "x<y" or
-# of "<!--" fast), all that follows. A link's target and title, from any "](": if they are not
-# well formed, all that follows. A link's label, from any "][", and a footnote's, from any "[^".
-# And a web address, which GitHub's parser (cmark-gfm) reads up to the next space or "<".
+# a quoted value may hold a ">". A link's target and title, from any "](". A link's label, from
+# any "][", and a footnote's, from any "[^". And a web address, which GitHub's parser (cmark-gfm)
+# reads up to the next space or "<". Each is read at most some 1,000 characters on, which keeps
+# a long run of "x<y", "<!--" or "://" fast. Where the end is further on than that, or what is
+# there is not well formed, all that follows counts as raw text. Only a label is none then:
+# GitHub's parser takes one of at most 1,000 characters.
 HTML = (r"""<!--(?:.{0,1000}?-->|.*)|<\?(?:.{0,1000}?\?>|.*)|<!\[CDATA\[(?:.{0,1000}?\]\]>|.*)"""
         r"""|<(?=\S)(?:(?:"[^"]*"|'[^']*'|[^>"']){0,300}>|.*)""")
-TARGET = (r"""\]\(\s*(?:<(?:\\.|[^<>\n\\])*>|(?:\\\S|\\(?!\S)|\((?:\\\S|\\(?!\S)|[^()\s\\])*\)|[^()\s\\])*)\s*"""
-          r"""(?:(?<=\s)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^)\\])*\))\s*)?\)|\]\(.*""")
-RAW = re.compile(r"(?=(%s|%s|\]\[(?:\\.|[^\[\]\\])*\]|\[\^[^\]\n]*\]|(?:://|www\.)[^ \n<]*))" % (HTML, TARGET), re.S | re.I)
+TARGET = (r"""\]\(\s{0,1000}(?:<(?:\\.|[^<>\n\\]){0,1000}>|(?=\S{0,1000}(?!\S))"""
+          r"""(?:\\\S|\\(?!\S)|\((?:\\\S|\\(?!\S)|[^()\s\\])*\)|[^()\s\\])*)\s{0,1000}(?:(?<=\s)"""
+          r"""(?:"(?:\\.|[^"\\]){0,1000}"|'(?:\\.|[^'\\]){0,1000}'|\((?:\\.|[^)\\]){0,1000}\))\s{0,1000})?\)|\]\(.*""")
+RAW = re.compile(r"(?=(%s|%s|\]\[(?:\\.|[^\[\]\\]){0,1000}\]|\[\^[^\]\n]{0,1000}\]"
+                 r"|(?:://|www\.)(?:[^ \n<]{0,1000}(?![^ \n<])|.*)))" % (HTML, TARGET), re.S | re.I)
 
 
 def read(rel):
@@ -321,11 +329,13 @@ def without_spans(lines):
 
     Which backticks pair up depends on things that are not always clear from here: where one
     paragraph ends and the next begins, and whether a backtick sits in raw text, where it does
-    not count. So they are paired three times: as the text stands, with each line (and each cell
-    of what may be a table) on its own, and without the backticks that may be in raw text, which
-    starts outside the code spans of the first reading. If all three give the same code spans, so
-    does every reading in between, and they are dropped. If not, nothing is: inline code that runs
-    over a line break is checked like other text."""
+    not count. So they are paired in several ways: as the text stands; with each line (and each
+    cell of what may be a table) on its own; and without the backticks that may be in raw text,
+    which starts outside the code spans of the first reading. Raw text can run over a line break,
+    past the quote markers that the next line starts with, or end at one of them if it is none:
+    so it is looked for with those markers and without. If all readings give the same code
+    spans, so does every reading in between, and they are dropped. If not, nothing is: inline
+    code that runs over a line break is checked like other text."""
     text, cuts, at, table = "\n".join(lines), [], 0, False
     rulers = [ruler(line) for line in lines]
     for n, line in enumerate(lines):
@@ -333,19 +343,22 @@ def without_spans(lines):
             cuts += [at + cell.start() for cell in re.finditer(r"(?<!\\)\|", line)]
         table, at = table or rulers[n], at + len(line) + 1
         cuts.append(at - 1)
-    whole, parts, start, raw, code = spans(text), [], 0, list(text), [False] * len(text)
+    whole, parts, start, code = spans(text), [], 0, [False] * len(text)
     for cut in cuts:
         parts += [(start + a, start + b) for a, b in spans(text[start:cut])]
         start = cut + 1
     for a, b in whole:
         code[a:b] = [True] * (b - a)
-    for found in RAW.finditer(text):
-        if not code[found.start(1)]:
-            raw[found.start(1):found.end(1)] = found.group(1).replace("`", " ")
-            if found.end(1) == len(text):
-                break  # all that follows is raw text now
-    if not whole == parts == spans("".join(raw)):
-        return text
+    bare = "\n".join(" " * (len(line) - len(line.lstrip(" >"))) + line.lstrip(" >") for line in lines)
+    for marked in {text, bare}:
+        raw = list(text)
+        for found in RAW.finditer(marked):
+            if not code[found.start(1)]:
+                raw[found.start(1):found.end(1)] = text[found.start(1):found.end(1)].replace("`", " ")
+                if found.end(1) == len(text):
+                    break  # all that follows is raw text now
+        if not whole == parts == spans("".join(raw)):
+            return text
     pieces, at = [], 0
     for a, b in whole + [(len(text), 0)]:
         pieces.append(text[at:a])
@@ -364,12 +377,17 @@ def without_code(md):
     # first lines as a paragraph, whatever they look like: as unknown as HTML.
     # quotes: the columns of the last line's quote markers. Behind other markers nothing is known.
     # sure: where the text starts of the list items that are certainly still open.
-    # maybe: for each list item or footnote that may still be open, its quote markers and the
-    # first and last column where a fence in it would open a block.
+    # maybe: for the quote markers of a line, where the text starts of each list item under them
+    # that may still be open: a fence there or up to 3 columns on would open a block. And 1 for
+    # what may hold a fence in any column. count: how many of them start in each column.
     # anchored: the line follows a blank line or a dropped block, so it carries on no paragraph.
-    lines = md[md.startswith("\ufeff"):].expandtabs(4).split("\n")
-    html = {("", 0)} if md.startswith("\ufeff") else set()
-    kept, i, quotes, sure, maybe, anchored, blanks = [], 0, (), [], set(), True, 0
+    bom = md.startswith("\ufeff")
+    lines = md[bom:].split("\n")
+    # From the first line on which parsers place a tab differently, all is checked.
+    cut = next((n for n, line in enumerate(lines) if "\t" in line and TABBED.match(line)), len(lines))
+    lines, rest = [line.expandtabs(4) for line in lines[:cut]], [line.expandtabs(4) for line in lines[cut:]]
+    html = {("", 0)} if bom else set()
+    kept, i, quotes, sure, maybe, count, anchored, blanks = [], 0, (), [], {}, {}, True, 0
     while i < len(lines):
         cols, text = unquote(lines[i])
         body, col, inner = text.strip(" "), len(text) - len(text.lstrip(" ")), innermost(lines[i])
@@ -378,35 +396,43 @@ def without_code(md):
         if cols != quotes or blanks > 1:
             quotes, sure = cols, []
         left = bool(sure) and col < sure[-1]  # the line leaves a list item
+        open_here = maybe.setdefault(cols, set())
         if body:  # a line further left ends a list item, unless it carries on a paragraph in it
             sure = [start for start in sure if start <= col]
             if anchored:
-                maybe = {(marks, first, last) for marks, first, last in maybe if marks != cols or first <= col}
+                for start in [start for start in open_here if start > col]:
+                    open_here.remove(start)
+                    count[start] -= 1
         rule = RULE.match(body[::-1])
         own = ITEMS.match(body, 0, len(body) - (rule.end() if rule else 0)).group()
         starts = [col + marker.end() for marker in re.finditer(BULLET + " +", own)]
         bare = re.match(BULLET + "(?= |$)", body[len(own):])  # an empty item, or one that starts with indented code
-        maybe |= {(cols, start, start + 3) for start in starts + ([col + len(own) + bare.end() + 1] if bare else [])}
-        if "[^" in MARKERS.match(body).group():
-            maybe.add((cols, col + 1, len(md)))
+        # Behind a quote marker that is not at the front of the line, or a footnote's label,
+        # nothing is known: what they start may hold a fence in any column.
+        odd = re.search(r"[>\[]", MARKERS.match(body).group())
+        for start in starts + ([col + len(own) + bare.end() + 1] if bare else []) + ([1] if odd else []):
+            if start not in open_here:
+                open_here.add(start)
+                count[start] = count.get(start, 0) + 1
         # The markers certainly start list items if the line follows a blank line: if it starts
         # none there, it is indented code, with all that its items would hold. Or if it is where
         # a block can start and does not carry on a paragraph, which "2." would unless the line
         # leaves a list item. Not if the line may be in HTML, or is what markdown-it reads as
-        # the header row of a table.
+        # the header row of a table, or has more than 99 markers: GitHub's parser starts no list
+        # item behind that many.
         table = "|" in body and ruler("\n".join(lines[i + 1:i + 2]))
         held = col < 4 or any(col <= start + 3 for start in sure)
-        if html or table or not (anchored or held and (left or not own[:1].isdigit() or own.startswith(("1.", "1)")))):
+        if html or table or len(cols) + len(starts) > 99 or not (
+                anchored or held and (left or not own[:1].isdigit() or own.startswith(("1.", "1)")))):
             starts = []
         # No fence: one with a backtick behind it; one that is 5 or more columns behind a list
         # marker, which is indented code; and one that is 4 or more columns in and follows no
         # blank line, if no list item or footnote that may be open can hold it. That far in, a
         # fence opens a block only in one of those.
         fence = FENCE.fullmatch(text)
-        odd = fence and re.search(r"[>\[]", fence.group(1))  # behind a quote marker that is not at the front, or a footnote's label
         if fence and (fence.group(2)[0] == "`" and "`" in fence.group(3)
                       or not odd and not body[len(own):].startswith(fence.group(2))
-                      or not (odd or held or anchored or any(first <= col <= last for _, first, last in maybe))):
+                      or not (odd or held or anchored or count.get(1) or any(count.get(col - n) for n in range(4)))):
             fence = None
         if fence:
             # Certainly a block: a fence straight behind the markers of list items that certainly
@@ -427,19 +453,23 @@ def without_code(md):
                 i, anchored = end[1], False
             continue
         if inner.startswith("<"):
-            ends = [close for opening, close in HTML_ENDS if inner.startswith(opening)  # a tag name ends where the name does
-                    and (not opening[1:].isalpha() or inner[len(opening):len(opening) + 1] in ("", " ", ">"))]
+            # A tag name ends where the name does: at the end of the line, a ">" or white space,
+            # of which markdown-it knows more kinds than the space.
+            ends = [close for opening, close in HTML_ENDS if inner.startswith(opening)
+                    and (not opening[1:].isalpha() or inner[len(opening):len(opening) + 1].strip() in ("", ">"))]
             html.add(((ends + [""])[0], len(cols)))
-        # A ">" that ends an HTML block is not one of the line's quote markers.
-        html = {(close, depth) for close, depth in html if not (
-            close in (inner if close == ">" else lines[i].lower()) if close
-            else not unquote(lines[i], depth)[1].strip(" "))}
+        # A ">" that ends an HTML block is not one of the line's quote markers. A byte order
+        # mark that a parser does not skip is text on the first line, which so ends nothing.
+        if i or not bom:
+            html = {(close, depth) for close, depth in html if not (
+                close in (inner if close == ">" else lines[i].lower()) if close
+                else not unquote(lines[i], depth)[1].strip(" "))}
         kept.append(lines[i])
         sure += starts
         i, anchored = i + 1, not body
 
     out, group = [], []
-    for line in kept + [""]:
+    for line in kept + rest + [""]:
         if unquote(line)[1].strip(" "):
             group.append(line)
         else:  # a blank line always ends a paragraph

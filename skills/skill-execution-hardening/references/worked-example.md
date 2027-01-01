@@ -20,3 +20,11 @@ Built and validated while testing a real skill: the stock harness reported a bog
 "miss" showed Claude citing loop-engineering and "setting up the loop"
 immediately after a Glob: the skill was applied, not ignored, but the probe only
 counts a consult as the first tool action.
+
+## Run-to-run variance and cost (measured in this example)
+
+- The same skill's coverage denominator came back 240 / 111 / 152 across three Haiku runs: one trace
+  lies, which is why the loop re-tests on 2-3 fresh runs.
+- Haiku subagents ran ~75-110k subagent tokens each. Budget = (1 baseline + 2-3 re-tests) ×
+  iterations; with hydra re-iteration this can reach ~1M tokens for one skill. Grading and the skill
+  edits are the strong-model cost.

@@ -240,6 +240,11 @@ def main(argv=None) -> int:
                    help="required: the owner approved THIS run (it captures all "
                         "mouse movement system-wide)")
     a = p.parse_args(argv)
+    # Checked before anything is armed: a zero or negative distance can never
+    # yield a DPI, so it must not spend the owner's consent on a capture window.
+    distance = a.distance_in if a.distance_in is not None else a.distance_cm
+    if not distance > 0:
+        p.error("the slide distance must be positive")
 
     if not a.yes:
         print("  This captures EVERY mouse movement system-wide for the capture")
@@ -249,7 +254,7 @@ def main(argv=None) -> int:
         print("VERDICT: refusing to run without --yes")
         return 2
 
-    inches = a.distance_in if a.distance_in else a.distance_cm / 2.54
+    inches = a.distance_in if a.distance_in is not None else a.distance_cm / 2.54
     hwnd = make_window()
     register_raw_mouse(hwnd)
 

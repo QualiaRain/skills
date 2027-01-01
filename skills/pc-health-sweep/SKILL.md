@@ -130,7 +130,7 @@ Real. Chase these:
 `scripts/analyze-workflow.js` runs up to 25 agents (22-25 typical): six lens analysts (Sonnet), then per lens an evidence
 checker (Sonnet, verifies every quote is real) and an adversarial abnormality judge (Opus, tries to
 refute each finding), then synthesis, a completeness critic, gap fill, and a final revision.
-Findings that fail either verifier are dropped with the reason.
+Findings that fail either verifier are dropped with the reason. A finding a verifier returned no verdict for is reported only as an unconfirmed lead, never as verified.
 
 Measured on the author's machine: about **2.0M subagent tokens and about 16 minutes**. Never launch it
 silently. Ask the owner for a go and state the estimated cost (agent count, ~2M tokens, ~16 minutes)

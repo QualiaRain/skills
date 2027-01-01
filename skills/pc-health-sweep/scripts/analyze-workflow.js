@@ -94,33 +94,35 @@ const results = await pipeline(
   LENSES,
   l => agent(analystPrompt(l), { agentType: AGENT_TYPE, label: `analyze:${l.key}`, phase: 'Analyze', schema: FINDINGS, model: 'sonnet', effort: 'medium' }),
   async (res, l) => {
-    if (!res || !res.findings || !res.findings.length) return { lens: l.key, kept: [], dropped: [], coverage: res ? res.coverage : 'analyst returned nothing' }
+    if (!res || !res.findings || !res.findings.length) return { lens: l.key, kept: [], dropped: [], unverified: [], coverage: res ? res.coverage : 'analyst returned nothing' }
     const [ev, jd] = await parallel([
       () => agent(evidencePrompt(l, res.findings), { agentType: AGENT_TYPE, label: `evidence:${l.key}`, phase: 'Verify', schema: VERDICTS, model: 'sonnet', effort: 'low' }),
       () => agent(judgePrompt(l, res.findings), { agentType: AGENT_TYPE, label: `judge:${l.key}`, phase: 'Verify', schema: VERDICTS, model: 'opus', effort: 'high' }),
     ])
     const evMap = new Map(((ev && ev.verdicts) || []).map(v => [v.index, v]))
     const jdMap = new Map(((jd && jd.verdicts) || []).map(v => [v.index, v]))
-    const kept = [], dropped = []
+    const kept = [], dropped = [], unverified = []
     res.findings.forEach((f, i) => {
       const e = evMap.get(i), j = jdMap.get(i)
+      // A missing verdict is not a pass: such findings go to UNVERIFIED, never to VERIFIED.
       const evOk = e ? e.ok : true
       const jdOk = j ? j.ok : true
       const out = { ...f, lens: l.key, evidence_check: e ? e.reason : 'no evidence verdict', judge: j ? j.reason : 'no judge verdict' }
       if (j && j.severity) out.severity = j.severity
-      if (evOk && jdOk) kept.push(out); else dropped.push({ ...out, dropped_because: (!evOk ? 'evidence failed: ' + (e && e.reason) : '') + (!jdOk ? ' judge refuted: ' + (j && j.reason) : '') })
+      if (evOk && jdOk && e && j) kept.push(out); else if (evOk && jdOk) unverified.push(out); else dropped.push({ ...out, dropped_because: (!evOk ? 'evidence failed: ' + (e && e.reason) : '') + (!jdOk ? ' judge refuted: ' + (j && j.reason) : '') })
     })
-    log(`${l.key}: ${kept.length} kept, ${dropped.length} dropped`)
-    return { lens: l.key, kept, dropped, coverage: res.coverage }
+    log(`${l.key}: ${kept.length} kept, ${dropped.length} dropped, ${unverified.length} unverified`)
+    return { lens: l.key, kept, dropped, unverified, coverage: res.coverage }
   }
 )
 const lensResults = results.filter(Boolean)
 const kept = lensResults.flatMap(r => r.kept)
 const dropped = lensResults.flatMap(r => r.dropped)
-log(`verified findings: ${kept.length}; dropped: ${dropped.length}`)
+const unverified = lensResults.flatMap(r => r.unverified)
+log(`verified findings: ${kept.length}; unverified: ${unverified.length}; dropped: ${dropped.length}`)
 
 phase('Synthesize')
-const synthPrompt = `${RULES}\n\n${CONTEXT}\n\nYou are writing the FINAL health report for the owner's machine. Inputs: (1) VERIFIED findings (each survived an evidence check and an adversarial judge), (2) DROPPED findings with the reason (do not resurrect them unless you re-verify against the files yourself and say so), (3) the raw sweep files (exact paths below) which you may re-read to resolve conflicts or fill detail.\n\nFiles:\n${FILELIST}\n\nVERIFIED:\n${JSON.stringify(kept, null, 1)}\n\nDROPPED:\n${JSON.stringify(dropped.map(d => ({ title: d.title, lens: d.lens, dropped_because: d.dropped_because })), null, 1)}\n\nWrite the report in Markdown, plain English, for a technically capable owner who reads short text. Structure exactly:\n# What is wrong (one paragraph, the single most important conclusion first)\n# Ranked issues (each: one-line title with severity; 2-4 sentences: what the evidence shows (quote + file), what it means, the cheapest confirming check, the fix or next step; note explicitly if it requires elevation, a reboot, a purchase, or the owner's hands)\n# The owner's reported symptoms, addressed directly, with the best-supported explanation for each and what would settle it\n# What is fine (short bullet list of checked areas with no problem, so the owner knows what NOT to worry about)\n# Noise you can ignore (benign event clusters, one line each)\n# Suggested order of operations (numbered, highest leverage first, each with expected time)\nBe concrete, cite files for every non-obvious claim, keep the whole report under ~900 words, no em dashes.`
+const synthPrompt = `${RULES}\n\n${CONTEXT}\n\nYou are writing the FINAL health report for the owner's machine. Inputs: (1) VERIFIED findings (each survived an evidence check and an adversarial judge), (2) UNVERIFIED findings (a verifier returned no verdict for them: report them only as unconfirmed leads, never as established issues), (3) DROPPED findings with the reason (do not resurrect them unless you re-verify against the files yourself and say so), (4) the raw sweep files (exact paths below) which you may re-read to resolve conflicts or fill detail.\n\nFiles:\n${FILELIST}\n\nVERIFIED:\n${JSON.stringify(kept, null, 1)}\n\nUNVERIFIED:\n${JSON.stringify(unverified, null, 1)}\n\nDROPPED:\n${JSON.stringify(dropped.map(d => ({ title: d.title, lens: d.lens, dropped_because: d.dropped_because })), null, 1)}\n\nWrite the report in Markdown, plain English, for a technically capable owner who reads short text. Structure exactly:\n# What is wrong (one paragraph, the single most important conclusion first)\n# Ranked issues (each: one-line title with severity; 2-4 sentences: what the evidence shows (quote + file), what it means, the cheapest confirming check, the fix or next step; note explicitly if it requires elevation, a reboot, a purchase, or the owner's hands)\n# The owner's reported symptoms, addressed directly, with the best-supported explanation for each and what would settle it\n# Unconfirmed leads (UNVERIFIED findings only, one line each, labelled unconfirmed with the cheapest check that would confirm it; omit the section if there are none)\n# What is fine (short bullet list of checked areas with no problem, so the owner knows what NOT to worry about)\n# Noise you can ignore (benign event clusters, one line each)\n# Suggested order of operations (numbered, highest leverage first, each with expected time)\nBe concrete, cite files for every non-obvious claim, keep the whole report under ~900 words, no em dashes.`
 const report = await agent(synthPrompt, { agentType: AGENT_TYPE, label: 'synthesize', phase: 'Synthesize', effort: 'high' })
 
 phase('Critique')
@@ -134,6 +136,6 @@ if (critic && critic.gaps && critic.gaps.length) {
     .then(a => ({ question: g.question, answer: a }))))).filter(Boolean)
 }
 
-const finalReport = await agent(`${RULES}\n\n${CONTEXT}\n\nRevise the draft report below using the critic's verdict and the gap answers. Keep the same section structure and length limit (~900 words), fix anything contradicted, add what is missing, keep every claim tied to a file quote, no em dashes. Output ONLY the final Markdown report.\n\nFiles (re-read if needed):\n${FILELIST}\n\nDRAFT:\n${report}\n\nCRITIC VERDICT:\n${critic ? critic.verdict : 'none'}\n\nGAP ANSWERS:\n${JSON.stringify(addenda, null, 1)}`, { agentType: AGENT_TYPE, label: 'final', phase: 'Critique', effort: 'high' })
+const finalReport = await agent(`${RULES}\n\n${CONTEXT}\n\nRevise the draft report below using the critic's verdict and the gap answers. Keep the same section structure and length limit (~900 words), keep unconfirmed leads out of Ranked issues unless a gap answer confirmed them, fix anything contradicted, add what is missing, keep every claim tied to a file quote, no em dashes. Output ONLY the final Markdown report.\n\nFiles (re-read if needed):\n${FILELIST}\n\nDRAFT:\n${report}\n\nCRITIC VERDICT:\n${critic ? critic.verdict : 'none'}\n\nGAP ANSWERS:\n${JSON.stringify(addenda, null, 1)}`, { agentType: AGENT_TYPE, label: 'final', phase: 'Critique', effort: 'high' })
 
-return { report: finalReport, draft: report, critic, addenda, kept_count: kept.length, dropped_count: dropped.length, dropped: dropped.map(d => ({ title: d.title, lens: d.lens, dropped_because: d.dropped_because })), coverage: lensResults.map(r => ({ lens: r.lens, coverage: r.coverage })) }
+return { report: finalReport, draft: report, critic, addenda, kept_count: kept.length, dropped_count: dropped.length, unverified_count: unverified.length, dropped: dropped.map(d => ({ title: d.title, lens: d.lens, dropped_because: d.dropped_because })), coverage: lensResults.map(r => ({ lens: r.lens, coverage: r.coverage })) }

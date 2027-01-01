@@ -384,9 +384,10 @@ def without_blocks(md, strict=False):
     With `strict`, the doubt goes the other way, for a caller that must not take code for text:
     what may be code, raw HTML or the header row of a table is dropped as well. Each line of `md`
     then gives one line, empty if it is dropped, up to the first one from which nothing is sure."""
-    # html: for each HTML block that the lines may be in, what ends it ("" for a blank line) and
-    # how deep in quotes it started. A parser that does not skip a byte order mark reads the
-    # first lines as a paragraph, whatever they look like: as unknown as HTML.
+    # html: for each HTML block that the lines may be in, what ends it ("" for a blank line),
+    # how deep in quotes it started and, if a list item holds it, a column that is not to the
+    # right of where the item's text starts. A parser that does not skip a byte order mark reads
+    # the first lines as a paragraph, whatever they look like: as unknown as HTML.
     # quotes: the columns of the last line's quote markers. Behind other markers nothing is known.
     # sure: where the text starts of the list items that are certainly still open.
     # maybe: for the quote markers of a line, where the text starts of each list item under them
@@ -398,7 +399,7 @@ def without_blocks(md, strict=False):
     # From the first line on which parsers place a tab differently, all is checked.
     cut = next((n for n, line in enumerate(lines) if "\t" in line and TABBED.match(line)), len(lines))
     lines, rest = [line.expandtabs(4) for line in lines[:cut]], [line.expandtabs(4) for line in lines[cut:]]
-    html = {("", 0)} if bom else set()
+    html = {("", 0, 0)} if bom else set()
     kept, i, quotes, sure, maybe, count, anchored, blanks = [], 0, (), [], {}, {}, True, 0
     while i < len(lines):
         cols, text = unquote(lines[i])
@@ -408,6 +409,10 @@ def without_blocks(md, strict=False):
         if cols != quotes or blanks > 1:
             quotes, sure = cols, []
         left = bool(sure) and col < sure[-1]  # the line leaves a list item
+        # With `strict`, an HTML block is known to end with its quote, and with its list item.
+        if strict and body:
+            html = {(close, depth, edge) for close, depth, edge in html if len(cols) > depth
+                    or (col >= edge if len(cols) == depth else text.lstrip(" ").startswith(">"))}
         open_here = maybe.setdefault(cols, set())
         if body:  # a line further left ends a list item, unless it carries on a paragraph in it
             sure = [start for start in sure if start <= col]
@@ -455,7 +460,16 @@ def without_blocks(md, strict=False):
             # certainly holds or that follows a blank line, where it is indented code if none does.
             end = None
             if not (html or table or odd) and (starts if own else held or anchored):
-                end = fenced_block(lines, i, cols, len(fence.group(1)), fence.group(2), bool(own))
+                width, inside = len(fence.group(1)), bool(own)
+                # With `strict`, more is known of where the block ends: at a fence if no list
+                # item that may be open holds it, and with its list item at the latest if the
+                # innermost one that may hold it is certainly open.
+                holders = [start for start in open_here if start <= col]
+                if strict and not own and not holders and col < 4:
+                    width = 0
+                elif strict and not own and holders and max(holders) in sure and 1 not in open_here and col <= max(holders) + 3:
+                    width, inside = max(holders), True
+                end = fenced_block(lines, i, cols, width, fence.group(2), inside)
             if not end:
                 kept += [] if strict else lines[i:]
                 break
@@ -472,14 +486,17 @@ def without_blocks(md, strict=False):
             # of which markdown-it knows more kinds than the space.
             ends = [close for opening, close in HTML_ENDS if inner.startswith(opening)
                     and (not opening[1:].isalpha() or inner[len(opening):len(opening) + 1].strip() in ("", ">"))]
-            # With `strict`, the line must be one that can start an HTML block at all.
-            if ends or not strict or HTML_START.match(inner):
-                html.add(((ends + [""])[0], len(cols)))
+            # With `strict`, the line must be one that can start an HTML block at all: "<!" takes
+            # a letter. Behind list markers, in a list item that is certainly open and 4 or more
+            # columns in, a block is in a list item if it is one.
+            if not strict or HTML_START.match(inner) or ends and (ends != [">"] or inner[2:3].isalpha()):
+                edge = col + len(own) if own and body[len(own):].startswith("<") else 2 * (col > 3 or bool(sure))
+                html.add(((ends + [""])[0], len(cols), edge))
         raw = strict and (html or table)  # it may be in an HTML block, or the header row of a table
         # A ">" that ends an HTML block is not one of the line's quote markers. A byte order
         # mark that a parser does not skip is text on the first line, which so ends nothing.
         if i or not bom:
-            html = {(close, depth) for close, depth in html if not (
+            html = {(close, depth, edge) for close, depth, edge in html if not (
                 close in (inner if close == ">" else lines[i].lower()) if close
                 else not unquote(lines[i], depth)[1].strip(" "))}
         kept.append("" if raw else lines[i])

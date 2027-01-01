@@ -344,15 +344,21 @@ class InputFormsTest(unittest.TestCase):
         for body, line, lost, also in (
                 ("```\n## Feedback\n```\n", 6, 0, ""),                             # a code block for every reader
                 ("```\n## Feedback\n", 6, 0, ""),                                  # nothing closes the block
-                ("  ```\n## Feedback\n```\n", 6, 5, ""),                           # the fence is indented, the line under it is not
-                ("1. step\n   ```\n   code\n```\n\n## Feedback\n", 10, 6, ""),     # the list item ends the block, so "```" opens one
-                ("```\ncode\n```\n\n  ```\n## Feedback\n```\n", 10, 9, ""),        # the same below a block that is dropped
-                ("> ```\n> code\n  ```\n## Feedback\n```\n", 8, 7, ""),            # and below one that ends with its quote
+                ("  ```\n## Feedback\n```\n", 6, 0, ""),                           # the fence is indented, its end is not
+                ("1. step\n   ```\n   code\n```\n\n## Feedback\n", 10, 0, ""),     # the list item ends the block, so "```" opens one
+                ("10. a\n    ```\n    code\n  ```\n## Feedback\n", 9, 0, ""),      # so does a fence left of the item's text
                 ("<div>\n## Feedback\n</div>\n", 6, 0, ""), ("<!--\n## Feedback\n-->\n", 6, 0, ""),
+                ("  <div>\n## Feedback\n", 6, 0, ""),                              # indented, but in no list item
+                ("<div>\n## Feedback\n  ```\nw\n", 6, 0, ""),                      # the fence that can't be placed comes later
                 ("<div class=a>text\n## Feedback\n", 6, 0, ""), ("</details>\n## Feedback\n", 6, 0, ""),  # tags that start HTML
                 ('<img src="a.png" alt="<b>">\n## Feedback\n', 6, 0, ""),        # any tag that has the line to itself does
                 ("<source src=a>b\n## Feedback\n", 6, 0, ""), ("<search>b\n## Feedback\n", 6, 0, ""),  # for one parser each
-                ("<div>\n## Feedback\n  ```\nw\n", 6, 0, ""),                      # the fence that can't be placed comes later
+                ("<search>b\n```\n## Feedback\n```\n", 7, 6, ""),                  # so the fence may be one or not
+                ("```\ncode\n```\n\n<search>b\n```\n## Feedback\n```\n", 11, 10, ""),  # the same below a block that is dropped
+                ("> ```\n> code\n<search>b\n```\n## Feedback\n```\n", 9, 8, ""),   # and below one that ends with its quote
+                ("- a\n# h\n  ```\n## Feedback\n```\n", 8, 7, ""),                 # the list item may hold the fence: it does not
+                ("w\n\n    ```\n```\n## Feedback\n", 9, 7, ""),                     # indented code: the second fence is the first
+                ("<!DOCTYPE html\n## Feedback\n", 6, 0, ""),                       # a declaration ends at a ">"
                 ("<hr>\n## Feedback\n\n```\n## Feedback\n```\n", 9, 0, "6"),       # two samples, and the first may be the heading
                 ("```\n## Feedback\n```\n```\n## Feedback\n```\n<div>\n## Feedback\n", 12, 0, "6, 9"),
                 ("## Feedback | x\n---|---\n", 5, 0, ""),                          # the header row of a table, for markdown-it
@@ -365,16 +371,23 @@ class InputFormsTest(unittest.TestCase):
                 want += f" (from line {lost} on the linter cannot tell: look there for " if lost else "\n"
                 self.assertIn(want, self.verdict(feedback=False, body=body))
         # The lines are counted from the top of the file, whatever the length of the frontmatter.
-        out = self.verdict(self.NAME + "description: >-\n  Watch\n  it.", feedback=False, body="  ```\n## Feedback\n```\n")
-        self.assertIn('SKILL.md:8: no "Feedback" heading', out)
-        self.assertIn("(from line 7 on the linter cannot tell", out)
+        out = self.verdict(self.NAME + "description: >-\n  Watch\n  it.", feedback=False, body="<search>b\n```\n## Feedback\n```\n")
+        self.assertIn('SKILL.md:9: no "Feedback" heading', out)
+        self.assertIn("(from line 8 on the linter cannot tell", out)
         for body in ("```\ncode\n```\n\n## Feedback\n", "- step\n\n  ```\n  code\n  ```\n\n## Feedback\n",
                      "> ```\n> code\n## Feedback\n",                                # the quote ends, and the block with it
+                     "- a\n  ```\n  code\nb\n\n## Feedback\n",                      # so does the list item
+                     "* a\n\n    ```bash\n    npm i\n   ```\n\n## Feedback\n",       # a fence that is left of the first, but in the item
+                     "  ```\ncode\n```\n\n## Feedback\n",                           # the fence is indented, its end is not
                      "x\n    ```\n## Feedback\n```\n",                              # no fence: it carries on the paragraph
                      "<div>\n</div>\n\n## Feedback\n", "<pre>x</pre>\n## Feedback\n", "| a | b |\n|---|---|\n## Feedback\n",
                      "<https://example.com>\n## Feedback\n", '<a id="feedback"></a>\n## Feedback\n',  # no HTML block starts so
                      "<kbd>Ctrl</kbd> + C\n## Feedback\n", '<a id="x"></a>\n```\ncode\n```\n## Feedback\n',
                      "<progress value=1></progress> done\n## Feedback\n",           # "p" is not the tag's whole name
+                     "<! x\n## Feedback\n",                                         # no declaration without a letter
+                     "> <div>\n## Feedback\n", "> <!--\n## Feedback\n",             # HTML ends with its quote,
+                     "- <div>\n## Feedback\n", "- a\n  <div>\n## Feedback\n",       # and with its list item
+                     "- a\nb\n    <div>\n## Feedback\n",                           # 4 columns in, it is in one or is no HTML
                      "- - - - - - - - - x\n\n## Feedback\n", "> - - - - - - - - - - x\n\n## Feedback\n"):  # 9 lists; 10 in a quote
             with self.subTest(body=body):
                 self.assertEqual(self.verdict(feedback=False, body=body), "OK: 1 skills valid.\n")

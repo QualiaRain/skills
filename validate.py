@@ -133,6 +133,12 @@ BLOCK_TAGS = ("address|article|aside|base|basefont|blockquote|body|caption|cente
               "|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|source|summary|table|tbody|td|tfoot|th"
               "|thead|title|tr|track|ul")
 HTML_START = re.compile(r"""</?(?:(?:%s)(?=\s|/?>|$)|[a-z][a-z0-9-]*(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>\s*$)""" % BLOCK_TAGS)
+# What starts an HTML block for every parser, where one can start: the letters of a tag name are
+# ASCII, so a Kelvin sign is no "k". And the end tags of the four raw-text tags: any of them
+# ends a block that starts with any of those tags.
+HTML_SURE = re.compile(r"<!--|<\?|<(?:pre|script|style|textarea)(?=[ >]|$)|</?(?:%s)(?=[ >]|/>|$)"
+                       % BLOCK_TAGS.replace("|search", "").replace("|source", ""), re.I | re.A)
+RAW_TEXT = ("</pre>", "</script>", "</style>", "</textarea>")
 # Where a paragraph may hold raw text, in which a backtick is not one. HTML: a comment, an
 # instruction, CDATA (in any case) or, from any "<" with text straight behind it, a tag, in which
 # a quoted value may hold a ">". A link's target and title, from any "](". A link's label, from
@@ -283,6 +289,16 @@ def ruler(line):
     return "-" in line and not line.strip("-|: >\x0b\x0c")
 
 
+def html_over(entry, line, strict):
+    """Say whether a line ends the HTML block that it may be in. With `strict`, a block that
+    starts with a raw-text tag ends at the end tag of any of them, as it does for every parser."""
+    close, depth = entry[:2]
+    if not close:
+        return not unquote(line, depth)[1].strip(" ")
+    low = innermost(line) if close == ">" else line.lower()
+    return close in low or strict and close in RAW_TEXT and any(end in low for end in RAW_TEXT)
+
+
 def fenced_block(lines, i, quotes, width, fence, in_item):
     """Find the end of the fenced code block that line i opens, in the quotes whose markers are in
     the columns `quotes`. Its fence is `width` columns in behind them, straight behind a list
@@ -394,14 +410,23 @@ def without_blocks(md, strict=False):
     # that may still be open: a fence there or up to 3 columns on would open a block. And 1 for
     # what may hold a fence in any column. count: how many of them start in each column.
     # anchored: the line follows a blank line or a dropped block, so it carries on no paragraph.
+    # solid: with `strict`, what ends the HTML block that every parser has the line in: text that
+    # the line holds, or a blank line if there is none. No line in it starts a block of its own.
     bom = md.startswith("\ufeff")
     lines = md[bom:].split("\n")
     # From the first line on which parsers place a tab differently, all is checked.
     cut = next((n for n, line in enumerate(lines) if "\t" in line and TABBED.match(line)), len(lines))
     lines, rest = [line.expandtabs(4) for line in lines[:cut]], [line.expandtabs(4) for line in lines[cut:]]
     html = {("", 0, 0)} if bom else set()
-    kept, i, quotes, sure, maybe, count, anchored, blanks = [], 0, (), [], {}, {}, True, 0
+    kept, i, quotes, sure, maybe, count, anchored, blanks, solid = [], 0, (), [], {}, {}, True, 0, None
     while i < len(lines):
+        if solid is not None:
+            if any(end in lines[i].lower() for end in solid) if solid else not lines[i].strip(" "):
+                solid = None
+            html = {entry for entry in html if not html_over(entry, lines[i], strict)}
+            kept.append("")
+            i, anchored = i + 1, True
+            continue
         cols, text = unquote(lines[i])
         body, col, inner = text.strip(" "), len(text) - len(text.lstrip(" ")), innermost(lines[i])
         blanks = 0 if body else blanks + 1
@@ -481,6 +506,7 @@ def without_blocks(md, strict=False):
                 kept += [""] * (end[1] - i) if strict else lines[i:end[1]]
                 i, anchored = end[1], False
             continue
+        lasting = None
         if inner.startswith("<"):
             # A tag name ends where the name does: at the end of the line, a ">" or white space,
             # of which markdown-it knows more kinds than the space.
@@ -491,14 +517,20 @@ def without_blocks(md, strict=False):
             # columns in, a block is in a list item if it is one.
             if not strict or HTML_START.match(inner) or ends and (ends != [">"] or inner[2:3].isalpha()):
                 edge = col + len(own) if own and body[len(own):].startswith("<") else 2 * (col > 3 or bool(sure))
+                # At the top, where the lines are in no other HTML block and no list item, every
+                # parser starts a block at a tag it knows, and ends it at nothing but its end.
+                if (strict and not html and not cols and col < 4 and not table and HTML_SURE.match(body)
+                        and not any(start <= col for start in open_here)):
+                    first = (ends + [""])[0]
+                    lasting = RAW_TEXT if first in RAW_TEXT else (first,) if first else ()
                 html.add(((ends + [""])[0], len(cols), edge))
         raw = strict and (html or table)  # it may be in an HTML block, or the header row of a table
         # A ">" that ends an HTML block is not one of the line's quote markers. A byte order
         # mark that a parser does not skip is text on the first line, which so ends nothing.
         if i or not bom:
-            html = {(close, depth, edge) for close, depth, edge in html if not (
-                close in (inner if close == ">" else lines[i].lower()) if close
-                else not unquote(lines[i], depth)[1].strip(" "))}
+            html = {entry for entry in html if not html_over(entry, lines[i], strict)}
+        if lasting is not None and html:
+            solid = lasting
         kept.append("" if raw else lines[i])
         sure += starts
         i, anchored = i + 1, not body

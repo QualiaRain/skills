@@ -349,7 +349,19 @@ class InputFormsTest(unittest.TestCase):
                 ("10. a\n    ```\n    code\n  ```\n## Feedback\n", 9, 0, ""),      # so does a fence left of the item's text
                 ("<div>\n## Feedback\n</div>\n", 6, 0, ""), ("<!--\n## Feedback\n-->\n", 6, 0, ""),
                 ("  <div>\n## Feedback\n", 6, 0, ""),                              # indented, but in no list item
-                ("<div>\n## Feedback\n  ```\nw\n", 6, 0, ""),                      # the fence that can't be placed comes later
+                ("<search>b\n## Feedback\n```\nw\n", 6, 0, ""),                    # the fence that can't be placed comes later
+                ("<div>\n```\n## Feedback\n```\n", 7, 0, ""),                      # in an HTML block a fence is none
+                ("<pre>\n</style>\n<div>\n</pre>\n## Feedback\n", 9, 0, ""),       # it ends at the first end tag, and <div> starts one
+                ("w\n<br>\n<pre>\n\n## Feedback\n", 9, 0, ""),                     # <br> may start a block or not: <pre> does in either case
+                ("> <!--\n<pre>\n-->\n## Feedback\n", 8, 0, ""),                    # the comment ended with its quote: <pre> starts a block
+                ("- a\n  <!--\n<pre>\n-->\n## Feedback\n", 9, 0, ""),              # and with its list item,
+                ("1. <details\n<pre>\n\n## Feedback\n", 8, 0, ""),                  # behind a list marker too
+                ("    <!--\n<pre>\n-->\n## Feedback\n", 8, 0, ""),                  # 4 columns in, a comment is code
+                ("<div> | x\n---|---\n<pre>\n\n## Feedback\n", 9, 0, ""),          # <div> is in a table for markdown-it
+                ("<search>b\n<pre>\n\n## Feedback\n", 8, 0, ""), ("<source src=a>b\n<pre>\n\n## Feedback\n", 8, 0, ""),
+                ("<search>b\n<!--\n\n<div>\n-->\n## Feedback\n", 10, 0, ""),      # HTML for one parser: the other starts a block in it
+                ("<pre\xa0\n<div>\n</pre>\n## Feedback\n", 8, 0, ""),              # so with a tag name that only one of them ends there
+                ("<lin\u212a>\n```\n\n## Feedback\n", 8, 6, ""),                   # a Kelvin sign is no "k": that is no <link> tag
                 ("<div class=a>text\n## Feedback\n", 6, 0, ""), ("</details>\n## Feedback\n", 6, 0, ""),  # tags that start HTML
                 ('<img src="a.png" alt="<b>">\n## Feedback\n', 6, 0, ""),        # any tag that has the line to itself does
                 ("<source src=a>b\n## Feedback\n", 6, 0, ""), ("<search>b\n## Feedback\n", 6, 0, ""),  # for one parser each
@@ -385,6 +397,10 @@ class InputFormsTest(unittest.TestCase):
                      "<kbd>Ctrl</kbd> + C\n## Feedback\n", '<a id="x"></a>\n```\ncode\n```\n## Feedback\n',
                      "<progress value=1></progress> done\n## Feedback\n",           # "p" is not the tag's whole name
                      "<! x\n## Feedback\n",                                         # no declaration without a letter
+                     "<!--\n<pre>\n-->\n## Feedback\n", "<pre>\n<div>\n</pre>\n## Feedback\n",  # a tag in an HTML block starts none
+                     "<details>\n<summary>x</summary>\n```\ncode\n```\n</details>\n\n## Feedback\n",  # nor does a fence
+                     "<pre>\n</style>\n## Feedback\n",                             # a raw-text block ends at any of the four end tags
+                     "<DIV>\n<Pre>\n\n## Feedback\n",                               # in capitals too
                      "> <div>\n## Feedback\n", "> <!--\n## Feedback\n",             # HTML ends with its quote,
                      "- <div>\n## Feedback\n", "- a\n  <div>\n## Feedback\n",       # and with its list item
                      "- a\nb\n    <div>\n## Feedback\n",                           # 4 columns in, it is in one or is no HTML

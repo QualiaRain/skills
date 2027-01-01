@@ -22,72 +22,81 @@
 param([string]$OutDir, [string[]]$Sections, [string[]]$RedactDirs, [string]$RedactConfig)
 $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
-if (-not $OutDir) { $OutDir = Join-Path $env:TEMP ('pc-health-' + (Get-Date -Format 'yyyyMMdd-HHmmss')) }
-New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 
 # ---------------- redaction ----------------
-if (-not $RedactConfig) { $RedactConfig = Join-Path $HOME '.claude\hooks\private_paths.json' }
-$cfg = $null
-if (Test-Path -LiteralPath $RedactConfig) {
-    # FAIL CLOSED: a config that exists but cannot be read means redaction was wanted and cannot be applied.
-    try { $cfg = Get-Content -LiteralPath $RedactConfig -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop }
-    catch { throw "Redaction config '$RedactConfig' exists but could not be parsed - refusing to run a sweep without the redaction you configured." }
-    Write-Host "Redaction: built-in (profile path, user, host, domain) + $RedactConfig"
-} else {
-    Write-Host "Redaction: built-in only (profile path, user, host, domain). Add private folders with -RedactDirs or a config file at $RedactConfig."
-}
-$fencedDirs = @()
-if ($cfg -and $cfg.fenced_dirs) { $fencedDirs += @($cfg.fenced_dirs) }
-if ($RedactDirs) { $fencedDirs += $RedactDirs }
-$fencedDirs = @($fencedDirs | Where-Object { $_ } | ForEach-Object { ($_ -replace '^~', ($HOME -replace '\\', '/')) -replace '\\', '/' } | Sort-Object -Unique)
-$fencedDrives = @()
-if ($cfg -and $cfg.fenced_drives) { $fencedDrives += @($cfg.fenced_drives) }
-
-$patterns = New-Object System.Collections.Generic.List[string]
-foreach ($d in $fencedDirs) {
-    $parts = @($d -split '/' | Where-Object { $_ })
-    $esc = ($parts | ForEach-Object { [regex]::Escape($_) }) -join '[\\/]+'
-    $patterns.Add('(?i)' + $esc + '[^\s"''<>|]*')
-}
-# Built-in layer: applied after the fenced paths (which may sit under the profile), longest value first.
-$builtin = New-Object System.Collections.Generic.List[object]
-if ($env:USERPROFILE) {
-    $up = @(($env:USERPROFILE -replace '\\', '/') -split '/' | Where-Object { $_ })
-    # Parenthesize each pattern: in PowerShell ',' binds tighter than '+', so @('a' + 'b', 'c')
-    # is ONE string ('a' + ('b','c')), not a pattern/replacement pair, and redaction silently fails.
-    $builtin.Add(@(('(?i)' + (($up | ForEach-Object { [regex]::Escape($_) }) -join '[\\/]+')), '%USERPROFILE%'))
-}
-# Longest first: a host named after its user (JOHN-DESKTOP) must become [HOST], not [USER]-DESKTOP.
-$namePairs = @(@($env:USERNAME, '[USER]'), @($env:COMPUTERNAME, '[HOST]'), @($env:USERDOMAIN, '[DOMAIN]')) |
-    Sort-Object -Property @{ Expression = { if ($_[0]) { $_[0].Length } else { 0 } }; Descending = $true }
-foreach ($pair in $namePairs) {
-    # Bare names only when 3+ characters, so a two-letter user name does not shred ordinary words.
-    if ($pair[0] -and $pair[0].Length -ge 3) {
-        $builtin.Add(@(('(?i)(?<![A-Za-z0-9])' + [regex]::Escape($pair[0]) + '(?![A-Za-z0-9])'), $pair[1]))
+# The redaction logic lives in functions, above the dot-source guard below, so the Pester tests in
+# tests/powershell can exercise it with made-up names without running a sweep.
+function Read-RedactionConfig([string]$Path) {
+    $cfg = $null
+    if (Test-Path -LiteralPath $Path) {
+        # FAIL CLOSED: a config that exists but cannot be read means redaction was wanted and cannot be applied.
+        try { $cfg = Get-Content -LiteralPath $Path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop }
+        catch { throw "Redaction config '$Path' exists but could not be parsed - refusing to run a sweep without the redaction you configured." }
+        Write-Host "Redaction: built-in (profile path, user, host, domain) + $Path"
+    } else {
+        Write-Host "Redaction: built-in only (profile path, user, host, domain). Add private folders with -RedactDirs or a config file at $Path."
     }
+    return $cfg
 }
-$excludedLetters = @()
-foreach ($drv in $fencedDrives) {
-    $letter = ([string]$drv).Trim().TrimEnd(':', '\', '/').ToUpper()
-    if ($letter -notmatch '^[A-Z]$') { throw "Redaction config: fenced_drives entry '$drv' is not a drive letter such as 'X:' - refusing to run." }
-    # Normalise to 'X:' so a bare 'X' cannot turn into a pattern that redacts every standalone letter X.
-    $drv = $letter + ':'
-    $excludedLetters += $letter
-    $patterns.Add('(?i)\b' + [regex]::Escape($drv) + '[\\/][^\s"''<>|]*')
-    $patterns.Add('(?i)(?<![A-Za-z0-9])' + [regex]::Escape($drv) + '(?![A-Za-z0-9])')
+function New-RedactionRules {
+    param($Config, [string[]]$RedactDirs, [string]$HomeDir = $HOME, [string]$UserProfile = $env:USERPROFILE,
+        [string]$UserName = $env:USERNAME, [string]$ComputerName = $env:COMPUTERNAME, [string]$UserDomain = $env:USERDOMAIN)
+    $cfg = $Config
+    $fencedDirs = @()
+    if ($cfg -and $cfg.fenced_dirs) { $fencedDirs += @($cfg.fenced_dirs) }
+    if ($RedactDirs) { $fencedDirs += $RedactDirs }
+    $fencedDirs = @($fencedDirs | Where-Object { $_ } | ForEach-Object { ($_ -replace '^~', ($HomeDir -replace '\\', '/')) -replace '\\', '/' } | Sort-Object -Unique)
+    $fencedDrives = @()
+    if ($cfg -and $cfg.fenced_drives) { $fencedDrives += @($cfg.fenced_drives) }
+
+    $patterns = New-Object System.Collections.Generic.List[string]
+    foreach ($d in $fencedDirs) {
+        $parts = @($d -split '/' | Where-Object { $_ })
+        $esc = ($parts | ForEach-Object { [regex]::Escape($_) }) -join '[\\/]+'
+        $patterns.Add('(?i)' + $esc + '[^\s"''<>|]*')
+    }
+    # Built-in layer: applied after the fenced paths (which may sit under the profile), longest value first.
+    $builtin = New-Object System.Collections.Generic.List[object]
+    if ($UserProfile) {
+        $up = @(($UserProfile -replace '\\', '/') -split '/' | Where-Object { $_ })
+        # Parenthesize each pattern: in PowerShell ',' binds tighter than '+', so @('a' + 'b', 'c')
+        # is ONE string ('a' + ('b','c')), not a pattern/replacement pair, and redaction silently fails.
+        $builtin.Add(@(('(?i)' + (($up | ForEach-Object { [regex]::Escape($_) }) -join '[\\/]+')), '%USERPROFILE%'))
+    }
+    # Longest first: a host named after its user (JOHN-DESKTOP) must become [HOST], not [USER]-DESKTOP.
+    $namePairs = @(@($UserName, '[USER]'), @($ComputerName, '[HOST]'), @($UserDomain, '[DOMAIN]')) |
+        Sort-Object -Property @{ Expression = { if ($_[0]) { $_[0].Length } else { 0 } }; Descending = $true }
+    foreach ($pair in $namePairs) {
+        # Bare names only when 3+ characters, so a two-letter user name does not shred ordinary words.
+        if ($pair[0] -and $pair[0].Length -ge 3) {
+            $builtin.Add(@(('(?i)(?<![A-Za-z0-9])' + [regex]::Escape($pair[0]) + '(?![A-Za-z0-9])'), $pair[1]))
+        }
+    }
+    $excludedLetters = @()
+    foreach ($drv in $fencedDrives) {
+        $letter = ([string]$drv).Trim().TrimEnd(':', '\', '/').ToUpper()
+        if ($letter -notmatch '^[A-Z]$') { throw "Redaction config: fenced_drives entry '$drv' is not a drive letter such as 'X:' - refusing to run." }
+        # Normalise to 'X:' so a bare 'X' cannot turn into a pattern that redacts every standalone letter X.
+        $drv = $letter + ':'
+        $excludedLetters += $letter
+        $patterns.Add('(?i)\b' + [regex]::Escape($drv) + '[\\/][^\s"''<>|]*')
+        $patterns.Add('(?i)(?<![A-Za-z0-9])' + [regex]::Escape($drv) + '(?![A-Za-z0-9])')
+    }
+    # Bare folder names are DERIVED from the same config, never hard-coded here: a second copy of the
+    # fenced list living in a script is exactly the drift this redaction exists to prevent.
+    $leafNames = @()
+    foreach ($d in $fencedDirs) { $leaf = @($d -split '[\\/]+' | Where-Object { $_ }) | Select-Object -Last 1; if ($leaf -and $leaf.Length -ge 4) { $leafNames += $leaf } }
+    $leafNames = @($leafNames | Sort-Object -Unique)
+    return @{ Patterns = $patterns; Builtin = $builtin; LeafNames = $leafNames; ExcludedLetters = $excludedLetters }
 }
-# Bare folder names are DERIVED from the same config, never hard-coded here: a second copy of the
-# fenced list living in a script is exactly the drift this redaction exists to prevent.
-$leafNames = @()
-foreach ($d in $fencedDirs) { $leaf = @($d -split '[\\/]+' | Where-Object { $_ }) | Select-Object -Last 1; if ($leaf -and $leaf.Length -ge 4) { $leafNames += $leaf } }
-$leafNames = @($leafNames | Sort-Object -Unique)
-function Redact([string]$text) {
+# $Rules defaults to the script-level $redaction built in the main body below.
+function Redact([string]$text, [hashtable]$Rules = $redaction) {
     if ([string]::IsNullOrEmpty($text)) { return $text }
-    foreach ($p in $patterns) { $text = [regex]::Replace($text, $p, '[FENCED]') }
+    foreach ($p in $Rules.Patterns) { $text = [regex]::Replace($text, $p, '[FENCED]') }
     # Leaf names match only in path context (after a slash; before a slash, whitespace, quote or end).
     # A bare substring match over-redacts ordinary words that equal a fenced folder name (e.g. a Private_MB column).
-    foreach ($n in $leafNames) { $text = [regex]::Replace($text, '(?i)[\\/]' + [regex]::Escape($n) + '(?=[\\/\s"''<>|]|$)', '\[FENCED-NAME]') }
-    foreach ($b in $builtin) { $text = [regex]::Replace($text, $b[0], $b[1]) }
+    foreach ($n in $Rules.LeafNames) { $text = [regex]::Replace($text, '(?i)[\\/]' + [regex]::Escape($n) + '(?=[\\/\s"''<>|]|$)', '\[FENCED-NAME]') }
+    foreach ($b in $Rules.Builtin) { $text = [regex]::Replace($text, $b[0], $b[1]) }
     return $text
 }
 function Trunc([string]$s, [int]$n) {
@@ -96,7 +105,6 @@ function Trunc([string]$s, [int]$n) {
     if ($s.Length -gt $n) { return $s.Substring(0, $n) + '...' } else { return $s }
 }
 
-$script:index = New-Object System.Collections.Generic.List[string]
 function Section([string]$name, [scriptblock]$body) {
     if ($Sections -and ($name -notin $Sections)) { return }
     $file = Join-Path $OutDir ($name + '.txt')
@@ -109,6 +117,18 @@ function Section([string]$name, [scriptblock]$body) {
     $lines = ($out -split "`n").Count
     $script:index.Add(('{0,-34} {1,6} lines {2,7} ms' -f $name, $lines, $sw.ElapsedMilliseconds))
 }
+
+# Dot-sourced (the Pester tests): stop here, with the functions above defined and nothing run.
+if ($MyInvocation.InvocationName -eq '.') { return }
+
+if (-not $OutDir) { $OutDir = Join-Path $env:TEMP ('pc-health-' + (Get-Date -Format 'yyyyMMdd-HHmmss')) }
+New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+if (-not $RedactConfig) { $RedactConfig = Join-Path $HOME '.claude\hooks\private_paths.json' }
+$cfg = Read-RedactionConfig $RedactConfig
+$redaction = New-RedactionRules -Config $cfg -RedactDirs $RedactDirs
+$excludedLetters = $redaction.ExcludedLetters
+
+$script:index = New-Object System.Collections.Generic.List[string]
 
 $since7 = (Get-Date).AddDays(-7)
 $since14 = (Get-Date).AddDays(-14)

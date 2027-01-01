@@ -13,61 +13,12 @@
 #        in the registry, plus the newest 8 files in the system colour directory)
 param([string[]]$Profiles)
 $ErrorActionPreference = 'Continue'
-Add-Type -TypeDefinition @"
-using System;
-using System.Text;
-using System.Runtime.InteropServices;
-public static class GammaReg {
-  [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr hWnd);
-  [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
-  [DllImport("gdi32.dll")] public static extern bool GetDeviceGammaRamp(IntPtr hDC, [Out] ushort[] lpRamp);
-  [DllImport("advapi32.dll", CharSet=CharSet.Unicode)] public static extern int RegQueryInfoKey(IntPtr hKey, StringBuilder lpClass, ref uint lpcbClass, IntPtr lpReserved, out uint lpcSubKeys, out uint lpcbMaxSubKeyLen, out uint lpcbMaxClassLen, out uint lpcValues, out uint lpcbMaxValueNameLen, out uint lpcbMaxValueLen, out uint lpcbSecurityDescriptor, out long lpftLastWriteTime);
-}
-"@
-"== Live GPU gamma ramp (primary display DC) =="
-$hdc = [GammaReg]::GetDC([IntPtr]::Zero)
-$ramp = New-Object 'ushort[]' 768
-$ok = [GammaReg]::GetDeviceGammaRamp($hdc, $ramp)
-[void][GammaReg]::ReleaseDC([IntPtr]::Zero, $hdc)
-"  GetDeviceGammaRamp ok=$ok"
-if ($ok) {
-    $maxDev = 0
-    foreach ($ch in 0..2) { foreach ($i in 0..255) { $d = [math]::Abs([int]$ramp[$ch * 256 + $i] - $i * 257); if ($d -gt $maxDev) { $maxDev = $d } } }
-    "  max deviation from identity: $maxDev / 65535 ($([math]::Round($maxDev/655.35,2))%)   identity would be 0"
-    "  READ THIS AS: 0 = nothing is loading a calibration curve. Non-zero = the Calibration Loader task"
-    "  or some colour tool IS bending the desktop, and that is a live suspect."
-    foreach ($i in 0, 16, 32, 64, 96, 128, 160, 192, 224, 255) { "  idx {0,3}: R={1,5} G={2,5} B={3,5}  (identity {4,5})" -f $i, $ramp[$i], $ramp[256 + $i], $ramp[512 + $i], ($i * 257) }
-}
-"== Windows display calibration toggle (colorcpl Advanced: 'Use Windows display calibration') =="
-foreach ($k in 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ICM\Calibration', 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\ICM\Calibration') {
-    $v = Get-ItemProperty $k -EA SilentlyContinue
-    if ($v) { "  [$k] " + (($v.PSObject.Properties | Where-Object { $_.Name -notmatch '^PS' } | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ', ') } else { "  [$k] absent" }
-}
-"== ICC profiles: calibration (vcgt) content =="
+# ICC parsing is plain byte arithmetic, kept in functions above the dot-source guard so the Pester
+# tests in tests/powershell can feed it synthetic profiles without touching the display or registry.
 function Read-BE32([byte[]]$b, [int]$o) { return ([uint32]$b[$o] -shl 24) -bor ([uint32]$b[$o + 1] -shl 16) -bor ([uint32]$b[$o + 2] -shl 8) -bor [uint32]$b[$o + 3] }
 function Read-BE16([byte[]]$b, [int]$o) { return ([uint16]$b[$o] -shl 8) -bor [uint16]$b[$o + 1] }
 function S15F16([byte[]]$b, [int]$o) { $v = [int32](Read-BE32 $b $o); return [math]::Round($v / 65536.0, 4) }
-$dir = Join-Path $env:SystemRoot 'System32\spool\drivers\color'
-if (-not $Profiles) {
-    $assoc = @()
-    foreach ($root in 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\ICM\ProfileAssociations\Display', 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ICM\ProfileAssociations\Display') {
-        Get-ChildItem $root -Recurse -EA SilentlyContinue | ForEach-Object {
-            (Get-ItemProperty $_.PSPath -EA SilentlyContinue).PSObject.Properties |
-                Where-Object { $_.Name -notmatch '^PS' } | ForEach-Object { $assoc += ([string]($_.Value -join ',') -split ',') }
-        }
-    }
-    $mc = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e96e-e325-11ce-bfc1-08002be10318}'
-    Get-ChildItem $mc -EA SilentlyContinue | Where-Object { $_.PSChildName -match '^\d{4}$' } | ForEach-Object {
-        $v = Get-ItemProperty $_.PSPath -EA SilentlyContinue
-        $assoc += @($v.ICMProfile) + @($v.ICMProfileAC)
-    }
-    $recent = Get-ChildItem $dir -File -EA SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 8 -ExpandProperty Name
-    $Profiles = @($assoc + $recent) | Where-Object { $_ -and $_ -match '\.ic[cm]$' } | ForEach-Object { Split-Path $_ -Leaf } | Sort-Object -Unique
-}
-foreach ($name in $Profiles) {
-    $p = if (Test-Path $name) { $name } else { Join-Path $dir $name }
-    if (-not (Test-Path $p)) { "  $name : absent"; continue }
-    $b = [IO.File]::ReadAllBytes($p)
+function Format-IccProfile([string]$name, [byte[]]$b) {
     $tagCount = Read-BE32 $b 128
     $desc = ''; $vcgt = $null
     for ($i = 0; $i -lt $tagCount; $i++) {
@@ -103,7 +54,63 @@ foreach ($name in $Profiles) {
             $line += "  VCGT=formula R(gamma={0} min={1} max={2}) G(gamma={3} min={4} max={5}) B(gamma={6} min={7} max={8})" -f (S15F16 $b ($o + 12)), (S15F16 $b ($o + 16)), (S15F16 $b ($o + 20)), (S15F16 $b ($o + 24)), (S15F16 $b ($o + 28)), (S15F16 $b ($o + 32)), (S15F16 $b ($o + 36)), (S15F16 $b ($o + 40)), (S15F16 $b ($o + 44))
         } else { $line += "  VCGT=unknown type $type" }
     } else { $line += "  VCGT=none (no calibration curve: the Windows loader cannot apply it, but NVIDIA 'Enhanced' colour accuracy mode still applies the profile to the desktop - see SKILL.md step 0)" }
-    $line
+    return $line
+}
+# Dot-sourced (the Pester tests): stop here, with the functions above defined and nothing run.
+if ($MyInvocation.InvocationName -eq '.') { return }
+Add-Type -TypeDefinition @"
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public static class GammaReg {
+  [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+  [DllImport("gdi32.dll")] public static extern bool GetDeviceGammaRamp(IntPtr hDC, [Out] ushort[] lpRamp);
+  [DllImport("advapi32.dll", CharSet=CharSet.Unicode)] public static extern int RegQueryInfoKey(IntPtr hKey, StringBuilder lpClass, ref uint lpcbClass, IntPtr lpReserved, out uint lpcSubKeys, out uint lpcbMaxSubKeyLen, out uint lpcbMaxClassLen, out uint lpcValues, out uint lpcbMaxValueNameLen, out uint lpcbMaxValueLen, out uint lpcbSecurityDescriptor, out long lpftLastWriteTime);
+}
+"@
+"== Live GPU gamma ramp (primary display DC) =="
+$hdc = [GammaReg]::GetDC([IntPtr]::Zero)
+$ramp = New-Object 'ushort[]' 768
+$ok = [GammaReg]::GetDeviceGammaRamp($hdc, $ramp)
+[void][GammaReg]::ReleaseDC([IntPtr]::Zero, $hdc)
+"  GetDeviceGammaRamp ok=$ok"
+if ($ok) {
+    $maxDev = 0
+    foreach ($ch in 0..2) { foreach ($i in 0..255) { $d = [math]::Abs([int]$ramp[$ch * 256 + $i] - $i * 257); if ($d -gt $maxDev) { $maxDev = $d } } }
+    "  max deviation from identity: $maxDev / 65535 ($([math]::Round($maxDev/655.35,2))%)   identity would be 0"
+    "  READ THIS AS: 0 = nothing is loading a calibration curve. Non-zero = the Calibration Loader task"
+    "  or some colour tool IS bending the desktop, and that is a live suspect."
+    foreach ($i in 0, 16, 32, 64, 96, 128, 160, 192, 224, 255) { "  idx {0,3}: R={1,5} G={2,5} B={3,5}  (identity {4,5})" -f $i, $ramp[$i], $ramp[256 + $i], $ramp[512 + $i], ($i * 257) }
+}
+"== Windows display calibration toggle (colorcpl Advanced: 'Use Windows display calibration') =="
+foreach ($k in 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ICM\Calibration', 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\ICM\Calibration') {
+    $v = Get-ItemProperty $k -EA SilentlyContinue
+    if ($v) { "  [$k] " + (($v.PSObject.Properties | Where-Object { $_.Name -notmatch '^PS' } | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ', ') } else { "  [$k] absent" }
+}
+"== ICC profiles: calibration (vcgt) content =="
+$dir = Join-Path $env:SystemRoot 'System32\spool\drivers\color'
+if (-not $Profiles) {
+    $assoc = @()
+    foreach ($root in 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\ICM\ProfileAssociations\Display', 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ICM\ProfileAssociations\Display') {
+        Get-ChildItem $root -Recurse -EA SilentlyContinue | ForEach-Object {
+            (Get-ItemProperty $_.PSPath -EA SilentlyContinue).PSObject.Properties |
+                Where-Object { $_.Name -notmatch '^PS' } | ForEach-Object { $assoc += ([string]($_.Value -join ',') -split ',') }
+        }
+    }
+    $mc = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e96e-e325-11ce-bfc1-08002be10318}'
+    Get-ChildItem $mc -EA SilentlyContinue | Where-Object { $_.PSChildName -match '^\d{4}$' } | ForEach-Object {
+        $v = Get-ItemProperty $_.PSPath -EA SilentlyContinue
+        $assoc += @($v.ICMProfile) + @($v.ICMProfileAC)
+    }
+    $recent = Get-ChildItem $dir -File -EA SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 8 -ExpandProperty Name
+    $Profiles = @($assoc + $recent) | Where-Object { $_ -and $_ -match '\.ic[cm]$' } | ForEach-Object { Split-Path $_ -Leaf } | Sort-Object -Unique
+}
+foreach ($name in $Profiles) {
+    $p = if (Test-Path $name) { $name } else { Join-Path $dir $name }
+    if (-not (Test-Path $p)) { "  $name : absent"; continue }
+    $b = [IO.File]::ReadAllBytes($p)
+    Format-IccProfile $name $b
     "     file mtime: $((Get-Item $p).LastWriteTime)"
 }
 "== Registry key last-write times (what changed when) =="

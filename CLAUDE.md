@@ -15,7 +15,7 @@ A public, de-personalized pack of Claude Code skills. Rules for any agent editin
 
 ## Before you push
 - `python3 validate.py` must pass with no errors. Read its warnings too.
-- `python3 -m unittest test_validate` plus the tests of any skill you touched. A new `test_*.py` must get a step in `.github/workflows/validate.yml`; validate.py fails otherwise.
+- `python3 -m unittest test_validate` plus the tests of any skill you touched. Every new test file (Python `test_*.py`, Node `*.test.js`, Pester `*.Tests.ps1`) needs a step in `.github/workflows/validate.yml`. validate.py only catches an unwired `test_*.py`, so check the others yourself.
 - Shell scripts: LF endings, `shellcheck` clean. `.ps1` with non-ASCII text: UTF-8 with BOM (PowerShell 5.1 reads BOM-less files as ANSI).
 
 ## Pull requests

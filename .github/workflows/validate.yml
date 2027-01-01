@@ -29,6 +29,14 @@ jobs:
       - name: mouse-dpi solver tests
         run: python3 -m unittest test_sens_calc
         working-directory: skills/mouse-dpi/scripts
+      # Hardware and Windows boundaries (hid, ctypes.WinDLL, tasklist) are stubbed
+      # in these, so they run on Linux with no mouse attached.
+      - name: mouse-dpi HID++, G HUB, spin and raw-input tests
+        run: python3 -m unittest test_logi_dpi test_ghub_dpi test_spin_test test_rawinput_dpi_test
+        working-directory: skills/mouse-dpi/scripts
+      - name: pc-health-sweep workflow tests (node --test)
+        run: node --test analyze-workflow.test.js
+        working-directory: skills/pc-health-sweep/scripts
       - name: trigger_probe preflight tests
         run: python3 -m unittest test_trigger_probe
         working-directory: skills/skill-execution-hardening/scripts

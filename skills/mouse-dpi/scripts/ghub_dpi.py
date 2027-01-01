@@ -63,11 +63,22 @@ import sys
 SENS_SLOT_HINT = "mouse_sensitivity"
 
 
-def default_db_path() -> str:
+def default_db_path() -> str | None:
+    """G HUB's settings.db, or None when LOCALAPPDATA is unset (not Windows)."""
     local = os.environ.get("LOCALAPPDATA")
     if not local:
-        raise SystemExit("error: LOCALAPPDATA is not set; pass --db explicitly")
+        return None
     return os.path.join(local, "LGHUB", "settings.db")
+
+
+def fail(db_path: str, why: str) -> None:
+    """Exit 1 with the same VERDICT tail as the unopenable-database path."""
+    print(f"settings.db  {db_path}")
+    print(f"  {why}")
+    print("  This source is software intent anyway. For the actual DPI:")
+    print("    uv run --with hidapi python scripts/logi_dpi.py read")
+    print(f"VERDICT: FAIL - G HUB settings.db is unusable ({why})")
+    raise SystemExit(1)
 
 
 def open_ro(uri: str, query: str):
@@ -88,7 +99,8 @@ def open_ro(uri: str, query: str):
 
 def load_blob(db_path: str) -> tuple[dict, str]:
     """Return (parsed json, description of the row it came from)."""
-    uri = "file:" + db_path.replace("\\", "/").replace("?", "%3f").replace("#", "%23")
+    uri = "file:" + (db_path.replace("%", "%25").replace("\\", "/")
+                     .replace("?", "%3f").replace("#", "%23"))
     try:
         con = open_ro(uri, "?mode=ro")
     # OperationalError is the locked/busy/unopenable case that the immutable
@@ -128,9 +140,11 @@ def load_blob(db_path: str) -> tuple[dict, str]:
             raw = row[1]
             if isinstance(raw, (bytes, bytearray)):
                 raw = raw.decode("utf-8", "replace")
-            return json.loads(raw), f'{table}."file" row {order}={row[0]}'
-        raise SystemExit(
-            f"error: no table with a `file` column in {db_path} (tables: {tables})")
+            try:
+                return json.loads(raw), f'{table}."file" row {order}={row[0]}'
+            except ValueError as exc:
+                fail(db_path, f'{table}."file" is not JSON: {exc}')
+        fail(db_path, f"no table with a `file` column (tables: {tables})")
     finally:
         con.close()
 
@@ -273,6 +287,11 @@ def main(argv=None) -> int:
     a = p.parse_args(argv)
 
     db = a.db or default_db_path()
+    if db is None:
+        print("  LOCALAPPDATA is not set, so this is not a Windows G HUB install.")
+        print("  Pass --db <path to a settings.db> to read a copy from elsewhere.")
+        print("VERDICT: SKIP - no G HUB settings.db here (LOCALAPPDATA unset)")
+        return 2
     if not os.path.exists(db):
         print("  Not an error unless this is a Logitech rig with G HUB installed.")
         print("  This source is software intent anyway. For the actual DPI use:")
@@ -325,12 +344,15 @@ def main(argv=None) -> int:
         # and a human reading the terminal still gets a verdict last. This is the
         # same shape logi_dpi.py uses; a stderr-only verdict was tried and
         # rejected, because a merged stream does not preserve its position.
-        result["verdict"] = (
-            f"{len(assigned)} assigned DPI card(s) - INTENT ONLY. Confirm with: "
-            "uv run --with hidapi python scripts/logi_dpi.py read")
+        if assigned:
+            result["verdict"] = (
+                f"{len(assigned)} assigned DPI card(s) - INTENT ONLY. Confirm with: "
+                "uv run --with hidapi python scripts/logi_dpi.py read")
+        else:  # same outcome, and exit code, as the human-readable path
+            result["verdict"] = "FAIL - G HUB is installed but no DPI card is assigned"
         print(json.dumps(result, indent=2))
         print("VERDICT: " + result["verdict"])
-        return 0
+        return 0 if assigned else 1
 
     print(f"settings.db  {db}")
     print(f"source       {source}")
@@ -374,8 +396,12 @@ def main(argv=None) -> int:
         claim = f"{step['dpiX'] if step['dpiX'] is not None else step['dpi']} DPI"
         if step["label_mismatch"]:
             claim += f" (X/Y; the stale `dpi` label says {step['dpi']})"
-    trust = ("agent running, so this is probably live"
-             if running else "agent NOT running, so the mouse may be elsewhere")
+    if running is None:  # tasklist failed: say so, do not guess either way
+        trust = "agent state unknown (tasklist failed), so the mouse may be elsewhere"
+    elif running:
+        trust = "agent running, so this is probably live"
+    else:
+        trust = "agent NOT running, so the mouse may be elsewhere"
     print("\nConfirm with: uv run --with hidapi python scripts/logi_dpi.py read")
     print(f"VERDICT: G HUB intends {claim} - {trust}. INTENT ONLY.")
     return 0

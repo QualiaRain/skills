@@ -57,3 +57,51 @@ Applies to documentation hand-offs in any project — bot README rewrites, inves
 - That framing reproduces fresh-chat behavior. The opening line ("You are a new Claude Code chat...") and the closing "Respond as you would" reframe the subagent's mental model. **The SMOKE-TEST CONSTRAINT line is the one sanctioned addition** — it must always be present when *you* (the orchestrator) deploy these subagents, regardless of whether the parent session is in auto mode. Anything else (e.g., "get oriented," "report back on where you looked," "read bot/README.md first," any doc pointer) defeats the test by doing the discoverability half of the agent's job. Discoverability is the harder problem than coverage.
 - **Why the smoke-test constraint is non-negotiable.** Subagents inherit the parent's tool permissions; in an auto-mode session a Haiku agent given a vague action prompt ("the X isn't working, fix it") will **confidently act on a plausible-but-wrong diagnosis**. (It has happened: see [evidence.md](evidence.md#smoke-test-constraint).) The constraint keeps the audit observational — it surfaces the same misdiagnosis as a written "I'd do X", which is what you want to read post-hoc anyway.
 - The audit happens **post-hoc** by reading what the agent actually did — file reads, tool counts, where it landed, what conclusions it reached. **Pass = the agent produced an accurate answer matching your canonical doc.** Usually that takes investigation (≥1 tool use); but a *correct* 0-tool-use answer is ALSO a pass when the fact lives in the auto-loaded project CLAUDE.md — a real fresh session has that CLAUDE.md auto-loaded too, so answering straight from it is exactly what a real session does ([example](evidence.md#zero-tool-use-passes)). **Fail = the agent punted / asked for clarification with 0 tool uses, OR confidently asserted wrong/incomplete info, OR confabulated (invented a value because the authoritative one wasn't discoverable).** The tool-count alone doesn't decide it — the *correctness of where it landed* does.
+
+## Harness flags and probe mechanics
+
+- `--model` takes an alias (`haiku`, `sonnet`, `opus`, `fable`) or a full model name. `--effort`
+  takes `low`, `medium`, `high`, `xhigh` or `max`; which levels work depends on the model.
+- `--max-budget-usd` is checked against a client-side estimate and can be overshot, so leave headroom.
+- `Agent` is the subagent tool; it was called `Task` before v2.1.63, and `Task` still works as an alias.
+- Bare mode (`--bare`) skips CLAUDE.md, skills, hooks and auto memory and sends the model no system
+  reminders, so the probe runs fine and silently tests nothing.
+- Run probes in the background (`run_in_background: true`) and fan several out at once — each is an
+  independent fresh session. Grade by reading the output head.
+
+## `Explore` as the fallback cold reader, long form
+
+`Explore` (also built-in `Plan`, and any custom agent with `omitClaudeMd: true`) gets no
+auto-injected CLAUDE.md, so it must read the file from disk and therefore sees a just-made edit.
+Global `~/.claude/CLAUDE.md` does load into other subagents (one reproduced it verbatim with
+file-reads disabled) — just the stale pre-edit version from the parent's session-start snapshot;
+saving or merging to disk does not refresh them. That per-agent-type behavior is observed; the docs
+do not say.
+
+Caveats: `Explore` tests whether a rule is FOLLOWED WHEN READ; it does not reproduce auto-injection,
+so it cannot prove a rule ARRIVES unprompted — for arrival, headless is the stronger test. It reads
+excerpts rather than whole files, and it UNDERSTATES discoverability (a real chat gets CLAUDE.md for
+free; `Explore` only sees it if it chooses to read it), so a probe that never opens any doc is
+INCONCLUSIVE, not a fail. Prepending the new text directly into an `Explore` probe's prompt is a clean
+efficacy test, since there is no stale copy to contaminate.
+
+## Doc gap vs model noise, long form
+
+- **Doc gap (fix it):** the agent lands on wrong/incomplete info, OR *confabulates* an authoritative
+  value because it isn't discoverable/inline. Fix by making the authoritative info discoverable and
+  inline — valid-values as comments in the example a cold session copies; a troubleshooting-order
+  entry; a bolded one-line takeaway — not merely by adding more prose somewhere else.
+- **Model noise (leave it):** a dumb model garbles a *summary* while the detail/conclusion it read
+  from a *clear* doc is correct. Don't "fix" a correct, clear doc to chase model wobble — that's
+  over-fitting to one weak run.
+- The broad sweep only earns its keep if you fix the gaps it surfaces — the real cost is the doc
+  work, not the Haiku tokens.
+
+Examples of both: [evidence.md](evidence.md#doc-gap-vs-model-noise).
+
+## Efficacy form, why it is equivalent
+
+Real future sessions load CLAUDE.md fresh at their own start, so prepending the new section is
+equivalent for the change in question. Fed content does the discoverability half for the agent, so
+this form tests efficacy only; discoverability (bare prompt) and efficacy (prepend) are
+complementary. Validation run: [evidence.md](evidence.md#efficacy-form).

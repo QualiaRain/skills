@@ -547,8 +547,9 @@ def read_dpi(ch: HidppChannel) -> dict:
             stages = []
             for i in range(2, len(res) - 1, 2):
                 val = (res[i] << 8) | res[i + 1]
-                if val:
-                    stages.append(val)
+                if not val:  # zero-terminated: bytes after it are not stages
+                    break
+                stages.append(val)
             result["dpi_stages"] = stages
             result["dpi_stages_raw"] = hexs(ch.last_raw)
         except (HidppError, TimeoutError, IndexError) as exc:
@@ -641,8 +642,11 @@ def set_dpi(ch: HidppChannel, dpi: int, info: dict) -> dict:
     if info.get("answered_by") == "0x2202":
         # 0x2202 fn6 setSensorDpiParameters(sensorIdx, X_hi, X_lo, Y_hi, Y_lo, lod)
         # Mirrors the fn5 reply layout. The lift-off distance read back a moment
-        # ago is echoed straight back so a DPI change cannot silently alter it.
-        lod = info.get("lift_off_distance") or 0x01
+        # ago is echoed straight back so a DPI change cannot silently alter it
+        # (a read-back 0 included: only a missing value falls back to 0x01).
+        lod = info.get("lift_off_distance")
+        if lod is None:
+            lod = 0x01
         ch.request(
             info["feature_0x2202_index"],
             6,

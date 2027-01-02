@@ -53,15 +53,23 @@ foreach ($d in Get-ChildItem -LiteralPath $src -Directory) {  # literal: a [ ] i
     }
     if (Test-Path $target) {
       New-Item -ItemType Directory -Force $replaced | Out-Null
-      Move-Item $target $was
+      # Not Move-Item: with a file in the folder open, that copies and deletes one file after another and
+      # stops halfway. This is a plain rename, which happens as a whole or not at all.
+      [IO.Directory]::Move($target, $was)
     }
     Move-Item $stage $target
     $n++
   } catch {
     $failed += $d.Name
     $why = $_.Exception.Message
-    if ((Test-Path $was) -and -not (Test-Path $target)) { Move-Item $was $target }
-    Write-Warning "$($d.Name): not replaced ($why); the installed copy is unchanged. Close any program using files in $target or fix the problem, then run the same command again."
+    $old = 'the installed copy is unchanged'
+    if (Test-Path $was) {  # it was already set aside: anything in its place is part of the new copy
+      try {
+        if (Test-Path $target) { Remove-Item $target -Recurse -Force }
+        [IO.Directory]::Move($was, $target)
+      } catch { $old = "the copy you had is in $was" }
+    }
+    Write-Warning "$($d.Name): not replaced ($why); $old. Close any program using files in $target or fix the problem, then run the same command again."
     # Only a stage this run started: one it could not set aside may hold the only baseline.md.
     if ($building -and (Test-Path $stage)) { Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue }
     continue

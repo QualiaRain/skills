@@ -48,13 +48,17 @@ if ($Fail -in 'copy', 'keep', 'kill') {
     & "$real\Copy-Item" @PSBoundParameters
   }
 }
-if ($Fail -in 'in-use', 'swap', 'aside') {
+if ($Fail -in 'swap', 'aside') {
   $installed = Join-Path $HOME '.claude\skills\mouse-dpi'
   $stage = Join-Path $HOME '.claude\skills\.installing\mouse-dpi'
   function Move-Item($Path, $Destination, [switch]$Force) {
-    if (($Fail -eq 'in-use' -and $Path -eq $installed) -or
-        ($Fail -eq 'swap' -and $Path -eq $stage -and $Destination -eq $installed) -or
-        ($Fail -eq 'aside' -and (Split-Path $Path -Leaf) -eq 'mouse-dpi' -and $Destination -like '*.prev-*')) {
+    if ($Fail -eq 'swap' -and $Path -eq $stage -and $Destination -eq $installed) {
+      # What Move-Item itself leaves when it stops halfway: part of the new copy in place.
+      New-Item -ItemType Directory $installed | Out-Null
+      Set-Content (Join-Path $installed 'SKILL.md') 'half'
+      throw 'The process cannot access the file because it is being used by another process.'
+    }
+    if (($Fail -eq 'aside' -and (Split-Path $Path -Leaf) -eq 'mouse-dpi' -and $Destination -like '*.prev-*')) {
       throw 'The process cannot access the file because it is being used by another process.'
     }
     & "$real\Move-Item" @PSBoundParameters
@@ -173,8 +177,10 @@ class Scenarios:
         self.assertNotIn("replaced", self.install())
         self.assertEqual(sorted(os.listdir(self.skills)), ["alpha", "mouse-dpi", "zeta"])
 
+    failing_swaps = ("in-use", "swap")
+
     def test_folder_in_use_changes_nothing(self):
-        for fail in ("in-use", "swap"):
+        for fail in self.failing_swaps:
             with self.subTest(fail=fail):
                 shutil.rmtree(self.skills, ignore_errors=True)
                 self.installed_with("1600 dpi")
@@ -307,6 +313,8 @@ class BashInstallerTest(Scenarios, unittest.TestCase):
 
 
 class PowerShellInstallerTest(Scenarios):
+    failing_swaps = ("swap",)  # setting the old folder aside is a .NET call: test_file_really_in_use makes it fail
+
     def run_installer(self, fail, force):
         wrapper = os.path.join(self.tmp, "wrapper.ps1")
         self.put(wrapper, PS_STUBS)
@@ -330,9 +338,11 @@ class PowerShellInstallerTest(Scenarios):
         self.installed_with("1600 dpi")
         locked = os.path.join(self.skills, "mouse-dpi", "only-in-old.txt")
         with open(locked):
-            self.install(code=1)
-            self.install(code=1)
-            self.assertIn("1600 dpi", self.all_baselines())
+            for _ in range(2):
+                self.install(code=1)
+                self.assertEqual(self.read("mouse-dpi", "SKILL.md"), "old mouse-dpi")
+                self.assertEqual(self.read("mouse-dpi", "baseline.md"), "1600 dpi")
+                self.assertEqual(self.all_baselines(), ["1600 dpi"])
         self.install()
         self.assertInstalled("1600 dpi")
 

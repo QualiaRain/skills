@@ -17,7 +17,9 @@ n=0; skipped=(); stage=""
 # On failure, drop the unfinished stage; the installed folder is still in place, or is put back.
 on_exit() {
   if [ -n "$stage" ]; then
-    if [ -e "$replaced/$name" ] && [ ! -e "$target" ]; then mv "$replaced/$name" "$target" || true; fi
+    if { [ -e "$replaced/$name" ] || [ -L "$replaced/$name" ]; } && [ ! -e "$target" ]; then
+      mv "$replaced/$name" "$target" || echo "install: the copy you had is in $replaced/$name" >&2
+    fi
     rmdir "$replaced" 2>/dev/null || true
     echo "install: $name was not replaced. Fix the problem, then run the same command again." >&2; rm -rf "$stage"
   fi

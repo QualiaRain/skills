@@ -8,7 +8,7 @@ background thread (no select), decide from the FIRST tool_use whether the skill 
 the process early (so a real trigger doesn't run the whole task).
 
 Tests the REAL installed skill by name (no synthetic command, no moving the skill). Launch it from
-anywhere: every probe runs in an empty temp dir, so no project CLAUDE.md takes part in the decision.
+anywhere: every probe runs in an empty temp dir, so the project you are in takes no part in the decision.
 
 Usage: python trigger_probe.py --eval-set FILE --skill-name NAME [--runs 3] [--workers 6]
                                [--model MODEL_ID] [--timeout 70] [--only-id N]

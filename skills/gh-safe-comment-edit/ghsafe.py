@@ -22,9 +22,10 @@ Invariants enforced on every write:
   - refuse (before any write) an empty body or text that is already cp1252 mojibake;
     `--allow-empty` / `--allow-mojibake` override
 
-Exit codes: 0 ok; 1 refused before writing, a usage error, or a gh call failed (the message
-says so when the text was, or may have been, written: "the write WAS applied", "most likely
-posted"); 2 written but the verify found a mismatch.
+Exit codes: 0 ok; 1 refused before writing, a usage error, or a gh call failed; 2 written but
+the verify found a mismatch. Where the message of a 1 says "the write WAS applied" or "most
+likely posted", the text is live. Any other POST or PATCH that failed may have landed too, so
+look at the live text before you try again.
 
 CLI:
   python ghsafe.py get     --repo O/R --kind comment|review-comment|issue|pr --id N [--out F]

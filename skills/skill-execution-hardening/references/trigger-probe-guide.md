@@ -44,9 +44,11 @@ name** (no synthetic command file, no moving the skill), so it measures exactly 
 experiences.
 
 **Neutral cwd is automatic.** Every probe (and its preflight) runs inside one fresh empty temp dir,
-so no project `CLAUDE.md` or project settings can change what is measured. Your user-level
-`~/.claude/CLAUDE.md`, settings and other installed skills still load, as in a real session. Launch
-it from anywhere.
+so the `CLAUDE.md` and settings of the project you are in cannot change what is measured. Your
+user-level `~/.claude/CLAUDE.md`, settings and other installed skills still load, as in a real session.
+So does a `CLAUDE.md` in a folder above the temp dir: one in your user folder on Windows, or one that
+somebody else put in `/tmp` on a shared machine. If there is one, set `TMPDIR` (on Windows too) to a
+folder that has none above it. Launch it from anywhere.
 
 ## Eval set and flags
 

@@ -30,8 +30,9 @@ And for every script of the pack, in a skill or not:
 And pack-wide: every folder under skills/ has a SKILL.md, in exactly that spelling; README skill
 count and the issue-template dropdown match the folders; no query is a should-trigger case in two
 skills' eval sets; and every test file is run by a workflow under .github/workflows/: a test_*.py
-or *.test.js by its name and folder in one step, a *.Tests.ps1 by name or through a Pester runner (.ps1 calling Invoke-Pester)
-in its folder or one above that a workflow names by path.
+or *.test.js by its name in a command that runs tests (and by its folder, if another test has that
+name too), a *.Tests.ps1 by name or through a Pester runner (.ps1 calling Invoke-Pester) in its
+folder or one above that a workflow names by path.
 
 Warnings, per SKILL.md:
   - a frontmatter key no surface documents (likely a typo: `allowed_tools`, `when-to-use`)
@@ -926,12 +927,14 @@ for key, owners in sorted(eval_claims.items()):
 
 # A test file nobody runs protects nothing. Some step of a workflow under .github/workflows/ must run
 # every test_*.py (Python unittest) and every *.test.js (node --test): a command names it and a program that
-# runs tests, by a path that leads there from a folder the step was in, since two skills may have test files
-# of the same name. Where a variable or a wildcard is part of that, the name is enough.
+# runs tests, or a variable where the program stands. From a wrong folder that command fails, so CI shows it.
+# But where two skills have a test file of the same name, the path must lead to this one from a folder the step
+# was in. If a variable or a wildcard is part of that path, the name is enough there too.
 # A *.Tests.ps1 (Pester) counts as run when a step names it, or names a .ps1 runner in its folder or a
 # folder above it (Pester finds tests under the path it is given, subfolders included).
-RUNS_TESTS = re.compile(r"(?<![\w-])(?:python[\w.-]*|(?<!\.)(?:py|pytest|unittest|node|(?:uv|coverage)\s+run))(?![\w/-])", re.I)
-ENTERS = re.compile(r"(?<![\w./-])(?:cd|pushd|(?:Set|Push)-Location)(?:\s+(?:-[\w-]*|/d(?=\s)))*\s+[\"']?(\([^)]*|[^\s\"'),}]+)", re.I)
+RUNS_TESTS = re.compile(r"(?<![\w-])(?:(?:python|pypy)[\w.-]*|(?<!\.)(?:py|pytest|unittest|node|(?:uv|coverage)\s+run))(?![\w/-])"
+                        r"|(?:^|[(&{]|\b(?:do|then|else|run:))\s*[\"']?[$%](?![\w:]+\s*=)", re.I)
+ENTERS = re.compile(r"(?<![\w./-])(?:cd|chdir|sl|pushd|(?:Set|Push)-Location)(?:\s+(?:-[\w-]*|/d(?=\s)))*\s+[\"']?([^\s\"'),}]+)", re.I)
 # Or, in group 1, what may hold a # or a quote and starts no comment: a quoted string, or a character behind a \.
 SHELL_COMMENT = re.compile(r"""(?m)(\\.|"(?:\\.|[^"\\\n])*"|'[^'\n]*')|(?:^|(?<=[ \t]))#.*$""")
 
@@ -985,15 +988,21 @@ if os.path.isdir(wf_dir):
         """Does a step run the file, which its folder knows by these names (test_x, test_x.py)?"""
         folder = posixpath.normpath(posixpath.dirname(rel))
         name = re.compile(r"(?<![\w-])(?:%s)(?![\w/-])" % "|".join(map(re.escape, names)))
+        alone = sum(f == posixpath.basename(rel) for _, f, _ in pack_files) == 1
         for starts, commands, values in steps:
             places = set(starts)
             for command in re.split(r"\n|;|&&|\|\|", commands):
-                # It enters a folder from any it was in: a popd or the end of a ( ) leads back. Each cd can double their number.
+                # It enters a folder from any it was in: a popd or the end of a ( ) leads back. Each cd can double
+                # their number: too many count as a wildcard, and so does what PowerShell puts together in ( ).
                 for to in ENTERS.findall(command):
-                    places = {posixpath.join(p, to) for p in places} | (places if len(places) < 99 else starts)
+                    places |= {posixpath.join(p, to.replace("(", "*")) for p in places}
+                    places = places if len(places) < 99 else {"*"}
                 if not RUNS_TESTS.search(command):
                     continue
-                if re.search(r"[$%*]|\{\S", "".join(places) + re.split("[|>]", command)[0]) and name.search(commands + values):
+                if alone and name.search(command):
+                    return True
+                unknown = re.search(r"[$%*]|\{\S", "".join(places) + re.split("[|>]", command)[0]) or "PYTHONPATH" in commands + values
+                if unknown and name.search(commands + values):
                     return True
                 words = set(re.findall(r"[\w./-]+", command))
                 for word in filter(name.search, words):

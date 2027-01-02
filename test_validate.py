@@ -342,7 +342,13 @@ class InputFormsTest(unittest.TestCase):
             steps + "      - run: cd " + folder + "; python3 -m unittest test_a\n",
             lines + "Set-Location -LiteralPath '" + folder + "'\n          python -m unittest test_a\n",
             lines + "cd /d skills\\demo\\scripts\n          python -m unittest ^\n            test_a\n",
+            lines + "chdir " + folder + "\n          python -m unittest test_a\n",
+            lines + "sl " + folder + "\n          python -m unittest test_a\n",
+            lines + "Set-Location (Join-Path (Get-Location) '" + folder + "')\n          python -m unittest test_a\n",
+            lines + "cd skills\n" + "".join("          (cd s%d && ls)\n" % i for i in range(12)) + "          (cd demo/scripts && python3 -m unittest test_a)\n",
             steps + unit + "        working-directory: pack/" + folder + "\n",
+            steps + unit + "        env: {PYTHONPATH: " + folder + "}\n",
+            lines + "export PYTHONPATH=" + folder + "\n          python3 -m unittest test_a\n",
             # other ways to write its path, and other programs that run it
             steps + "      - run: python skills\\demo\\scripts\\test_a.py\n",
             steps + unit + "        working-directory: .\\skills\\demo\\scripts\n",
@@ -352,7 +358,9 @@ class InputFormsTest(unittest.TestCase):
             steps + "      - run: python3 -m unittest scripts.test_a\n        working-directory: skills/demo\n",
             steps + "      - run: python3 -m unittest discover -s " + folder + " -p test_a.py\n",
             *(steps + "      - run: " + program + " " + folder + "/test_a.py\n" for program in (
-                "py -3", "pytest -q", "uv run", "coverage run", "$EXE -m unittest", "${{ matrix.python }}", "${{ steps.a.outputs.python-path }}")),
+                "py -3", "python3-dbg", "pypy3", "pytest -q", "uv run", "coverage run", "time $EXE -m unittest", "${{ matrix.python }}", "${{ steps.a.outputs.python-path }}", "$RUN", "${{ matrix.exe }}")),
+            *(lines + program + " " + folder + "/test_a.py\n" for program in (
+                "ls; \"$RUN\"", "A=1; (${RUN}", "for exe in python3; do $exe", "if true; then $RUN", "& $exe", "%EXE%")),
             steps + "      - uses: some/retry@v1\n        with:\n          command: python3 " + folder + "/test_a.py\n",
             # in quotes, a # starts no comment
             lines + "echo \"step # 4\"; python3 " + folder + "/test_a.py\n",
@@ -365,6 +373,7 @@ class InputFormsTest(unittest.TestCase):
             lines + "cd " + folder + "\n          # python3 -m unittest test_a\n",
             lines + "echo \"step 4\"  # python3 " + folder + "/test_a.py\n",
             lines + "echo it\\'s 4  # it's python3 " + folder + "/test_a.py\n",
+            lines + "$test = '" + folder + "/test_a.py'\n          echo $test\n",
             # another step is in its folder; the rest of its path, but from another skill
             "jobs:\n  a:\n" + defaults % (("    ",) * 3) + "    steps:\n      - run: ls\n",
             steps + "      - run: python3 scripts/test_a.py\n        working-directory: skills/two\n",
@@ -392,6 +401,22 @@ class InputFormsTest(unittest.TestCase):
         for reader, pyyaml in self.readers.items():
             with self.subTest(reader=reader):
                 self.assertEqual(self.verdict(pyyaml=pyyaml).count("not run by any workflow"), 1)
+
+    def test_name_that_no_other_test_has_is_enough(self):
+        # From a wrong folder the step fails, and CI shows that. So any way to enter the right one will do.
+        for rel in ("skills/demo/scripts/test_v.py", "test_r.py"):
+            self.write(rel, "")
+        folder, unit = "skills/demo/scripts", "python3 -m unittest test_v"
+        steps = "jobs:\n  a:\n    steps:\n      - run: python3 pack/test_r.py\n"  # checked out with path: pack
+        for text, wanted in (
+                ("      - uses: some/xvfb@v1\n        with:\n          run: " + unit + "\n          working-directory: " + folder + "\n", True),
+                ("      - run: |\n          python3 x.py; cat " + folder + "/test_v.py\n          # " + unit + "\n", False),
+                ("      - run: ls " + folder + "\n", False)):
+            self.write(".github/workflows/ci.yml", steps + text)
+            for reader, pyyaml in self.readers.items():
+                with self.subTest(text=text, reader=reader):
+                    out = self.verdict(pyyaml=pyyaml)
+                    self.assertEqual(out.count("not run by any workflow"), 0 if wanted else 1, out)
 
     def test_pester_file_named_by_a_variable(self):
         self.write("skills/demo/scripts/a.Tests.ps1", "")

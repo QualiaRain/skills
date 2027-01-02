@@ -109,7 +109,7 @@ def check_bytes(rel):
         return  # reported by whichever check reads the file as text
     if rel.endswith(".sh") and b"\r\n" in raw:
         err(rel, "has CRLF line endings; bash reads the CR as part of each command (save as LF)")
-    if rel.endswith((".ps1", ".psm1")) and any(b > 127 for b in raw) \
+    if rel.endswith((".ps1", ".psm1")) and not raw.isascii() \
             and not raw.startswith((b"\xef\xbb\xbf", b"\xff\xfe", b"\xfe\xff")):  # UTF-8 or UTF-16, which 5.1 reads too
         err(rel, "non-ASCII text without a UTF-8 BOM; Windows PowerShell 5.1 reads it as ANSI "
                  "(save as UTF-8 with BOM, or use ASCII only)")
@@ -804,13 +804,12 @@ for name in names:
             check_bytes(rel)
             if f.endswith(".md"):
                 src = text if f == "SKILL.md" else read(rel) or ""
-                for n, line in enumerate(src.split("\n"), 1):
-                    m = HOME_FOLDER.search(line)
-                    if m:
-                        err(f"{rel}:{n}", f"home folder of a person ({m.group()}); write <you> for the name")
-                    m = ONE_PERSON.search(line)
-                    if m:
-                        warn(f"{rel}:{n}", f"{m.group()!r} reads like notes about one person; write \"the owner\" or \"they\"")
+                for m in HOME_FOLDER.finditer(src):
+                    n = src.count("\n", 0, m.start()) + 1
+                    err(f"{rel}:{n}", f"home folder of a person ({m.group()}); write <you> for the name")
+                for m in ONE_PERSON.finditer(src):
+                    n = src.count("\n", 0, m.start()) + 1
+                    warn(f"{rel}:{n}", f"{m.group()!r} reads like notes about one person; write \"the owner\" or \"they\"")
                 # frontmatter holds no links
                 md = without_code(body if f == "SKILL.md" else src)
                 for m in (m for link in LINKS for m in link.finditer(md)):

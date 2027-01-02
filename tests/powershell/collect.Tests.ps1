@@ -790,6 +790,16 @@ Describe 'Write-RedactionBanner' {
         $script:said | Should -Match ([regex]::Escape('1 folder(s) and 1 drive(s) from %USERPROFILE%'))
         $script:said | Should -Not -Match '(?i)jdoe'
     }
+
+    It 'says when a folder does not exist, because a name that is not the one on disk hides nothing' {
+        New-Item -ItemType Directory -Path (Join-Path $TestDrive "M$([char]0xFC)ller plans") | Out-Null
+        $dirs = "$TestDrive/M$([char]0xFC)ller plans", "$TestDrive/Mu$([char]0x308)ller plans", '//nas.invalid/share/x'  # the same name in its other form, and a share
+        Write-RedactionBanner -Path $configPath -RedactDirs $dirs -Rules (New-TestRules -RedactDirs $dirs)
+        $script:said | Should -Not -Match 'NOT FOUND'
+        $dirs += "$TestDrive/M$([char]0xFC)llerplans"
+        Write-RedactionBanner -Path $configPath -RedactDirs $dirs -Rules (New-TestRules -RedactDirs $dirs)
+        $script:said | Should -Match '4 folder\(s\) from -RedactDirs\. NOT FOUND: 1 of these folders'
+    }
 }
 
 Describe 'Section: redacts before writing, and indexes the file' {

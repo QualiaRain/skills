@@ -45,12 +45,13 @@ function Read-RedactionConfig([string]$Path) {
     return $cfg
 }
 # Called once the rules exist, so the config path (it sits in the profile) is printed redacted. The
-# counts show a folder that did not arrive.
+# counts show a folder that did not arrive, and NOT FOUND one that did, but with a name that hides nothing.
 function Write-RedactionBanner([string]$Path, $Config, [string[]]$RedactDirs, [hashtable]$Rules) {
     $shown = Redact $Path $Rules
     $extra = ''
     if ($RedactDirs) { $extra += " + $(@($RedactDirs).Count) folder(s) from -RedactDirs" }
     if ($Config) { $extra += " + $(@($Config.fenced_dirs | Where-Object { $_ }).Count) folder(s) and $(@($Config.fenced_drives | Where-Object { $_ }).Count) drive(s) from $shown" }
+    if ($Rules.NotFound) { $extra += ". NOT FOUND: $($Rules.NotFound) of these folders. If its drive is connected, its name on disk is another one, and that is not hidden: copy it from Explorer." }
     if ($extra) { Write-Host "Redaction: built-in (profile path, user, host, domain)$extra" }
     else { Write-Host "Redaction: built-in only (profile path, user, host, domain). Add private folders with -RedactDirs or a config file at $shown." }
 }
@@ -58,23 +59,24 @@ function Write-RedactionBanner([string]$Path, $Config, [string[]]$RedactDirs, [h
 # here. With -Paths a comma splits only where a new path starts: 'D:/Smith, Jones and Co' is one folder, and
 # so is D:/Smith,%20Jones: %20, or %C3 with another byte behind it, begins no %VARIABLE%.
 function Expand-ListArg([string[]]$Value, [switch]$Paths) {
-    $separator = if ($Paths) { ',(?=\s*[''"]?(?:[A-Za-z]:|[~$\\/]|%(?![2-7][0-9a-f]|[c-f][0-9a-f]%[89ab][0-9a-f])))' } else { ',' }
-    $Value | Where-Object { $_ } | ForEach-Object { $_ -split $separator } | ForEach-Object { $_.Trim().Trim("'", '"').Trim() } | Where-Object { $_ }
+    $separator = if ($Paths) { ',(?=\s*[''"]?(?:[A-Za-z]:|[~$\\/]|%(?![2-7][0-9A-Fa-f]|[C-Fc-f][0-9A-Fa-f]%[89ABab][0-9A-Fa-f])))' } else { ',' }
+    $Value | Where-Object { $_ } | ForEach-Object { $_ -csplit $separator } | ForEach-Object { $_.Trim().Trim("'", '"').Trim() } | Where-Object { $_ }
 }
 # The path as Windows has it: without \..\, or a dot or space at its end. Windows gives a long name an 8.3 name
 # too (C:\PROGRA~1), which TEMP, services and crash messages show. If that exists, this gives the long one.
 function Get-LongPath([string]$Path) {
-    if ($Path -match '^(?:[A-Za-z]:|[\\/])[\\/]') { try { return [IO.Path]::GetFullPath($Path) } catch { } }
+    if ($Path -cmatch '^(?:[A-Za-z]:|[\\/])[\\/]') { try { return [IO.Path]::GetFullPath($Path) } catch { } }
     $Path
 }
 # A name as a pattern. In a URL any character but a letter or digit can be %XX (%C3%BC for an accented letter, %20
-# or + for a space). A command line may have a backslash before a space, and an apostrophe twice. On a Turkish
-# system (?i) does not take I for i. Character codes, because PowerShell 7 holds the wide space of Japanese input
-# and others for equal to ' '.
+# or + for a space). A command line may have a backslash before a space, and an apostrophe twice. Turkish has two
+# letters i, and on a Turkish system I is the capital of the other one, so all four count as one here. That is also
+# why paths are compared with -cmatch or CultureInvariant: there [A-Za-z] can miss I when case is ignored.
+# Character codes, because PowerShell 7 holds the wide space of Japanese input and others for equal to ' '.
 function Get-NamePattern([string]$Name) {
     [regex]::Replace($Name, '[\ud800-\udbff][\udc00-\udfff]|[^A-HJ-Za-hj-z0-9]', {
         param($m)
-        $plain = switch ([int]$m.Value[0]) { 32 { '\\? |\+' } 39 { "'{1,2}" } 73 { '[iI]' } 105 { '[iI]' } default { [regex]::Escape($m.Value) } }
+        $plain = switch ([int]$m.Value[0]) { 32 { '\\? |\+' } 39 { "'{1,2}" } { $_ -in 73, 105, 304, 305 } { '[iI\u0130\u0131]' } default { [regex]::Escape($m.Value) } }
         $encoded = ([Text.Encoding]::UTF8.GetBytes($m.Value) | ForEach-Object { '%{0:X2}' -f $_ }) -join ''
         "(?:$plain|$encoded)"
     })
@@ -113,6 +115,7 @@ function New-RedactionRules {
     $fencedDirs = @()
     if ($cfg -and $cfg.fenced_dirs) { $fencedDirs += @($cfg.fenced_dirs) }
     if ($RedactDirs) { $fencedDirs += $RedactDirs }
+    $notFound = 0
     $fencedDirs = @($fencedDirs | Where-Object { $_ -and "$_".Trim() } | ForEach-Object {
         $dir = [Environment]::ExpandEnvironmentVariables("$_".Trim()) -replace '^~(?=[\\/]|$)', ($HomeDir -replace '\\', '/')
         $dir = ((Get-LongPath $dir) -replace '\\', '/').TrimEnd('/')
@@ -120,16 +123,20 @@ function New-RedactionRules {
         # that is not UTF-8 gives U+FFFD for each accented letter, D:\taxes without quotes in Git Bash arrives
         # as D:taxes, a * stands for nothing here, nor does $env:X, nor %X% when X is not set. %20, %C3%BC
         # and the like in an encoded name are no %X%. And D:/a;E:/b is two folders.
-        if ($_ -isnot [string] -or $_ -match '[\x00-\x1f\ufffd*?"<>|]' -or $dir -match '(?<!%[0-9a-f]{2})%(?!\d|[0-9a-f]{2}%[89ab][0-9a-f])\w+%|\$\{?env:' -or $dir -notmatch '^(?:[A-Za-z]:?$|[A-Za-z]:/[^:]*$|/.)') {
+        if ($_ -isnot [string] -or $_ -match '[\x00-\x1f\ufffd*?"<>|]' -or $dir -match '(?<!%[0-9a-f]{2})%(?!\d|[0-9a-f]{2}%[89ab][0-9a-f])\w+%|\$\{?env:' -or $dir -cnotmatch '^(?:[A-Za-z]:?$|[A-Za-z]:/[^:]*$|/.)') {
             throw "Redaction: the folder '$($_ -replace '[\x00-\x1f\ufffd]', '?')' is not a full path in plain text. Write D:/x, not D:\x, without a wildcard or a variable that is not set, and save the file as UTF-8 if it comes from the config - refusing to run."
         }
-        $dir
+        # An accented letter can be stored as one character or as two, and both look the same.
+        $same = @($dir; if ($dir -cmatch '[^\x00-\x7f]') { $dir.Normalize(), $dir.Normalize('FormD') | Where-Object { -not $_.Equals($dir) } })
+        # A share is not asked: one that is offline would hold up the sweep.
+        if ($dir -cmatch '^[A-Za-z]:/.' -and -not ($same | Where-Object { Test-Path -LiteralPath $_ -EA SilentlyContinue })) { $notFound++ }
+        $same
     })
     $fencedDrives = @()
     if ($cfg -and $cfg.fenced_drives) { $fencedDrives += @($cfg.fenced_drives) }
     # A drive root is a fenced drive: as a folder pattern, 'D:/' would also match the end of 'Enabled:'.
-    $fencedDrives += @($fencedDirs | Where-Object { $_ -match '^[A-Za-z]:?/*$' })
-    $fencedDirs = @($fencedDirs | Where-Object { $_ -notmatch '^[A-Za-z]:?/*$' })
+    $fencedDrives += @($fencedDirs | Where-Object { $_ -cmatch '^[A-Za-z]:?/*$' })
+    $fencedDirs = @($fencedDirs | Where-Object { $_ -cnotmatch '^[A-Za-z]:?/*$' })
 
     # The rest of a fenced path. Names hold spaces and apostrophes, so only a double quote, < > |, a tab,
     # a line end or two spaces (a table column) end it. Unquoted, it takes the text after it too. Defender
@@ -137,7 +144,9 @@ function New-RedactionRules {
     $tail = '(?:->|[^\t\r\n "<>|])*(?: (?:->|[^\t\r\n "<>|])+)*'
     # A URL can have %5C or %2F for a slash, and a name can start right behind such a character.
     $slash = '(?:[\\/]|%5C|%2F)'
-    $start = '(?:(?<![A-Za-z0-9])|(?<=%[0-9a-f]{2}))'
+    # What makes a name part of a longer word. Not the letters of Japanese and Chinese, which have no spaces.
+    $wordLetter = '[A-Za-z0-9\u00c0-\u024f\u1e00-\u1eff]'
+    $start = "(?:(?<!$wordLetter)|(?<=%[0-9a-f]{2}))"
     $patterns = New-Object System.Collections.Generic.List[string]
     # Bare folder names are DERIVED from the same config, never hard-coded here: a second copy of the
     # fenced list living in a script is exactly the drift this redaction exists to prevent.
@@ -158,7 +167,7 @@ function New-RedactionRules {
         $leafNames.Add('(?i)(?<=' + $slash + '|->)' + $notInDate + $leaf + '(?:' + $slash + $tail + '|(?=\.?(?:[\s"''<>|:;,)\]}]|$)))')
     }
     # Built-in layer: applied after the fenced paths (which may sit under the profile), longest value first.
-    $profilePattern = if ($UserProfile) { '(?i)' + (@(Get-PathPart $UserProfile) -join ($slash + '+')) + '(?![A-Za-z0-9])' }
+    $profilePattern = if ($UserProfile) { '(?i)' + (@(Get-PathPart $UserProfile) -join ($slash + '+')) + "(?!$wordLetter)" }
     $builtin = New-Object System.Collections.Generic.List[object]
     # Longest first: a host named after its user (JOHN-DESKTOP) must become [HOST], not [USER]-DESKTOP.
     $namePairs = @(@($UserName, '[USER]'), @($ComputerName, '[HOST]'), @($UserDomain, '[DOMAIN]')) |
@@ -168,7 +177,7 @@ function New-RedactionRules {
         if ($pair[0] -and $pair[0].Length -ge 3) {
             # Parenthesize the pattern: in PowerShell ',' binds tighter than '+', so @('a' + 'b', 'c')
             # is ONE string ('a' + ('b','c')), not a pattern/replacement pair, and redaction silently fails.
-            $builtin.Add(@(('(?i)' + $start + (Get-NamePattern $pair[0]) + '(?![A-Za-z0-9])'), $pair[1]))
+            $builtin.Add(@(('(?i)' + $start + (Get-NamePattern $pair[0]) + "(?!$wordLetter)"), $pair[1]))
         }
     }
     $excludedLetters = @()
@@ -185,26 +194,57 @@ function New-RedactionRules {
         $patterns.Add('(?i)(?<![A-Za-z0-9])' + (Get-NamePattern $letter) + ':(?![A-Za-z0-9])')
         foreach ($p in Get-VariablePattern $drv) { $patterns.Add('(?i)' + $p + $tail) }
     }
-    return @{ Patterns = $patterns; UserProfile = $profilePattern; LeafNames = $leafNames; Builtin = $builtin; ExcludedLetters = $excludedLetters }
+    return @{ Patterns = $patterns; UserProfile = $profilePattern; LeafNames = $leafNames; Builtin = $builtin; ExcludedLetters = $excludedLetters; NotFound = $notFound }
 }
 # $Rules defaults to the script-level $redaction built in the main body below.
 function Redact([string]$text, [hashtable]$Rules = $redaction) {
     if ([string]::IsNullOrEmpty($text)) { return $text }
-    foreach ($p in $Rules.Patterns) { $text = [regex]::Replace($text, $p, '[FENCED]') }
+    foreach ($p in $Rules.Patterns) { $text = [regex]::Replace($text, $p, '[FENCED]', 'CultureInvariant') }
     # Before the names, or a fenced folder called like the user (D:/me) would cut every path in the profile.
-    if ($Rules.UserProfile) { $text = [regex]::Replace($text, $Rules.UserProfile, '%USERPROFILE%') }
-    foreach ($p in $Rules.LeafNames) { $text = [regex]::Replace($text, $p, '[FENCED-NAME]') }
-    foreach ($b in $Rules.Builtin) { $text = [regex]::Replace($text, $b[0], $b[1]) }
+    if ($Rules.UserProfile) { $text = [regex]::Replace($text, $Rules.UserProfile, '%USERPROFILE%', 'CultureInvariant') }
+    foreach ($p in $Rules.LeafNames) { $text = [regex]::Replace($text, $p, '[FENCED-NAME]', 'CultureInvariant') }
+    foreach ($b in $Rules.Builtin) { $text = [regex]::Replace($text, $b[0], $b[1], 'CultureInvariant') }
     return $text
 }
-# The process table of nvidia-smi cuts a long path from the left: ...vate\Acme plan\render.exe. The folder can no
-# longer be recognised then, so only the file name may stay.
-function Hide-CutPath([string]$Line) { $Line -replace '\.\.\..*\\', '...\' }
+# Of the programs nvidia-smi lists, only the file name may stay, because the folder may not be recognised. The table
+# cuts a long path from the left: ...vate\Acme plan\render.exe. And an accented letter may arrive as another one:
+# NVIDIA documents these names as ANSI text, while PowerShell reads the code page of the console.
+function Hide-CutPath([string]$Line) { $Line -creplace '(?:\.\.\.|[A-Za-z]:\\).*\\', '...\' }
 function Trunc([string]$s, [int]$n) {
     if (-not $s) { return '' }
     $s = Redact $s   # before the cut, or a name cut in half no longer matches; before line ends are collapsed
     $s = ($s -replace '\s+', ' ').Trim()
     if ($s.Length -gt $n) { return $s.Substring(0, $n) + '...' } else { return $s }
+}
+
+# -match does not take I for i on a Turkish system.
+function Test-Match([string]$Text, [string]$Pattern) { [regex]::IsMatch($Text, $Pattern, 'IgnoreCase, CultureInvariant') }
+# The culture of this system, but with one way to write dates and numbers: 01/02/2027 is two days, and Thai and Saudi
+# systems count years by other calendars. It keeps its name, by which Windows PowerShell finds the texts of events.
+function Get-PlainCulture {
+    $invariant = [Globalization.CultureInfo]::InvariantCulture
+    $culture = [Globalization.CultureInfo]::CurrentCulture.Clone()
+    $culture.NumberFormat = $invariant.NumberFormat.Clone()
+    $culture.DateTimeFormat = $invariant.DateTimeFormat.Clone()
+    $culture.DateTimeFormat.ShortDatePattern = 'yyyy-MM-dd'
+    $culture
+}
+# Get-Counter knows a counter only by its name in the language of the system. The registry has all names by number,
+# in English (009) and in that language, as one list: number, name, number, name.
+function Get-LocalCounterPath([string[]]$Path) {
+    $perflib = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Perflib'
+    $english = @((Get-ItemProperty "$perflib\009" -EA SilentlyContinue).Counter)
+    $own = @((Get-ItemProperty "$perflib\CurrentLanguage" -EA SilentlyContinue).Counter)
+    foreach ($p in $Path) {
+        if ($p -notmatch '^\\([^\\(]+)(\([^)]*\))?\\(.+)$') { $p; continue }
+        $object, $instance, $counter = $matches[1], $matches[2], $matches[3]
+        $object, $counter = foreach ($name in $object, $counter) {
+            $i = [array]::IndexOf($english, $name)
+            $j = if ($i -gt 0) { [array]::IndexOf($own, $english[$i - 1]) } else { -1 }
+            if ($j -ge 0 -and $own[$j + 1]) { $own[$j + 1] } else { $name }
+        }
+        "\$object$instance\$counter"
+    }
 }
 
 function Section([string]$name, [scriptblock]$body) {
@@ -218,9 +258,10 @@ function Section([string]$name, [scriptblock]$body) {
     $buf = New-Object System.Collections.Generic.List[object]
     $err = $null
     $ps = [powershell]::Create('CurrentRunspace').AddScript({
-        param($body, $buf)
+        param($body, $buf, $culture)
+        [Threading.Thread]::CurrentThread.CurrentCulture = $culture  # set here: this pipeline starts with the one of the host
         & $body 2>&1 | ForEach-Object { if ($_ -is [Management.Automation.ErrorRecord]) { $buf.Add("ERROR: $_") } else { $buf.Add($_) } }
-    }).AddArgument($body).AddArgument($buf)
+    }).AddArgument($body).AddArgument($buf).AddArgument((Get-PlainCulture))
     try { $null = $ps.Invoke() } catch { $err = $_.Exception.GetBaseException().Message } finally { $ps.Dispose() }
     # Without the blanks that fill up a table.
     $out = ($buf | Out-String -Width 4096 -Stream | ForEach-Object { $_.TrimEnd() + "`r`n" }) -join ''
@@ -268,10 +309,10 @@ Section '00_system' {
     $cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -EA SilentlyContinue
     $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
     "Now: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')   Collector elevated: $isAdmin   PS version: $($PSVersionTable.PSVersion)"
-    "OS: $($os.Caption) $($os.Version) build $($os.BuildNumber).$($cv.UBR)  DisplayVersion: $($cv.DisplayVersion)  InstallDate: $($os.InstallDate)"
-    "LastBoot: $($os.LastBootUpTime)  Uptime: $((Get-Date) - $os.LastBootUpTime)"
+    "OS: $($os.Caption) $($os.Version) build $($os.BuildNumber).$($cv.UBR)  DisplayVersion: $($cv.DisplayVersion)  InstallDate: $('{0:yyyy-MM-dd HH:mm:ss}' -f $os.InstallDate)"
+    "LastBoot: $('{0:yyyy-MM-dd HH:mm:ss}' -f $os.LastBootUpTime)  Uptime: $((Get-Date) - $os.LastBootUpTime)"
     "Model: $($cs.Manufacturer) $($cs.Model)  RAM: $([math]::Round($cs.TotalPhysicalMemory/1GB,1)) GB  HypervisorPresent: $($cs.HypervisorPresent)  AutomaticManagedPagefile: $($cs.AutomaticManagedPagefile)"
-    "Board: $($bb.Manufacturer) $($bb.Product)  BIOS: $($bios.SMBIOSBIOSVersion) released $($bios.ReleaseDate)"
+    "Board: $($bb.Manufacturer) $($bb.Product)  BIOS: $($bios.SMBIOSBIOSVersion) released $('{0:yyyy-MM-dd}' -f $bios.ReleaseDate)"
     "Workgroup/Domain: $($cs.Domain)  PartOfDomain: $($cs.PartOfDomain)"
     "FastStartup(HiberbootEnabled): $((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power' -EA SilentlyContinue).HiberbootEnabled)"
     "Pending reboot flags:"
@@ -306,8 +347,8 @@ Section '01_reliability' {
 Section '02_events_system_errors' {
     "Log sizes / retention:"
     Get-WinEvent -ListLog System, Application, Security, 'Microsoft-Windows-Windows Defender/Operational' -EA SilentlyContinue | Select-Object LogName, RecordCount, @{n = 'SizeMB'; e = { [math]::Round($_.FileSize / 1MB, 1) } }, @{n = 'MaxMB'; e = { [math]::Round($_.MaximumSizeInBytes / 1MB, 1) } }, LastWriteTime, IsLogFull | Format-Table -AutoSize
-    $oldest = Get-WinEvent -LogName System -Oldest -MaxEvents 1 -EA SilentlyContinue; "System log oldest record: $($oldest.TimeCreated)"
-    $oldestA = Get-WinEvent -LogName Application -Oldest -MaxEvents 1 -EA SilentlyContinue; "Application log oldest record: $($oldestA.TimeCreated)"
+    $oldest = Get-WinEvent -LogName System -Oldest -MaxEvents 1 -EA SilentlyContinue; "System log oldest record: {0:yyyy-MM-dd HH:mm:ss}" -f $oldest.TimeCreated
+    $oldestA = Get-WinEvent -LogName Application -Oldest -MaxEvents 1 -EA SilentlyContinue; "Application log oldest record: {0:yyyy-MM-dd HH:mm:ss}" -f $oldestA.TimeCreated
     $ev = @(Get-WinEvent -FilterHashtable @{LogName = 'System'; Level = 1, 2; StartTime = $since14 } -EA SilentlyContinue)
     "Critical+Error System events, 14d: $($ev.Count)"
     "Per day:"
@@ -354,7 +395,7 @@ Section '04_events_application_errors' {
     }
     "Faulting apps (Application Error 1000 / Application Hang 1002, 30d):"
     Get-WinEvent -FilterHashtable @{LogName = 'Application'; ProviderName = 'Application Error', 'Application Hang'; StartTime = $since30 } -EA SilentlyContinue | ForEach-Object {
-        if ($_.Message -match '(?:Faulting application name: |The program )([^,\s]+)') { $matches[1] } else { 'unknown' }
+        if ($_.Id -in 1000, 1002) { $_.Properties[0].Value } else { 'unknown' }  # the message is in the language of the system
     } | Group-Object | Sort-Object Count -Descending | Select-Object -First 25 | ForEach-Object { "  {0,4}  {1}" -f $_.Count, $_.Name }
     "Most recent 50 (newest first):"
     $ev | Sort-Object TimeCreated -Descending | Select-Object -First 50 | ForEach-Object { "  {0:yyyy-MM-dd HH:mm:ss}  L{1} {2,-40} {3,6}  {4}" -f $_.TimeCreated, $_.Level, $_.ProviderName, $_.Id, (Trunc $_.Message 220) }
@@ -410,7 +451,7 @@ Section '05_events_hardware_stability' {
     # Every event query in this section goes through Q, which catches per-query and records the failure.
     function Q([hashtable]$fh) {
         try { return @(Get-WinEvent -FilterHashtable $fh -EA Stop) }
-        catch { if ($_.Exception.Message -notmatch 'No events were found') { $script:qerrs.Add(("{0} | {1}" -f (($fh.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value -join ',')" }) -join ' '), $_.Exception.Message)) }; return @() }
+        catch { if ($_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*') { $script:qerrs.Add(("{0} | {1}" -f (($fh.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value -join ',')" }) -join ' '), $_.Exception.Message)) }; return @() }
     }
     foreach ($c in $checks) {
         $fh = @{ LogName = $c.L; ProviderName = $c.P; StartTime = $since30 }
@@ -514,14 +555,16 @@ Section '08_memory_cpu_power' {
     Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature -EA SilentlyContinue | ForEach-Object { "  {0}: {1:N1} C" -f $_.InstanceName, (($_.CurrentTemperature / 10) - 273.15) }
     "Perf counters (5 x 1s samples, averaged):"
     $ctr = '\Processor(_Total)\% Processor Time', '\Processor(_Total)\% Interrupt Time', '\Processor(_Total)\% DPC Time', '\Processor(_Total)\% Privileged Time', '\Processor Information(_Total)\% Processor Performance', '\System\Processor Queue Length', '\System\Context Switches/sec', '\Memory\Available MBytes', '\Memory\Pages/sec', '\Memory\Page Faults/sec', '\Memory\Committed Bytes', '\Memory\Pool Nonpaged Bytes', '\Memory\Pool Paged Bytes', '\Memory\Cache Bytes', '\Paging File(_Total)\% Usage', '\LogicalDisk(C:)\Avg. Disk Queue Length', '\LogicalDisk(C:)\% Disk Time', '\LogicalDisk(C:)\Avg. Disk sec/Read', '\LogicalDisk(C:)\Avg. Disk sec/Write', '\LogicalDisk(C:)\Disk Bytes/sec', '\Network Interface(*)\Bytes Total/sec'
+    $ctr = Get-LocalCounterPath $ctr
     $s = Get-Counter -Counter $ctr -SampleInterval 1 -MaxSamples 5 -EA SilentlyContinue
     $s.CounterSamples | Group-Object Path | ForEach-Object { "  {0,-75} {1,16:N2}" -f ($_.Name -replace '^\\\\[^\\]+', ''), (($_.Group | Measure-Object CookedValue -Average).Average) }
+    $ctr | Where-Object { $p = New-Object Management.Automation.WildcardPattern "*$_", 'IgnoreCase, CultureInvariant'; -not @($s.CounterSamples | Where-Object { $p.IsMatch($_.Path) }) } | ForEach-Object { "  not read: $_" }
     "Power plan:"; powercfg /getactivescheme 2>&1
     "Last wake:"; powercfg /lastwake 2>&1
     "Power requests (may need admin):"; powercfg /requests 2>&1 | Select-Object -First 40
-    "Processor min/max state (AC):"
-    powercfg /q SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN 2>&1 | Select-String 'Current AC Power Setting Index'
-    powercfg /q SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMAX 2>&1 | Select-String 'Current AC Power Setting Index'
+    "Processor min state, then max state (each plugged in, then on battery):"  # the last two lines in every language
+    powercfg /q SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN 2>&1 | Where-Object { "$_".Trim() } | Select-Object -Last 2
+    powercfg /q SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMAX 2>&1 | Where-Object { "$_".Trim() } | Select-Object -Last 2
     "Sleep/hibernate availability:"; powercfg /a 2>&1
     "Driver Verifier:"; verifier /querysettings 2>&1 | Select-Object -First 12
 }
@@ -539,7 +582,7 @@ Section '09_gpu' {
         "nvidia-smi -q (PERFORMANCE,TEMPERATURE,POWER,CLOCK):"
         nvidia-smi -q -d 'PERFORMANCE,TEMPERATURE,POWER,CLOCK' 2>&1 | Select-Object -First 220
         "GPU compute processes:"
-        nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv 2>&1
+        nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv 2>&1 | ForEach-Object { Hide-CutPath "$_" }
         "nvidia-smi header (utilization/mem/processes):"
         nvidia-smi 2>&1 | Select-Object -First 40 | ForEach-Object { Hide-CutPath "$_" }
     } else { 'nvidia-smi not on PATH' }
@@ -575,9 +618,9 @@ Section '11_services_startup_tasks' {
         if ($svc) { "  {0,-24} {1,-10} {2}" -f $svc.Name, $svc.Status, $svc.StartType } else { "  {0,-24} (absent)" -f $n }
     }
     "Non-Microsoft services (running; path outside Windows dir):"
-    Get-CimInstance Win32_Service | Where-Object { $_.State -eq 'Running' -and $_.PathName -notmatch '(?i)\\Windows\\(System32|SysWOW64|servicing|WinSxS)' } | Select-Object Name, StartMode, StartName, PathName | Format-Table -AutoSize
+    Get-CimInstance Win32_Service | Where-Object { $_.State -eq 'Running' -and -not (Test-Match $_.PathName '\\Windows\\(System32|SysWOW64|servicing|WinSxS)') } | Select-Object Name, StartMode, StartName, PathName | Format-Table -AutoSize
     "Non-Microsoft services (stopped, auto):"
-    Get-CimInstance Win32_Service | Where-Object { $_.State -ne 'Running' -and $_.StartMode -eq 'Auto' -and $_.PathName -notmatch '(?i)\\Windows\\(System32|SysWOW64|servicing|WinSxS)' } | Select-Object Name, StartMode, State, PathName | Format-Table -AutoSize
+    Get-CimInstance Win32_Service | Where-Object { $_.State -ne 'Running' -and $_.StartMode -eq 'Auto' -and -not (Test-Match $_.PathName '\\Windows\\(System32|SysWOW64|servicing|WinSxS)') } | Select-Object Name, StartMode, State, PathName | Format-Table -AutoSize
     "Startup commands (Win32_StartupCommand):"
     Get-CimInstance Win32_StartupCommand | Select-Object Name, Location, Command, User | Format-Table -AutoSize
     "Run / RunOnce keys:"
@@ -635,7 +678,7 @@ Section '12_processes' {
     "Thread hogs (>300 threads):"; $rows | Where-Object { $_.Threads -gt 300 } | Sort-Object Threads -Descending | Select-Object Name, Id, Threads, Handles, WS_MB | Format-Table -AutoSize
     "Instance counts (top 20 names):"; $rows | Group-Object Name | Sort-Object Count -Descending | Select-Object -First 20 | ForEach-Object { "  {0,4}  {1,-30} sum WS {2,8} MB  sum CPU% {3}" -f $_.Count, $_.Name, (($_.Group | Measure-Object WS_MB -Sum).Sum), (($_.Group | Measure-Object CpuPct -Sum).Sum) }
     "Distinct process names with paths outside Windows / Program Files:"
-    $rows | Where-Object { $_.Path -and $_.Path -notmatch '^(?i)C:\\(Windows|Program Files|Program Files \(x86\))\\' } | Sort-Object Name -Unique | Select-Object Name, Company, Path | Format-Table -AutoSize
+    $rows | Where-Object { $_.Path -and -not (Test-Match $_.Path '^C:\\(Windows|Program Files|Program Files \(x86\))\\') } | Sort-Object Name -Unique | Select-Object Name, Company, Path | Format-Table -AutoSize
     "Processes started in last 24h (newest first, max 40):"
     $rows | Where-Object { $_.Start -and $_.Start -gt (Get-Date).AddHours(-24) } | Sort-Object Start -Descending | Select-Object -First 40 Start, Name, Id, WS_MB, Company | Format-Table -AutoSize
     "Long-lived heavy processes (started before last 24h, WS > 500 MB):"
@@ -670,7 +713,7 @@ Section '13_network' {
     "winhttp proxy:"; netsh winhttp show proxy 2>&1
     "Interface statistics (netstat -e):"; netstat -e 2>&1
     "Adapter advanced: power saving / offloads (Ethernet only):"
-    Get-NetAdapter -Physical -EA SilentlyContinue | Where-Object { $_.Status -eq 'Up' } | ForEach-Object { $a = $_; Get-NetAdapterAdvancedProperty -Name $a.Name -EA SilentlyContinue | Where-Object { $_.DisplayName -match 'Energy|Power|Green|Speed|Duplex|Interrupt|Jumbo|Flow' } | ForEach-Object { "  {0}: {1} = {2}" -f $a.Name, $_.DisplayName, $_.DisplayValue } }
+    Get-NetAdapter -Physical -EA SilentlyContinue | Where-Object { $_.Status -eq 'Up' } | ForEach-Object { $a = $_; Get-NetAdapterAdvancedProperty -Name $a.Name -EA SilentlyContinue | Where-Object { "$($_.DisplayName) $($_.RegistryKeyword)" -match 'Energy|EEE|Power|Green|Speed|Duplex|Interrupt|Jumbo|Flow' } | ForEach-Object { "  {0}: {1} = {2}" -f $a.Name, $_.DisplayName, $_.DisplayValue } }
 }
 
 # ---------------- 14 security / updates ----------------
@@ -691,8 +734,8 @@ Section '14_security_updates' {
     "Defender operational events (30d, detection/protection-state ids):"
     Get-WinEvent -FilterHashtable @{LogName = 'Microsoft-Windows-Windows Defender/Operational'; Id = 1006, 1007, 1008, 1015, 1116, 1117, 1118, 1119, 1120, 5001, 5004, 5007, 5008, 5010, 5012, 2001, 2003; StartTime = $since30 } -EA SilentlyContinue | Select-Object -First 40 | ForEach-Object { "  {0:yyyy-MM-dd HH:mm}  {1,5}  {2}" -f $_.TimeCreated, $_.Id, (Trunc $_.Message 240) }
     "Local users:"; Get-LocalUser -EA SilentlyContinue | Select-Object Name, Enabled, LastLogon, PasswordLastSet, PasswordRequired, Description | Format-Table -AutoSize
-    "Administrators group:"; Get-LocalGroupMember Administrators -EA SilentlyContinue | Select-Object Name, PrincipalSource, ObjectClass | Format-Table -AutoSize
-    "Remote Desktop Users group:"; Get-LocalGroupMember 'Remote Desktop Users' -EA SilentlyContinue | Select-Object Name | Format-Table -AutoSize
+    "Administrators group:"; Get-LocalGroupMember -SID S-1-5-32-544 -EA SilentlyContinue | Select-Object Name, PrincipalSource, ObjectClass | Format-Table -AutoSize
+    "Remote Desktop Users group:"; Get-LocalGroupMember -SID S-1-5-32-555 -EA SilentlyContinue | Select-Object Name | Format-Table -AutoSize
     "RDP: fDenyTSConnections=$((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' -EA SilentlyContinue).fDenyTSConnections) (1 = RDP disabled)"
     $pol = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -EA SilentlyContinue
     "UAC: EnableLUA=$($pol.EnableLUA) ConsentPromptBehaviorAdmin=$($pol.ConsentPromptBehaviorAdmin) PromptOnSecureDesktop=$($pol.PromptOnSecureDesktop)"
@@ -721,7 +764,7 @@ Section '15_installed_apps_recent' {
     "Installed/updated in last 45 days (InstallDate yyyymmdd, newest first):"
     $apps | Where-Object { $_.InstallDate -and $_.InstallDate -ge $cut } | Sort-Object InstallDate -Descending | Format-Table InstallDate, DisplayName, DisplayVersion, Publisher -AutoSize
     "Security/system-affecting software present (AV, VPN, overlays, RGB, tuning, virtualization, remote access):"
-    $apps | Where-Object { $_.DisplayName -match '(?i)antivirus|norton|mcafee|avast|avg|kaspersky|bitdefender|malwarebytes|vpn|nord|express|proton|wireguard|tailscale|zerotier|hamachi|overlay|rivatuner|afterburner|icue|armoury|aura|razer|synapse|logitech|g hub|corsair|nzxt|cam |lian|signalrgb|openrgb|hwinfo|throttlestop|process lasso|vmware|virtualbox|hyper-v|docker|wsl|teamviewer|anydesk|parsec|rustdesk|chrome remote|discord|steam|epic|battle\.net|gog|ea app|ubisoft|riot|vanguard|faceit|easy anti|battleye|wallpaper engine|voicemeeter|wave link|elgato|obs|nvidia|geforce|amd|intel|realtek|asus|msi|gigabyte|asrock' } | Sort-Object DisplayName | Format-Table DisplayName, DisplayVersion, Publisher -AutoSize
+    $apps | Where-Object { Test-Match $_.DisplayName 'antivirus|norton|mcafee|avast|avg|kaspersky|bitdefender|malwarebytes|vpn|nord|express|proton|wireguard|tailscale|zerotier|hamachi|overlay|rivatuner|afterburner|icue|armoury|aura|razer|synapse|logitech|g hub|corsair|nzxt|cam |lian|signalrgb|openrgb|hwinfo|throttlestop|process lasso|vmware|virtualbox|hyper-v|docker|wsl|teamviewer|anydesk|parsec|rustdesk|chrome remote|discord|steam|epic|battle\.net|gog|ea app|ubisoft|riot|vanguard|faceit|easy anti|battleye|wallpaper engine|voicemeeter|wave link|elgato|obs|nvidia|geforce|amd|intel|realtek|asus|msi|gigabyte|asrock' } | Sort-Object DisplayName | Format-Table DisplayName, DisplayVersion, Publisher -AutoSize
 }
 
 # ---------------- 16 display / input / user session ----------------

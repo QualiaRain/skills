@@ -248,6 +248,13 @@ Describe 'Redact: fenced folders (-RedactDirs and fenced_dirs)' {
         Redact $Line (New-TestRules -RedactDirs 'D:/Clients') | Should -Be $Want
     }
 
+    It 'finds a fenced folder behind a variable, as tasks and startup entries keep it' {
+        $r = New-TestRules -RedactDirs "$env:USERPROFILE/Private"
+        Redact 'wscript.exe "%USERPROFILE%\Private\diary sync.vbs"' $r | Should -Be 'wscript.exe "[FENCED]"'
+        Redact 'powershell -File $env:userprofile\Private\sync.ps1' $r | Should -Be 'powershell -File [FENCED]'
+        Redact '"%USERPROFILE%\Music\a.mp3"' $r | Should -Be '"%USERPROFILE%\Music\a.mp3"'
+    }
+
     It 'does not take \Device for a fenced D:\Dev' {
         $line = '[PROCESS] \Device\HarddiskVolume3\Windows\x.exe'
         Redact $line (New-TestRules -RedactDirs 'D:/Dev') | Should -Be $line

@@ -181,15 +181,14 @@ by its exit status.
 
 - **Write paths as `C:/Users/...`** (drive letter, forward slashes): Git Bash builtins, MSYS coreutils
   and native programs all accept it. Git Bash translates its own form, `/c/Users/...`, for a native
-  `.exe` only where an argument starts with it or has it right after `=` (`--out=/c/x`). **Anywhere
-  else (deeper in code or JSON, in a config file, on stdin) it stays as it is**: the program sees a
-  missing file, takes its "not found" branch and may exit 0 with no output, which looks like a broken
-  program.
-- **The same translation garbles an argument with any other `/` in those two places.**
-  `taskkill /PID 12 /F` arrives as `C:/Program Files/Git/PID 12 F:/`; `reg query KEY /v NAME`,
-  `gh api /repos/...` and `-f path=/docs` break the same way. Double the slash of a switch (`//PID`,
-  `//F`, `//v`), leave it off in an API path (`gh api repos/...`), or put `MSYS_NO_PATHCONV=1` before
-  the command.
+  `.exe` only in an environment variable or an argument, and by guessing: at its start, after `=`
+  (`--out=/c/x`) and in `open("/c/x")`, **but not in JSON or `open('/c/x')`, and never in a config
+  file or on stdin**. There the program sees a missing file, takes its "not found" branch and may exit
+  0 with no output, which looks like a broken program.
+- **The same guess garbles an argument with any other `/` in those places.** `taskkill /PID 12 /F`
+  arrives as `C:/Program Files/Git/PID 12 F:/`; `reg query KEY /v NAME`, `gh api /repos/...` and
+  `-f path=/docs` break the same way. Double the slash of a switch (`//PID`, `//F`, `//v`), leave it
+  off in an API path (`gh api repos/...`), or put `MSYS_NO_PATHCONV=1` before the command.
 - **Windows-native queries** (CIM/WMI, registry, services, .NET) need `reg.exe` and text parsing from
   Bash. The PowerShell tool does them in-process with native paths and objects.
 

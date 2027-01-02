@@ -454,6 +454,32 @@ Describe 'Redact: fenced folders (-RedactDirs and fenced_dirs)' {
     }
 }
 
+Describe 'Redact: names that PowerShell takes for equal or different by the language of the system' {
+    It 'tells the wide space of Japanese input and the no-break space from an ordinary one: U+<Code>' -ForEach @(
+        @{ Code = '3000' }, @{ Code = '00A0' }
+    ) {
+        $space = [string][char][Convert]::ToInt32($Code, 16)
+        Redact "D:\Tax${space}2024\x.pdf  D:\Tax 2024\x.pdf" (New-TestRules -RedactDirs "D:/Tax${space}2024") | Should -Be '[FENCED]  D:\Tax 2024\x.pdf'
+        Redact "C:\Users\J${space}Doe\x PC\J${space}Doe" (New-TestRules -UserName "J${space}Doe") | Should -Be '%USERPROFILE%\x PC\[USER]'
+    }
+
+    It 'hides both of two folders that sort as one, such as an accent in one character and in two' {
+        $one, $two = "D:/M$([char]0xFC)ller", "D:/Mu$([char]0x308)ller"
+        Redact "`"$one/x`" `"$two/x`"" (New-TestRules -RedactDirs $one, $two) | Should -Be '"[FENCED]" "[FENCED]"'
+    }
+
+    It 'takes I for i on a Turkish system too, where they are two letters' {
+        $thread = [Threading.Thread]::CurrentThread
+        $culture = $thread.CurrentCulture
+        $thread.CurrentCulture = 'tr-TR'
+        try {
+            $r = New-TestRules -UserName 'ismail' -ComputerName 'PC-I1' -RedactDirs 'D:/Private', $env:windir -Config ([pscustomobject]@{ fenced_drives = @('I:') })
+            $out = Redact 'C:\USERS\ISMAIL\x pc-i1 "D:\PRIVATE\x" "%WINDIR%\x" "file:///i%3A/x"' $r
+        } finally { $thread.CurrentCulture = $culture }
+        $out | Should -Be '%USERPROFILE%\x [HOST] "[FENCED]" "[FENCED]" "file:///[FENCED]"'
+    }
+}
+
 Describe 'New-RedactionRules: fenced_drives normalisation' {
     It 'normalises <Entry> to drive letter X' -ForEach @(
         @{ Entry = 'x' }, @{ Entry = 'X:' }, @{ Entry = 'x:\' }, @{ Entry = ' X:/ ' }

@@ -2,7 +2,7 @@
   {"query": "keep going until all the tests pass, I'm heading out", "should_trigger": true},
   {"query": "set this up as a loop that stops when the benchmark is under 200ms", "should_trigger": true},
   {"query": "ralph loop this refactor", "should_trigger": true},
-  {"query": "/goal", "should_trigger": true},
+  {"query": "should I use /goal or /loop to keep this migration going until tsc passes", "should_trigger": true},
   {"query": "leave it running overnight and verify each iteration", "should_trigger": true},
   {"query": "how do I measure whether the video edit is good enough, I can't define done", "should_trigger": true},
   {"query": "loop until the lint count hits zero, use a cheaper model to check", "should_trigger": true},

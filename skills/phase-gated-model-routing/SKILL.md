@@ -36,7 +36,7 @@ On Fable (low is usually enough for planning): clarify load-bearing assumptions,
 - recommended model + effort
 - a rough tool-call budget (powers the tripwires below)
 
-Writing it to a file matters: the downswapped model and the final verifier must not depend on chat history to know what success means. At wrap, fold anything durable into the project's real docs (HANDOFF.md etc.) and delete the plan file, so stale scratch plans don't mislead the next session.
+Writing it to a file matters: the downswapped model and the final verifier must not depend on chat history to know what success means. After §5 passes, fold anything durable into the project's real docs (HANDOFF.md etc.) and delete the plan file, so stale scratch plans don't mislead the next session.
 
 ### 2. Downswap early
 At the end of the opener — while the conversation is short and the swap is cheap — present the ask for the first execution phase. Defaults:
@@ -61,7 +61,7 @@ A flailing model doesn't reliably know it's flailing — never rely on the execu
 - phase exceeds **~2× its planned tool-call budget** with <half the acceptance criteria met
 - a verification pass rejects the same deliverable **twice**
 
-On a trip: halt, state plainly what tripped, present the ask. **Escalate effort first, model second** — ladder: effort +1 → next model up at medium → that model high.
+On a trip: halt, state plainly what tripped, present the ask. **Escalate effort first, model second** — ladder: effort +1 → next model up at medium → that model high. Exception: when what failed is a made-up specific (number, name, citation, flag, config key), skip the effort rung: check that piece against a source or a tool, or send it alone to the next model up (`sonnet-fabrication-calibration`).
 
 **De-escalation only at phase boundaries, never mid-phase.** Escalate eagerly, de-escalate lazily (hysteresis): being stuck wastes more than an oversized model does, and mid-phase flips are where cache churn costs.
 
@@ -82,8 +82,8 @@ To answer "what is the cheapest model that **reliably** does this task?" without
 
 1. **Ladder, not grid.** Wave 1 runs the cheapest model on all tasks; each later wave runs the next tier only on the previous wave's misses. Tasks no tier passes are reported as "none reliable". This assumes monotonicity (a stronger model passes what a cheaper one passes); say so in the report, and fall back to the full grid when you must prove it or rank every model.
 2. **Reliability = K/K** (default K=3). Run trials **sequentially with early exit**: the first failed trial drops that model for that task. Record pass counts so 2/3 shows as borderline, not a clean fail.
-3. **One cascade workflow**, not a subagent fan-out: the waves depend on each other and the savings come from per-stage `model` routing (see `workflow-cost-discipline`).
-4. **Strong-model judge, few judge calls.** The judge is the dominant cost; save on the number of calls (early exit, batched verdicts), never by using a weaker judge. Accept different-but-correct answers.
+3. **One cascade workflow, launched twice**, not a subagent fan-out: the savings come from per-stage `model` routing. Launch the cheapest tier alone, read its pass counts, then launch the remaining tiers on its misses (the checkpoint guardrail in `workflow-cost-discipline`).
+4. **Strong-model judge, few judge calls.** The judge is the dominant cost; save on the number of calls (early exit, batched verdicts), never by using a weaker judge. Different-but-correct answers must pass, so an answer key does not make this "anchored grading" that a cheaper model can do.
 5. **No answer leakage.** Solver and grader see different files; describe tasks by observable symptom, never by the fix; isolate the workspace if the answer key is reachable.
 6. **State the task bar's scope** (for example, "fix given the code" does not measure "find the bug in a repo") alongside the per-task verdicts.
 

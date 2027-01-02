@@ -1,6 +1,6 @@
 ---
 name: loop-engineering
-description: "Run Claude in a self-verifying agentic loop via /goal and /loop - a measurable goal, a separate cheaper verifier (writer is not grader), a mechanical stop. Triggers - set this up as a loop, keep going until X, loop until this is met, leave it running while I'm away, Ralph loop, bare /goal or /loop. Also when done is subjective (video, writing, design) - how do I measure X, I can't define done, what's the success criterion. Not one-shot tasks."
+description: "Run Claude in a self-verifying agentic loop via /goal and /loop - a measurable goal, a separate cheaper verifier (writer is not grader), a mechanical stop. Triggers - set this up as a loop, keep going until X, loop until this is met, leave it running while I'm away, Ralph loop, asks about /goal or /loop. Also when done is subjective (video, writing, design) - how do I measure X, I can't define done, what's the success criterion. Not one-shot tasks."
 ---
 
 # Loop engineering — running Claude in a self-verifying loop
@@ -46,10 +46,10 @@ Defer to `phase-gated-model-routing` + `workflow-cost-discipline` for model choi
 
 ## Write a stop condition that can't run away
 
-Launch as `/goal <condition>`; the predicate must be mechanical AND bounded:
+`/goal <condition>` is typed by the owner; unless `goal` is in your own skill list, you cannot start it. Hand them the exact line before they leave, and don't say a goal is running until its verdicts show in the transcript. `/loop` is a skill you can start yourself. The predicate must be mechanical AND bounded:
 
 - ✅ `/goal all tests in tests/auth pass AND ruff check is clean, OR stop after 15 turns`
-- ✅ `/goal every file under src/legacy/ migrated AND tsc --noEmit passes, OR stop after 25 turns`
+- ✅ `/goal grep -rl old-sdk src/legacy | wc -l prints 0 AND tsc --noEmit exits 0, OR stop after 25 turns`
 - ❌ `the code is good` (unmeasurable — never terminates cleanly)
 
 Add a **no-progress guard** ("stop if the same error repeats N turns"). Cap turns/budget *first*, then trust the loop.

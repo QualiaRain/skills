@@ -61,12 +61,13 @@ mislabeled artifacts/by-design choices as defects.
 
 ## Windows: the Ralph one-liner
 
-The famous Ralph one-liner `while :; do cat PROMPT.md | claude; done` is a **bash** idiom. You rarely
+The famous Ralph one-liner `while :; do cat PROMPT.md | claude; done` is a **bash** idiom
+(quoted as published; the documented form for piped input is `claude -p "..."`). You rarely
 need it now: `/goal` and `/loop` are native, safer (built-in evaluator + clean stop handling), and
 cross-platform. If you genuinely must shell-loop on Windows, it's pwsh:
-`while ($true) { Get-Content PROMPT.md | claude }` — but prefer the native commands. Hand-rolling it
-when `/goal` exists loses the built-in verifier, stop handling, and trust gating. The Ralph pattern
-recovers between turns by having a fresh turn re-read filesystem + git state, which is why a commit
+`while ($true) { Get-Content PROMPT.md | claude -p "Do the task on stdin" }` — but prefer the native
+commands. Hand-rolling it when `/goal` exists loses the built-in verifier, stop handling, and trust
+gating. The Ralph pattern recovers between turns by having a fresh turn re-read filesystem + git state, which is why a commit
 per iteration matters.
 
 ## Off-the-shelf: goalkeeper

@@ -78,8 +78,8 @@ the output folder as given):
   `[DOMAIN]` (names shorter than 3 characters are left alone so ordinary words are not shredded).
   A password or token becomes `[SECRET]` where a name gives it away (`--token x`, `/password:x`, `api_key=x`),
   and so does the account in a URL (`https://me:x@host`). **Others stay** (`-p x`, `net use ... x`): before you
-  share the output, read the command lines in `11_services_startup_tasks`, and the new services in
-  `14_security_updates` and `05_events_hardware_stability`.
+  share the output, read the command lines in `11_services_startup_tasks`, the new services and the Defender
+  detections in `14_security_updates`, and the new services in `05_events_hardware_stability`.
 - **Optional extra private folders and drives:** pass `-RedactDirs <paths>`, and/or keep a JSON file
   and point at it with `-RedactConfig <path>` (default `~/.claude/hooks/private_paths.json`):
 

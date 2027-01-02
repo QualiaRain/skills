@@ -189,7 +189,10 @@ function New-RedactionRules {
     # In the command line of a service, task or startup entry: what follows a switch or a name= that is called so, and the
     # account in a URL. Others get past it, so SKILL.md has those lines read before the files are shared.
     $secret = '(?:(?<!PublicKey)token|password|passwd|pwd|passphrase|secret|(?:api|auth|access|account|secret|private|shared|license)[-_]?key|(?<!by|com)pass|(?<![a-z])pw)'
-    $builtin.Add(@(('(?i)(' + $secret + '(?:=|(?<=(?<![^\s"''])(?:--?|/)[\w-]*)(?::| +))|Bearer +)(?:"[^"\r\n]*"?|''[^''\r\n]*''|[^\s"]+)'), '$1[SECRET]'))
+    # The first kind of value is one in parentheses: -Password (ConvertTo-SecureString 'x' -AsPlainText -Force).
+    $value = '(?:\((?:[^()"''\r\n]|"[^"\r\n]*"|''[^''\r\n]*''|\([^()\r\n]*\))*\)?[^\s"]*|"[^"\r\n]*"?|''[^''\r\n]*''|[^\s"]+)'
+    # (?=[: ]) stands before the lookbehind because that one reads back to the start of the word, once for each name in it.
+    $builtin.Add(@(('(?i)(' + $secret + '(?:=|(?=[: ])(?<=(?<![^\s"''])(?:--?|/)[\w.-]*)(?::| +))|Bearer +)' + $value), '$1[SECRET]'))
     $builtin.Add(@('(?<=://)[^\s/?#"''<>|]+@', '[SECRET]@'))
     $excludedLetters = @()
     foreach ($drv in $fencedDrives) {

@@ -2,7 +2,7 @@
 # Add-Type is mocked and a FAKE DC2 (same structs, fake static methods) is compiled instead, so the
 # script runs against three made-up display paths and never calls QueryDisplayConfig. Get-ChildItem is
 # mocked so the registry sections read nothing.
-# The fake returns rc=31 for any device-info call whose header type/size/id is wrong: that is what the
+# The fake returns rc=31 for any device-info call whose header type/size/adapter/id is wrong: that is what the
 # real API does when the nested-struct copy footgun (see the script's header) zeroes the header.
 
 BeforeAll {
@@ -33,10 +33,13 @@ public static class DC2 {
     paths[1].targetInfo.id = 8; paths[1].sourceInfo.id = 1; paths[1].targetInfo.outputTechnology = 0x80000000;
     paths[1].targetInfo.refreshRate.Numerator = 60; paths[1].targetInfo.refreshRate.Denominator = 1;
     paths[2].targetInfo.id = 9; paths[2].sourceInfo.id = 2; paths[2].targetInfo.outputTechnology = 0xFFFFFFFF;
+    for (int i = 0; i < 3; i++) {
+      paths[i].targetInfo.adapterId.LowPart = 100 + paths[i].targetInfo.id; paths[i].sourceInfo.adapterId.LowPart = 200 + paths[i].sourceInfo.id;
+    }
     return 0;
   }
   static bool HeaderOk(HEADER h, uint type, Type t, bool source) {
-    if (h.type != type || h.size != (uint)Marshal.SizeOf(t)) { return false; }
+    if (h.type != type || h.size != (uint)Marshal.SizeOf(t) || h.adapterId.LowPart != (source ? 200u : 100u) + h.id) { return false; }
     return source ? (h.id <= 2) : (h.id >= 7 && h.id <= 9);
   }
   public static int GetTargetName(ref TARGET_DEVICE_NAME p) {

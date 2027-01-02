@@ -3,7 +3,7 @@
 # Use it as an A/B: if the fault disappears at a lower refresh, the link is the problem (cable, DSC,
 # DP/HDMI version negotiated) rather than the panel or the PC's colour stack.
 #
-# Usage: set_hz.ps1 -Hz 120        then re-run the probes        then set_hz.ps1 -Hz 240
+# Usage: set_hz.ps1 -Hz 120, then re-run the probes, then run the "Restore with:" line it printed
 #
 # FOOTGUN: PowerShell converts $null to "" when binding a .NET *string* parameter, so passing $null as
 # the device name makes EnumDisplaySettingsW return ok=False and ChangeDisplaySettingsExW return -5.

@@ -289,6 +289,20 @@ Describe 'Read-RedactionConfig (fail closed)' {
         @($r.ExcludedLetters).Count | Should -Be $Drives
     }
 
+    It 'fences a folder with an accented name from a config saved as UTF-8 without a BOM' {
+        # Windows PowerShell 5.1 reads such a file as ANSI unless told otherwise.
+        $name = 'M' + [char]0xFC + 'ller'
+        $p = Join-Path $TestDrive 'utf8.json'
+        [IO.File]::WriteAllText($p, '{"fenced_dirs": ["D:/Clients/' + $name + '"]}')
+        Redact "open D:\Clients\$name\contract.pdf" (New-TestRules -Config (Read-RedactionConfig $p)) | Should -Be 'open [FENCED]'
+    }
+
+    It 'refuses a config with an accented name that is not saved as UTF-8' {
+        $p = Join-Path $TestDrive 'ansi.json'
+        [IO.File]::WriteAllBytes($p, [Text.Encoding]::GetEncoding(28591).GetBytes('{"fenced_dirs": ["D:/Clients/M' + [char]0xFC + 'ller"]}'))
+        { New-TestRules -Config (Read-RedactionConfig $p) } | Should -Throw '*save the file as UTF-8*'
+    }
+
     It 'parses a valid config' {
         $p = Join-Path $TestDrive 'ok.json'
         Set-Content -Path $p -Value '{ "fenced_dirs": ["D:/Clients"], "fenced_drives": ["Q:"] }' -Encoding ASCII

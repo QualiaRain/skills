@@ -220,6 +220,15 @@ Describe 'tools/build-pack.ps1' {
         $global:UvCalls | Should -Be 0
     }
 
+    It 'scans a repo that itself sits below a folder named tools' {
+        $f = New-PackFixture 'tools\dirty' '# see C:\Users\someone\notes.txt'
+        $out = & $f.Script -Source $f.Src | Out-String
+        $LASTEXITCODE | Should -Be 1
+        $out | Should -Match 'SCRUB GATE FAIL'
+        $f = New-PackFixture 'tools\clean' ''
+        & $f.Script -Source $f.Src | Out-String | Should -Match 'SCRUB GATE PASS \([1-9]'
+    }
+
     It 'fails the scrub gate on an extra -Markers hit' {
         $global:UvCalls = 0
         $f = New-PackFixture 'marker' '# owner handle: zq-example-handle'

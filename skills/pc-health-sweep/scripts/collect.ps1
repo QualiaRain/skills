@@ -30,7 +30,7 @@ function Read-RedactionConfig([string]$Path) {
     $cfg = $null
     if (Test-Path -LiteralPath $Path) {
         # FAIL CLOSED: a config that exists but cannot be read means redaction was wanted and cannot be applied.
-        try { $cfg = Get-Content -LiteralPath $Path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop }
+        try { $cfg = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop }
         catch { throw "Redaction config '$Path' exists but could not be parsed - refusing to run a sweep without the redaction you configured." }
         # An empty file, null, a bare list or a misspelt key all parse, and would fence nothing.
         if ($cfg -isnot [System.Management.Automation.PSCustomObject] -or -not ($cfg.PSObject.Properties['fenced_dirs'] -or $cfg.PSObject.Properties['fenced_drives'])) {
@@ -63,9 +63,10 @@ function New-RedactionRules {
     if ($cfg -and $cfg.fenced_dirs) { $fencedDirs += @($cfg.fenced_dirs) }
     if ($RedactDirs) { $fencedDirs += $RedactDirs }
     foreach ($d in $fencedDirs) {
-        # "D:\taxes" in JSON means D:<TAB>axes: it parses, and never matches the folder it was meant to name.
-        if ($d -and ($d -isnot [string] -or $d -match '[\x00-\x1f]')) {
-            throw "Redaction config: fenced_dirs entry '$($d -replace '[\x00-\x1f]', '?')' is not a folder path (not text, or it holds a control character: in JSON write D:/x, not D:\x) - refusing to run."
+        # "D:\taxes" in JSON means D:<TAB>axes, and a file that is not UTF-8 gives U+FFFD for each accented
+        # letter: both parse, and never match the folder they were meant to name.
+        if ($d -and ($d -isnot [string] -or $d -match '[\x00-\x1f\ufffd]')) {
+            throw "Redaction config: fenced_dirs entry '$($d -replace '[\x00-\x1f\ufffd]', '?')' is not a folder path (not text, or it holds a character no path has: in JSON write D:/x, not D:\x, and save the file as UTF-8) - refusing to run."
         }
     }
     $fencedDirs = @($fencedDirs | Where-Object { $_ -and $_.Trim() } | ForEach-Object { ($_.Trim() -replace '^~', ($HomeDir -replace '\\', '/')) -replace '\\', '/' } | Sort-Object -Unique)

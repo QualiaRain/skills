@@ -82,7 +82,7 @@ public static class GammaReg {
 "@
 "== Live GPU gamma ramp (primary display DC) =="
 $hdc = [GammaReg]::GetDC([IntPtr]::Zero)
-$ramp = New-Object 'ushort[]' 768
+$ramp = New-Object 'uint16[]' 768  # Windows PowerShell 5.1 has no [ushort]
 $ok = [GammaReg]::GetDeviceGammaRamp($hdc, $ramp)
 [void][GammaReg]::ReleaseDC([IntPtr]::Zero, $hdc)
 "  GetDeviceGammaRamp ok=$ok"

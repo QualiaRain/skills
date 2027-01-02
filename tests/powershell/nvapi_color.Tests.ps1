@@ -68,7 +68,7 @@ public static class NvApiX {
   }
   static int ErrorMessage(int status, StringBuilder msg) { msg.Append(status == 0 ? "NVAPI_OK" : "NVAPI_ERROR"); return 0; }
   static int EnumHandle(int i, out IntPtr h) { h = IntPtr.Zero; if (i == 0) { h = new IntPtr(1); return 0; } return -7; }
-  static int Dvc(IntPtr h, uint outputId, ref NV_DISPLAY_DVC_INFO info) { info.currentLevel = 0; info.minLevel = 0; info.maxLevel = 63; return 0; }
+  static int Dvc(IntPtr h, uint outputId, ref NV_DISPLAY_DVC_INFO info) { if (info.version != 0x10010) { return -9; } info.currentLevel = 0; info.minLevel = 0; info.maxLevel = 63; return 0; }
   static int DisplayName(IntPtr h, StringBuilder name) { name.Append("DISPLAY1"); return 0; }
 
   public static T Get<T>(uint id) where T : class {

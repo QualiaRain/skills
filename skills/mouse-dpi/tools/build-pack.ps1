@@ -72,7 +72,9 @@ baseline.md
 # a placeholder such as <you> or %USERNAME% passes.
 $builtin = @('[\\/]Users[\\/]+[^\\/\s<>%"'']', 'Z:\\', 'D:\\', '(^|[\s"''(=])\\\\[A-Za-z0-9][A-Za-z0-9.-]*\\[A-Za-z0-9$-]+', '@gmail', '@outlook', 'Users\\[A-Za-z]+\\', 'DESKTOP-[A-Z0-9]{7}')
 $all = $builtin + $Markers
-$files = Get-ChildItem $Dest -Recurse -File | Where-Object { $_.FullName -notmatch '\\\.git\\' -and $_.FullName -notmatch '\\tools\\' }
+# The repo's own .git and tools only: the repo itself may sit below a folder named tools.
+$files = @(Get-ChildItem $Dest -Recurse -File | Where-Object { $_.FullName.Substring($to.Length) -notmatch '^(\.git|tools)[\\/]' })
+if ($files.Count -eq 0) { "SCRUB GATE FAIL: found no file to scan in $Dest"; exit 1 }
 $hits = @()
 foreach ($f in $files) {
     foreach ($m in $all) {

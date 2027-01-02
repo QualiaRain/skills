@@ -35,7 +35,10 @@ hand-roll the `gh api` PATCH each time.
 - **round-trip verify**: re-fetch, assert 0 carriage returns + content matches
 - **refuse before writing** an empty body (a failed redirect would otherwise blank
   a live PR body) or text that is already mojibake (`â€”` where `—` was meant);
-  `--allow-empty` / `--allow-mojibake` override when that really is intended
+  `--allow-empty` / `--allow-mojibake` override when that really is intended.
+  Only mojibake from Western and Central European systems is recognised, not
+  Russian `вЂ”`, Greek `β€”` or Japanese `窶`: on such a system read the body file
+  back as UTF-8 before you post
 
 ## Use it
 

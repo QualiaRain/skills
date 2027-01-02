@@ -22,13 +22,16 @@ Errors, per skills/<name>/SKILL.md:
   - a .sh file has no CRLF line endings (bash reads the CR as part of each command)
   - a .ps1 file with non-ASCII text starts with a UTF-8 BOM (Windows PowerShell 5.1 reads a
     BOM-less script as the ANSI code page, which garbles it); also the pack's own root scripts
-And pack-wide: README skill count and the issue-template dropdown match the folders, and every
-test_*.py in the pack is run by a workflow under .github/workflows/.
+And pack-wide: README skill count and the issue-template dropdown match the folders; no query is
+a should-trigger case in two skills' eval sets; and every test file is run by a workflow under
+.github/workflows/: a test_*.py or *.test.js by name, a *.Tests.ps1 by name or through a Pester
+runner (.ps1 calling Invoke-Pester) in its folder or one above that a workflow names by path.
 
 Warnings, per SKILL.md:
   - a frontmatter key no surface documents (likely a typo: `allowed_tools`, `when-to-use`)
   - SKILL.md over 500 lines (Anthropic's guidance: move detail into reference files)
   - `description` + `when_to_use` over 1,536 chars (Claude Code cuts the listing there)
+And pack-wide: a .py/.sh/.ps1/.js script in a skill that no test file names.
 
 Usage: python3 validate.py [pack-root]
 """
@@ -601,6 +604,8 @@ def without_code(md):
 # skill-execution-hardening's scripts/trigger_probe.py refuses to run when claude resolves to a
 # Windows batch shim (claude.cmd from npm) and a query holds a character cmd.exe re-parses.
 CMD_META = re.compile(r'[&|<>^%!"\r\n]')
+eval_claims = {}  # normalized should-trigger query -> [(eval file, case number), ...]
+TEST_LIKE = {"conftest.py"}
 
 
 def check_trigger_evals(rel, data):
@@ -608,7 +613,7 @@ def check_trigger_evals(rel, data):
     if not isinstance(data, list) or not data:
         err(rel, 'trigger evals must be a non-empty JSON list of {"query", "should_trigger"} objects')
         return
-    seen = set()
+    seen, seen_claim = set(), set()
     for i, case in enumerate(data, 1):
         if not isinstance(case, dict):
             err(rel, f"case {i} is not an object")
@@ -627,6 +632,9 @@ def check_trigger_evals(rel, data):
         if key in seen:
             err(rel, f"case {i}: duplicate query")
         seen.add(key)
+        if st is True and key not in seen_claim:
+            seen_claim.add(key)
+            eval_claims.setdefault(key, []).append((rel, i))
     kinds = {c.get("should_trigger") for c in data if isinstance(c, dict)}
     for want, label in ((True, "should-trigger"), (False, "should-not-trigger")):
         if want not in kinds:
@@ -791,20 +799,78 @@ for f in sorted(os.listdir(ROOT)):
     if f.endswith((".sh", ".ps1")) and os.path.isfile(os.path.join(ROOT, f)):
         check_bytes(f)
 
-# A test file nobody runs protects nothing: every test_*.py must be named in a workflow.
+# One query that two skills both claim should trigger them: the listing cannot route it to both,
+# so at least one of the two eval sets is wrong, or the two descriptions overlap.
+for key, owners in sorted(eval_claims.items()):
+    owners = sorted(owners)
+    if len(owners) > 1:
+        err(owners[1][0], f"case {owners[1][1]}: {owners[0][0].split('/')[1]} also says this query "
+                          "should trigger it; one query cannot route to two skills")
+
+# A test file nobody runs protects nothing. A workflow under .github/workflows/ must name every
+# test_*.py (Python unittest) and every *.test.js (node --test). A *.Tests.ps1 (Pester) counts as
+# run when a workflow names it, or names a .ps1 runner in its folder or a folder above it (Pester
+# finds tests under the path it is given, subfolders included).
 wf_dir = os.path.join(ROOT, ".github", "workflows")
 if os.path.isdir(wf_dir):
     workflows = "".join(read(f".github/workflows/{f}") or "" for f in sorted(os.listdir(wf_dir))
                         if f.endswith((".yml", ".yaml")))
+
+    def named(word):
+        return re.search(r"(?<![\w-])" + re.escape(word) + r"(?![\w-])", workflows) is not None
+
+    def pester_runner_named(dirpath):
+        # A runner is a .ps1 that calls Invoke-Pester and that a workflow names by its path. The
+        # pack root is not searched: its install.ps1 and zip-skills.ps1 are named in workflows
+        # but run no Pester tests.
+        d = os.path.abspath(dirpath)
+        while os.path.normcase(d) != os.path.normcase(ROOT) and d.startswith(ROOT):
+            rel_d = os.path.relpath(d, ROOT).replace(os.sep, "/")
+            for f in sorted(os.listdir(d)):
+                if f.endswith(".ps1") and not f.endswith(".Tests.ps1") and named(f"{rel_d}/{f}") \
+                        and "invoke-pester" in (read(f"{rel_d}/{f}") or "").lower():
+                    return True
+            d = os.path.dirname(d)
+        return False
+
+    test_files = []
     for dirpath, dirs, files in os.walk(ROOT):
         # Skip hidden, build and virtualenv folders: third-party tests there are not the pack's.
         dirs[:] = [d for d in dirs if not d.startswith(".")
                    and d not in ("dist", "build", "__pycache__", "node_modules", "venv", "env", "site-packages")
                    and not os.path.isfile(os.path.join(dirpath, d, "pyvenv.cfg"))]
         for f in sorted(files):
-            if re.fullmatch(r"test_\w+\.py", f) and not re.search(r"\b" + re.escape(f[:-3]) + r"\b", workflows):
-                rel = os.path.relpath(os.path.join(dirpath, f), ROOT).replace(os.sep, "/")
-                err(rel, "not run by any workflow in .github/workflows/")
+            rel = os.path.relpath(os.path.join(dirpath, f), ROOT).replace(os.sep, "/")
+            if re.fullmatch(r"test_\w+\.py", f):
+                test_files.append(rel)
+                if not named(f[:-3]) and not named(f):
+                    err(rel, "not run by any workflow in .github/workflows/")
+            elif f.endswith(".test.js"):
+                test_files.append(rel)
+                if not named(f):
+                    err(rel, "not run by any workflow in .github/workflows/ (name it after node --test)")
+            elif f.endswith(".Tests.ps1"):
+                test_files.append(rel)
+                if not named(f) and not pester_runner_named(dirpath):
+                    err(rel, "not run by any workflow in .github/workflows/ (name it, or put it beside "
+                             "a Pester runner script a workflow runs)")
+
+    # A bundled script that no test file even names is untested. Warn only: the name check is a
+    # heuristic (a test may load the script through a variable), and some scripts are thin wrappers.
+    tests_text = ""
+    for rel in test_files:
+        tests_text += (read(rel) or "") + "\n"
+    for name in names:
+        for dirpath, dirs, files in os.walk(os.path.join(SKILLS, name)):
+            dirs[:] = [d for d in dirs if not d.startswith(".") and d not in ("__pycache__", "node_modules")]
+            for f in sorted(files):
+                stem, ext = os.path.splitext(f)
+                if ext not in (".py", ".sh", ".ps1", ".js") or f in TEST_LIKE or stem.startswith("test_") \
+                        or f.endswith((".test.js", ".Tests.ps1")):
+                    continue
+                if not re.search(r"(?<![\w-])" + re.escape(stem) + r"(?![\w-])", tests_text):
+                    rel = os.path.relpath(os.path.join(dirpath, f), ROOT).replace(os.sep, "/")
+                    warn(rel, "no test file names this script; add one and wire it into a workflow")
 
 for t in tmpfiles:
     os.unlink(t)

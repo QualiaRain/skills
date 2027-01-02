@@ -119,6 +119,48 @@ class ValidateTest(unittest.TestCase):
         self.write(os.path.join("skills", "gh-comment-watch", "scripts", "test_orphan.py"), b"")
         self.assertFails("test_orphan.py: not run by any workflow")
 
+    def test_js_and_pester_tests_not_run_by_ci(self):
+        self.write(os.path.join("skills", "pc-health-sweep", "scripts", "orphan.test.js"), b"")
+        self.assertFails("orphan.test.js: not run by any workflow")
+        os.remove(os.path.join(self.root, "skills", "pc-health-sweep", "scripts", "orphan.test.js"))
+        self.write(os.path.join("skills", "mouse-dpi", "scripts", "orphan.Tests.ps1"), b"")
+        self.assertFails("orphan.Tests.ps1: not run by any workflow")
+
+    def test_pester_tests_under_a_named_runner(self):
+        runner = os.path.join("tests", "powershell", "run-pester.ps1")
+        self.write(os.path.join("tests", "powershell", "sub", "new.Tests.ps1"), b"")
+        # A runner the workflow names but that calls no Pester does not count; the root
+        # install.ps1 the workflows name does not either.
+        self.write(runner, b"Write-Output hi\n")
+        self.write("install.ps1", b"Write-Output hi\n")
+        self.assertFails("tests/powershell/sub/new.Tests.ps1: not run by any workflow")
+        self.write(runner, b"$r = Invoke-Pester -Configuration $cfg\n")
+        r = self.run_validate()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_one_query_claimed_by_two_skills(self):
+        import json
+        other = os.path.join("skills", "gh-safe-comment-edit", "evals", "trigger-evals.json")
+        self.write(self.EVALS, json.dumps([{"query": "Watch  this PR", "should_trigger": True},
+                                           {"query": "list my repos", "should_trigger": False}]).encode())
+        self.write(other, json.dumps([{"query": "edit my comment", "should_trigger": True},
+                                      {"query": "watch this pr", "should_trigger": True}]).encode())
+        self.assertFails("also says this query should trigger it")
+        # One skill saying yes and another saying no is a good negative, not a clash.
+        self.write(other, json.dumps([{"query": "edit my comment", "should_trigger": True},
+                                      {"query": "watch this pr", "should_trigger": False}]).encode())
+        r = self.run_validate()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_untested_script_warns(self):
+        self.write(os.path.join("skills", "gh-comment-watch", "scripts", "new_helper.py"), b"print(1)\n")
+        r = self.run_validate()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("new_helper.py: no test file names this script", r.stdout)
+        r0 = subprocess.run([sys.executable, os.path.join(HERE, "validate.py"), HERE],
+                            capture_output=True, text=True)
+        self.assertNotIn("no test file names this script", r0.stdout)
+
     def test_virtualenv_tests_are_ignored(self):
         self.write(os.path.join("myenv", "pyvenv.cfg"), b"home = /usr\n")
         self.write(os.path.join("myenv", "lib", "test_thirdparty.py"), b"")

@@ -72,7 +72,7 @@ detection.
 ### 2b. Speakers separated — WhisperX with diarization
 
 ```
-whisperx "downloads/VIDEO_ID.m4a" --model small --diarize --hf_token "$HF_TOKEN" --output_dir transcripts
+whisperx "downloads/VIDEO_ID.m4a" --model small --diarize --output_dir transcripts
 ```
 
 Install is `pip install whisperx` (ffmpeg on PATH too). Diarization uses a gated
@@ -81,9 +81,9 @@ pyannote model from Hugging Face — the WhisperX README currently names
 the owner needs a Hugging Face access token and must accept that model's terms on
 its page first ([WhisperX README](https://github.com/m-bain/whisperX)). Never ask
 for the token in chat — have the owner put it in the `HF_TOKEN` environment variable
-themselves; the command above reads it (in PowerShell, write `$env:HF_TOKEN` in
-place of `$HF_TOKEN`). On a
-CPU-only machine (or a Mac) add `--device cpu --compute_type int8`. If the speaker
+themselves. WhisperX finds it there, although it prints "No --hf_token provided".
+Don't pass it with `--hf_token`: other programs can read a command line while it runs.
+On a CPU-only machine (or a Mac) add `--device cpu --compute_type int8`. If the speaker
 count is known, `--min_speakers 2 --max_speakers 2` helps. Flags and the model name
 change between releases; confirm with `whisperx --help` before relying on any of them.
 

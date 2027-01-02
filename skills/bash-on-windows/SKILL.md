@@ -50,7 +50,8 @@ Output `a\b` = the bug is active, follow this section. Output `a\\b` = your vers
 ### The rule
 
 - **Every ADJACENT PAIR of backslashes collapses to one. N arrive as `ceil(N/2)`.** `2->1`, `3->2`,
-  `4->2`, `8->4`. Doubling up to `\\\\` does NOT protect you; four arrive as two.
+  `4->2`, `8->4`. So `\\\\` does get a pair through, but only before 2.1.340: on a newer version the
+  same command is wrong. Use the file route below.
 - **The next character is irrelevant.** `\\n`, `\\Users`, `\\1`, `\\]` all halve.
 - **It applies everywhere in the command**: `python -c` args, `echo`/`grep`/`sed` strings,
   PowerShell content piped through, heredoc bodies. It **fires inside `<<'EOF'` and single quotes**,
@@ -166,8 +167,8 @@ in its format string) and check the bytes afterwards.
 
 When Python captures `gh` or `git` output on Windows, never let it decode as the default cp1252: it
 silently mojibakes UTF-8 (an em dash becomes `â€"`). `subprocess.run(..., text=True)` with no
-`encoding=` is exactly this trap. Capture bytes and `.decode('utf-8')`, or pass `encoding='utf-8'` /
-set `PYTHONUTF8=1`. **Never post fetched content back after a misdecode**: for GitHub comments use
+`encoding=` is exactly this trap before Python 3.15, which made UTF-8 the default. Capture bytes and
+`.decode('utf-8')`, or pass `encoding='utf-8'` / set `PYTHONUTF8=1`. **Never post fetched content back after a misdecode**: for GitHub comments use
 `gh-safe-comment-edit` (in this pack), which also handles CRLF doubling and verifies the round trip.
 
 ### `nohup cmd &` backgrounds nothing, and reports success

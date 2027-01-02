@@ -15,8 +15,8 @@ hand-roll the `gh api` PATCH each time.
 ## The two traps it closes
 
 1. **cp1252 mojibake.** `subprocess.run(..., text=True)` with no `encoding=` (or
-   any locale-default capture) decodes gh's UTF-8 output as cp1252, turning `—`
-   into `â€"`. Setting `PYTHONUTF8=1` (for example in the `env` block of
+   any locale-default capture) decodes gh's UTF-8 output as cp1252 before Python
+   3.15, turning `—` into `â€"`. Setting `PYTHONUTF8=1` (for example in the `env` block of
    `~/.claude/settings.json`) makes new Claude Code sessions default to UTF-8,
    **but** this tool decodes UTF-8 explicitly anyway, so it is correct with or
    without that setting and outside Claude Code too.

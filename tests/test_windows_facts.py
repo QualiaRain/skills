@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""What the Windows skills say about Git Bash, PowerShell and elevation, checked on a real Windows machine.
+"""What the skills say about Git Bash, hooks, PowerShell and elevation, checked on a real Windows machine.
 
 When a test fails, Windows, Git or PowerShell no longer does what the named skill says: correct the skill too.
 
@@ -108,6 +108,23 @@ class GitBash(FactCase):
                              EM_DASH.encode("utf-8").decode("cp1252"))
         self.assertEqual(subprocess.run(command, cwd=self.dir, capture_output=True, text=True,
                                         encoding="utf-8").stdout.strip(), EM_DASH)
+
+
+@unittest.skipUnless(os.name == "nt", "needs Windows")
+class Hook(FactCase):
+    """skills/hook-engineering"""
+
+    def test_event_read_as_text_and_as_bytes(self):
+        event = {"path": "D:/M\u00fcller"}
+        env = {k: v for k, v in os.environ.items() if k not in ("PYTHONUTF8", "PYTHONIOENCODING")}
+        as_text = "D:/M\u00c3\u00bcller" if sys.version_info < (3, 15) else event["path"]  # from 3.15 on, UTF-8 is the default
+        for stdin, escaped, path in (("sys.stdin", False, as_text), ("sys.stdin.buffer", False, event["path"]),
+                                     ("sys.stdin", True, event["path"])):  # so an escaped event hides the fault
+            with self.subTest(stdin=stdin, escaped=escaped):
+                p = subprocess.run([sys.executable, "-c", "import json, sys; print(ascii(json.load(%s)['path']))" % stdin],
+                                   input=json.dumps(event, ensure_ascii=escaped).encode("utf-8"), env=env,
+                                   stdout=subprocess.PIPE, timeout=120)
+                self.assertEqual(p.stdout.decode("ascii").strip(), ascii(path))
 
 
 @unittest.skipUnless(len(SHELLS) == 2, "needs Windows PowerShell and PowerShell 7")

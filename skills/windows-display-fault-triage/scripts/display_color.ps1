@@ -88,7 +88,7 @@ Get-ChildItem $cls -EA SilentlyContinue | Where-Object { $_.PSChildName -match '
     $pp = Get-ItemProperty $_.PSPath -EA SilentlyContinue
     if ($pp.DriverDesc -match 'NVIDIA') {
         "  [$($_.PSChildName)] $($pp.DriverDesc)  DriverVersion=$($pp.DriverVersion)  DriverDate=$($pp.DriverDate)"
-        $pp.PSObject.Properties | Where-Object { $_.Name -match '(?i)color|dither|hdr|vibran|edid|dsc|hdmi|dp|scaling|rr|refresh' -and $_.Name -notmatch '^PS' } | ForEach-Object { "     {0} = {1}" -f $_.Name, (([string]($_.Value -join ',')).Substring(0, [Math]::Min(120, ([string]($_.Value -join ',')).Length))) }
+        $pp.PSObject.Properties | Where-Object { [regex]::IsMatch($_.Name, 'color|dither|hdr|vibran|edid|dsc|hdmi|dp|scaling|rr|refresh', 'IgnoreCase, CultureInvariant') -and $_.Name -notmatch '^PS' } | ForEach-Object { "     {0} = {1}" -f $_.Name, (([string]($_.Value -join ',')).Substring(0, [Math]::Min(120, ([string]($_.Value -join ',')).Length))) }
     }
 }
 "== Monitor EDID presence per DISPLAY enum key (all vendors) =="

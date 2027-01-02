@@ -4,6 +4,8 @@
 # database timestamps, ASUS or other monitor tooling, monitor USB devices, display scheduled tasks,
 # and any running process known to bend gamma.
 $ErrorActionPreference = 'Continue'
+$anyCase = 'IgnoreCase, CultureInvariant'  # -match does not take I for i on a Turkish system
+$start = @{ n = 'StartTime'; e = { '{0:s}' -f $_.StartTime } }  # 2027-01-02T15:04:05, whatever the region
 "== ClearType / font smoothing (HKCU Control Panel\Desktop) =="
 $d = Get-ItemProperty 'HKCU:\Control Panel\Desktop' -EA SilentlyContinue
 "  FontSmoothing=$($d.FontSmoothing) (2=on)  FontSmoothingType=$($d.FontSmoothingType) (1=standard/grayscale, 2=ClearType)  FontSmoothingGamma=$($d.FontSmoothingGamma)  FontSmoothingOrientation=$($d.FontSmoothingOrientation) (0=BGR, 1=RGB)"
@@ -35,9 +37,9 @@ Get-ChildItem $cls -EA SilentlyContinue | Where-Object { $_.PSChildName -match '
     }
 }
 "== NVIDIA driver profile database timestamps (NVCP global/app profiles; shows when NVCP last wrote) =="
-Get-ChildItem (Join-Path $env:ProgramData 'NVIDIA Corporation\Drs') -File -EA SilentlyContinue | ForEach-Object { "  {0:yyyy-MM-dd HH:mm:ss}  {1,10}  {2}" -f $_.LastWriteTime, $_.Length, $_.Name }
+Get-ChildItem (Join-Path $env:ProgramData 'NVIDIA Corporation\Drs') -File -EA SilentlyContinue | ForEach-Object { "  {0:s}  {1,10}  {2}" -f $_.LastWriteTime, $_.Length, $_.Name }
 "== NVIDIA processes running =="
-Get-Process | Where-Object { $_.Name -match '(?i)nv|nvidia' } | Select-Object Name, Id, StartTime -EA SilentlyContinue | Format-Table -AutoSize
+Get-Process | Where-Object { $_.Name -match '(?i)nv|nvidia' } | Select-Object Name, Id, $start -EA SilentlyContinue | Format-Table -AutoSize
 "== Monitor vendor tooling installed (DisplayWidget, Armoury, RGB suites) =="
 $keys = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
 Get-ItemProperty $keys -EA SilentlyContinue | Where-Object { $_.DisplayName -match '(?i)asus|armoury|displaywidget|rog|aura|displaycal|calman|colorcontrol|monitorian|twinkle' } | Select-Object DisplayName, DisplayVersion, InstallDate, InstallLocation | Format-Table -AutoSize | Out-String -Width 200
@@ -46,8 +48,8 @@ Get-AppxPackage -EA SilentlyContinue | Where-Object { $_.Name -match '(?i)asus|d
 Get-PnpDevice -PresentOnly -EA SilentlyContinue | Where-Object { $_.FriendlyName -match '(?i)monitor|display' -or $_.Class -eq 'Monitor' } | Select-Object Status, Class, FriendlyName, InstanceId | Format-Table -AutoSize | Out-String -Width 220
 "== Monitor arrival/removal events since boot (Kernel-PnP configuration log) =="
 $boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime
-try { Get-WinEvent -FilterHashtable @{LogName = 'Microsoft-Windows-Kernel-PnP/Configuration'; StartTime = $boot } -EA Stop | Where-Object { $_.Message -match '(?i)DISPLAY\\|monitor|HDMI' } | Select-Object -First 25 | ForEach-Object { "  {0:HH:mm:ss}  id {1}  {2}" -f $_.TimeCreated, $_.Id, (($_.Message -replace '\s+', ' ').Substring(0, [Math]::Min(200, ($_.Message -replace '\s+', ' ').Length))) } } catch { "  n/a: $($_.Exception.Message)" }
+try { Get-WinEvent -FilterHashtable @{LogName = 'Microsoft-Windows-Kernel-PnP/Configuration'; StartTime = $boot } -EA Stop | Where-Object { $_.Message -match '(?i)DISPLAY\\|monitor|HDMI' } | Select-Object -First 25 | ForEach-Object { "  {0:s}  id {1}  {2}" -f $_.TimeCreated, $_.Id, (($_.Message -replace '\s+', ' ').Substring(0, [Math]::Min(200, ($_.Message -replace '\s+', ' ').Length))) } } catch { "  n/a: $($_.Exception.Message)" }
 "== Display-related scheduled tasks =="
-Get-ScheduledTask -EA SilentlyContinue | Where-Object { ($_.TaskName + ' ' + (($_.Actions | ForEach-Object { $_.Execute + ' ' + $_.Arguments }) -join ' ')) -match '(?i)display|monitor|color|hdr|nvidia|asus|gamma|icc|cleartype|dpi|resolution' } | ForEach-Object { $i = $_ | Get-ScheduledTaskInfo; "  {0}{1}  state={2} last={3} result=0x{4:X}  exec={5}" -f $_.TaskPath, $_.TaskName, $_.State, $i.LastRunTime, $i.LastTaskResult, ((($_.Actions | ForEach-Object { $_.Execute + ' ' + $_.Arguments }) -join ' | ').Substring(0, [Math]::Min(140, (($_.Actions | ForEach-Object { $_.Execute + ' ' + $_.Arguments }) -join ' | ').Length))) }
+Get-ScheduledTask -EA SilentlyContinue | Where-Object { [regex]::IsMatch(($_.TaskName + ' ' + (($_.Actions | ForEach-Object { $_.Execute + ' ' + $_.Arguments }) -join ' ')), 'display|monitor|color|hdr|nvidia|asus|gamma|icc|cleartype|dpi|resolution', $anyCase) } | ForEach-Object { $i = $_ | Get-ScheduledTaskInfo; "  {0}{1}  state={2} last={3:s} result=0x{4:X}  exec={5}" -f $_.TaskPath, $_.TaskName, $_.State, $i.LastRunTime, $i.LastTaskResult, ((($_.Actions | ForEach-Object { $_.Execute + ' ' + $_.Arguments }) -join ' | ').Substring(0, [Math]::Min(140, (($_.Actions | ForEach-Object { $_.Execute + ' ' + $_.Arguments }) -join ' | ').Length))) }
 "== Processes that commonly alter desktop colour/gamma =="
-Get-Process | Where-Object { $_.Name -match '(?i)flux|iris|displaycal|colorcontrol|twinkle|lightbulb|asus|displaywidget|armoury|rtss|rivatuner|wallpaper|monitorian|clickmonitor|dimmer|redshift|sunset|gamma|nightlight|calibr' } | Select-Object Name, Id, StartTime, Path -EA SilentlyContinue | Format-Table -AutoSize | Out-String -Width 220
+Get-Process | Where-Object { [regex]::IsMatch($_.Name, 'flux|iris|displaycal|colorcontrol|twinkle|lightbulb|asus|displaywidget|armoury|rtss|rivatuner|wallpaper|monitorian|clickmonitor|dimmer|redshift|sunset|gamma|nightlight|calibr', $anyCase) } | Select-Object Name, Id, $start, Path -EA SilentlyContinue | Format-Table -AutoSize | Out-String -Width 220

@@ -114,14 +114,14 @@ if (-not $Profiles) {
         $assoc += @($v.ICMProfile) + @($v.ICMProfileAC)
     }
     $recent = Get-ChildItem $dir -File -EA SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 8 -ExpandProperty Name
-    $Profiles = @($assoc + $recent) | Where-Object { $_ -and $_ -match '\.ic[cm]$' } | ForEach-Object { Split-Path $_ -Leaf } | Sort-Object -Unique
+    $Profiles = @($assoc + $recent) | Where-Object { $_ -cmatch '\.[iI][cC][cCmM]$' } | ForEach-Object { Split-Path $_ -Leaf } | Sort-Object -Unique
 } else { $Profiles = Expand-ProfileList $Profiles $dir }
 foreach ($name in $Profiles) {
     $p = if (Test-Path -LiteralPath $name) { $name } else { Join-Path $dir $name }
     if (-not (Test-Path -LiteralPath $p)) { "  $name : absent"; continue }
     $b = [IO.File]::ReadAllBytes($p)
     Format-IccProfile $name $b
-    "     file mtime: $((Get-Item -LiteralPath $p).LastWriteTime)"
+    "     file mtime: {0:s}" -f (Get-Item -LiteralPath $p).LastWriteTime
 }
 "== Registry key last-write times (what changed when) =="
 function KeyTime([string]$hive, [string]$path) {
@@ -133,7 +133,7 @@ function KeyTime([string]$hive, [string]$path) {
         $rc = [GammaReg]::RegQueryInfoKey($k.Handle.DangerousGetHandle(), $null, [ref]$cb, [IntPtr]::Zero, [ref]$a, [ref]$b2, [ref]$c, [ref]$d, [ref]$e, [ref]$f, [ref]$g, [ref]$ft)
         $k.Close()
         if ($rc -ne 0) { return "$hive\$path : rc=$rc" }
-        return ("{0:yyyy-MM-dd HH:mm:ss}  {1}\{2}  (subkeys={3} values={4})" -f [DateTime]::FromFileTime($ft), $hive, $path, $a, $d)
+        return ("{0:s}  {1}\{2}  (subkeys={3} values={4})" -f [DateTime]::FromFileTime($ft), $hive, $path, $a, $d)
     } catch { return "$hive\$path : error $($_.Exception.Message)" }
 }
 $keys = @(

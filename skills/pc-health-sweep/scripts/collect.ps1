@@ -6,7 +6,8 @@
 #
 # Redaction happens BEFORE a section file is written, in two layers:
 #   1. Always on (no setup): the user-profile path, the user name, the computer name and the domain
-#      name are replaced with %USERPROFILE% / [USER] / [HOST] / [DOMAIN].
+#      name are replaced with %USERPROFILE% / [USER] / [HOST] / [DOMAIN]. So is a password or token that a
+#      name gives away (--token x, /password:x, api_key=x), or the account in a URL, with [SECRET].
 #   2. Optional: extra private folders and drives, from -RedactDirs and/or a JSON config file
 #      (-RedactConfig, default ~/.claude/hooks/private_paths.json):
 #        { "fenced_dirs": ["C:/Users/me/Private", "D:/Clients"], "fenced_drives": ["X:"] }
@@ -185,6 +186,11 @@ function New-RedactionRules {
             $builtin.Add(@(('(?i)' + $start + (Get-NamePattern $pair[0]) + "(?!$wordLetter)"), $pair[1]))
         }
     }
+    # In the command line of a service, task or startup entry: what follows a switch or a name= that is called so, and the
+    # account in a URL. Others get past it, so SKILL.md has those lines read before the files are shared.
+    $secret = '(?:(?<!PublicKey)token|password|passwd|pwd|passphrase|secret|(?:api|auth|access|account|secret|private|shared|license)[-_]?key|(?<!by|com)pass|(?<![a-z])pw)'
+    $builtin.Add(@(('(?i)(' + $secret + '(?:=|(?<=(?<![^\s"''])(?:--?|/)[\w-]*)(?::| +))|Bearer +)(?:"[^"\r\n]*"?|''[^''\r\n]*''|[^\s"]+)'), '$1[SECRET]'))
+    $builtin.Add(@('(?<=://)[^\s/?#"''<>|]+@', '[SECRET]@'))
     $excludedLetters = @()
     foreach ($drv in $fencedDrives) {
         $letter = ([string]$drv).Trim().TrimEnd(':', '\', '/').ToUpperInvariant()

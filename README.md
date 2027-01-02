@@ -60,7 +60,7 @@ Installing is a pure file copy. Running is mostly read-only, but a few scripts c
 
 Three skills act in public: `upstream-submission-walkthrough` pushes branches and opens PRs, `gh-safe-comment-edit` posts and edits GitHub text, and `gh-comment-watch` can post replies. All three wait for your explicit go before anything is posted.
 
-`pc-health-sweep` always redacts your profile path, user name, computer name and domain from its output. To hide more (client folders, a private drive), pass `-RedactDirs` or create the config file its SKILL.md describes.
+`pc-health-sweep` always redacts your profile path, user name, computer name and domain from its output, and a password or token where a name such as `--token` gives it away. It cannot know others in the command line of a service or task, so read those before you share the output. To hide more (client folders, a private drive), pass `-RedactDirs` or create the config file its SKILL.md describes.
 
 ## What might clash with your setup
 

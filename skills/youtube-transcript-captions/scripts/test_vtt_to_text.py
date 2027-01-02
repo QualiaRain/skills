@@ -119,7 +119,8 @@ class VttToText(unittest.TestCase):
         unspaced = {"Japanese": "\u4eca\u65e5\u306f\u65b0\u3057\u3044\u8a2d\u5b9a\u306e\u8aac\u660e\u3092\u3057\u307e\u3059",
                     "Chinese": "\u4eca\u5929\u6211\u4eec\u6765\u4ecb\u7ecd\u4e00\u4e0b\u65b0\u7684\u8bbe\u7f6e",
                     "Thai": "\u0e27\u0e31\u0e19\u0e19\u0e35\u0e49\u0e40\u0e23\u0e32\u0e08\u0e30\u0e2d\u0e18\u0e34\u0e1a\u0e32\u0e22\u0e01\u0e32\u0e23\u0e15\u0e31\u0e49\u0e07\u0e04\u0e48\u0e32",
-                    "Japanese with English names": "YouTube\u306e\u65b0\u3057\u3044\u8a2d\u5b9a\u753b\u9762\u3092\u898b\u3066\u307f\u307e\u3057\u3087\u3046"}
+                    "Japanese with English names": "YouTube\u306e\u65b0\u3057\u3044\u8a2d\u5b9a\u753b\u9762\u3092\u898b\u3066\u307f\u307e\u3057\u3087\u3046",
+                    "Japanese, half of it names": "VS Code\u306eTerminal\u3092\u958b\u3044\u3066\u3001\u30b3\u30de\u30f3\u30c9\u3092\u5165\u529b\u3057\u307e\u3059"}
         for language, line in unspaced.items():
             for body in (cues(line, line[::-1]), rolling([line + " " + line[::-1]] * 2, 1.0)):
                 with self.subTest(language, rolling="<c>" in body):
@@ -127,7 +128,8 @@ class VttToText(unittest.TestCase):
                     self.assertNotIn("wpm", out)
                     self.assertRegex(out, r"^\d+ characters, \d\.\d min")
         spaced = {"Korean": "\uc624\ub298\uc740 \uc0c8\ub85c\uc6b4 \uc124\uc815\uc744 \uc124\uba85\ud574 \ub4dc\ub9ac\uaca0\uc2b5\ub2c8\ub2e4",
-                  "English with a Japanese word": "the word \u8a2d\u5b9a means settings"}
+                  "English with a Japanese word": "the word \u8a2d\u5b9a means settings",
+                  "Chinese and English": "\u4eca\u5929\u6211\u4eec\u6765\u4ecb\u7ecd Today we introduce it"}
         for language, line in spaced.items():
             with self.subTest(language):
                 _, out = self.convert(HEADER + cues(line))

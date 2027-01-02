@@ -53,7 +53,7 @@ def main():
         sys.exit("no cues with text in this file")
     with open(sys.argv[1][:-4] + ".txt", "w", encoding="utf-8") as f:
         f.write(text)
-    if len(UNSPACED.findall(text)) > len(text) / 2:
+    if len(UNSPACED.findall(text)) > len(text) / 3:  # a third: the rest can be names of products and commands
         print("%d characters, %.1f min (no spaces between words, so no rate in words)" % (len(text), end / 60))
         return
     words = len(text.split())

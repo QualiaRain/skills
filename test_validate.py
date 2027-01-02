@@ -7,10 +7,44 @@ next to them must still fail.
 
 Usage: python3 -m unittest test_validate
 """
-import os, re, shutil, subprocess, sys, tempfile, unittest
+import contextlib, io, os, re, shutil, subprocess, sys, tempfile, unittest
+from unittest import mock
+
+try:
+    import yaml  # noqa: F401  (loaded once here, so that no run of the linter has to)
+except ImportError:
+    pass
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL = os.path.join("skills", "gh-comment-watch", "SKILL.md")
+WORKFLOW = os.path.join(".github", "workflows", "validate.yml")
+VALIDATE = os.path.join(HERE, "validate.py")
+with open(VALIDATE, "rb") as fh:
+    CODE = compile(fh.read(), VALIDATE, "exec")
+
+
+def lint(root, pyyaml=True):
+    """What `python3 validate.py root` does, in this process: (exit code, output).
+
+    Every run executes the whole file in a namespace of its own. Starting an interpreter for each
+    of some 400 runs took most of the suite's time; CommandLineTest covers the program itself.
+    """
+    out, argv, loaded = io.StringIO(), sys.argv, sys.modules.get("yaml")
+    sys.argv = [VALIDATE, root]
+    if not pyyaml:
+        sys.modules["yaml"] = None  # `import yaml` now raises ImportError
+    try:
+        with contextlib.redirect_stdout(out):
+            exec(CODE, {"__name__": "__main__", "__file__": VALIDATE})
+        return 0, out.getvalue()
+    except SystemExit as e:
+        return e.code, out.getvalue()
+    finally:
+        sys.argv = argv
+        if loaded is not None:
+            sys.modules["yaml"] = loaded
+        elif not pyyaml:
+            del sys.modules["yaml"]
 
 
 class ValidateTest(unittest.TestCase):
@@ -24,28 +58,28 @@ class ValidateTest(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.root)
 
-    def run_validate(self, env=None):
-        return subprocess.run([sys.executable, os.path.join(HERE, "validate.py"), self.root],
-                              capture_output=True, text=True, env=env)
+    def assertPasses(self):
+        code, out = lint(self.root)
+        self.assertEqual(code, 0, out)
+        return out
 
     def edit(self, rel, old, new):
-        p = os.path.join(self.root, rel)
-        text = open(p, encoding="utf-8").read()
+        with open(os.path.join(self.root, rel), encoding="utf-8") as fh:
+            text = fh.read()
         self.assertIn(old, text)
-        open(p, "w", encoding="utf-8").write(text.replace(old, new, 1))
+        self.write(rel, text.replace(old, new, 1).encode("utf-8"))
 
     def append(self, rel, extra):
         with open(os.path.join(self.root, rel), "a", encoding="utf-8") as fh:
             fh.write(extra)
 
-    def assertFails(self, needle, env=None):
-        r = self.run_validate(env)
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn(needle, r.stdout)
+    def assertFails(self, needle, pyyaml=True):
+        code, out = lint(self.root, pyyaml)
+        self.assertEqual(code, 1, out)
+        self.assertIn(needle, out)
 
     def test_clean_pack_passes(self):
-        r = self.run_validate()
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertPasses()
 
     def test_broken_link_with_fragment(self):
         self.append(SKILL, "\n[ref](references/does-not-exist.md#instructions)\n")
@@ -53,7 +87,7 @@ class ValidateTest(unittest.TestCase):
 
     def test_fragment_only_link_is_fine(self):
         self.append(SKILL, "\n[up](#usage)\n")
-        self.assertEqual(self.run_validate().returncode, 0)
+        self.assertPasses()
 
     def test_broken_link_in_reference_file(self):
         self.append(os.path.join("skills", "loop-engineering", "references",
@@ -61,7 +95,7 @@ class ValidateTest(unittest.TestCase):
         self.assertFails("broken relative link")
 
     def test_python_that_parses_but_does_not_compile(self):
-        open(os.path.join(self.root, "skills", "gh-comment-watch", "bad.py"), "w").write("return 1\n")
+        self.write(os.path.join("skills", "gh-comment-watch", "bad.py"), b"return 1\n")
         self.assertFails("syntax check failed")
 
     def test_unclosed_quote_in_frontmatter(self):
@@ -70,14 +104,9 @@ class ValidateTest(unittest.TestCase):
         self.assertFails("not valid YAML")
 
     def test_unclosed_quote_without_pyyaml(self):
-        stub = tempfile.mkdtemp()
-        open(os.path.join(stub, "yaml.py"), "w").write("raise ImportError\n")
         p = os.path.join("skills", "youtube-transcript-captions", "SKILL.md")
         self.edit(p, 'local audio/video files."\n', "local audio/video files.\n")
-        try:
-            self.assertFails("not valid YAML", env=dict(os.environ, PYTHONPATH=stub))
-        finally:
-            shutil.rmtree(stub)
+        self.assertFails("not valid YAML", pyyaml=False)
 
     def test_angle_brackets_in_description(self):
         p = os.path.join("skills", "mouse-dpi", "SKILL.md")
@@ -99,16 +128,17 @@ class ValidateTest(unittest.TestCase):
         self.write(rel, "Write-Host '\u2014'\r\n".encode("utf-8"))
         self.assertFails("x.ps1: non-ASCII text without a UTF-8 BOM")
         self.write(rel, b"\xef\xbb\xbf" + "Write-Host '\u2014'\r\n".encode("utf-8"))
-        self.assertEqual(self.run_validate().returncode, 0)
+        self.assertPasses()
+        self.write(rel, "\ufeffWrite-Host '\u2014'\r\n".encode("utf-16-le"))
+        self.assertPasses()
         self.write("install.ps1", "# caf\u00e9\r\n".encode("utf-8"))  # the pack's own root scripts too
         self.assertFails("install.ps1: non-ASCII text without a UTF-8 BOM")
 
     def test_missing_feedback_heading(self):
-        p = os.path.join(self.root, SKILL)
-        text = open(p, encoding="utf-8").read()
-        text, n = re.subn(r"^(#+[ \t]+)Feedback", r"\1Notes", text, flags=re.M | re.I)
+        with open(os.path.join(self.root, SKILL), encoding="utf-8") as fh:
+            text, n = re.subn(r"^(#+[ \t]+)Feedback", r"\1Notes", fh.read(), flags=re.M | re.I)
         self.assertTrue(n)
-        open(p, "w", encoding="utf-8").write(text)
+        self.write(SKILL, text.encode("utf-8"))
         self.assertFails('no "Feedback" heading')
 
     def test_named_script_missing(self):
@@ -129,14 +159,35 @@ class ValidateTest(unittest.TestCase):
     def test_pester_tests_under_a_named_runner(self):
         runner = os.path.join("tests", "powershell", "run-pester.ps1")
         self.write(os.path.join("tests", "powershell", "sub", "new.Tests.ps1"), b"")
-        # A runner the workflow names but that calls no Pester does not count; the root
-        # install.ps1 the workflows name does not either.
+        # A runner the workflow names but that calls no Pester does not count; a root script the
+        # workflows name does not either, even if it calls Pester.
         self.write(runner, b"Write-Output hi\n")
-        self.write("install.ps1", b"Write-Output hi\n")
+        self.write("install.ps1", b"Invoke-Pester\n")
         self.assertFails("tests/powershell/sub/new.Tests.ps1: not run by any workflow")
         self.write(runner, b"$r = Invoke-Pester -Configuration $cfg\n")
-        r = self.run_validate()
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertPasses()
+
+    def test_pester_runner_counts_only_by_its_path(self):
+        # The workflow names tests/powershell/run-pester.ps1, not this one of the same name.
+        self.write(os.path.join("skills", "mouse-dpi", "scripts", "run-pester.ps1"), b"Invoke-Pester\n")
+        self.write(os.path.join("skills", "mouse-dpi", "scripts", "orphan.Tests.ps1"), b"")
+        self.assertFails("skills/mouse-dpi/scripts/orphan.Tests.ps1: not run by any workflow")
+
+    def test_commented_out_step_does_not_count(self):
+        step = "run: python3 -m unittest test_trigger_probe\n"
+        self.edit(WORKFLOW, step, step[:-1] + "  # preflight\n")
+        self.assertPasses()
+        self.edit(WORKFLOW, step[:-1], "# " + step[:-1])
+        self.assertFails("test_trigger_probe.py: not run by any workflow")
+
+    def test_scripts_outside_skills_are_checked(self):
+        rel = os.path.join("tests", "powershell", "helper.ps1")
+        self.write(rel, "Write-Host '\u2014'\r\n".encode("utf-8"))
+        self.assertFails("tests/powershell/helper.ps1: non-ASCII text without a UTF-8 BOM")
+        self.write(rel, "\ufeffWrite-Host '\u2014'\r\n".encode("utf-8"))
+        self.assertPasses()
+        self.write(os.path.join("tests", "helper.sh"), b"#!/bin/sh\r\necho hi\r\n")
+        self.assertFails("tests/helper.sh: has CRLF line endings")
 
     def test_one_query_claimed_by_two_skills(self):
         import json
@@ -149,33 +200,25 @@ class ValidateTest(unittest.TestCase):
         # One skill saying yes and another saying no is a good negative, not a clash.
         self.write(other, json.dumps([{"query": "edit my comment", "should_trigger": True},
                                       {"query": "watch this pr", "should_trigger": False}]).encode())
-        r = self.run_validate()
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertPasses()
 
     def test_untested_script_warns(self):
         self.write(os.path.join("skills", "gh-comment-watch", "scripts", "new_helper.py"), b"print(1)\n")
-        r = self.run_validate()
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("new_helper.py: no test file names this script", r.stdout)
+        self.assertIn("new_helper.py: no test file names this script", self.assertPasses())
         # A test in another encoding still counts, and the name search reports nothing itself.
         self.write(os.path.join("skills", "gh-comment-watch", "scripts", "test_watch_issue.py"),
                    "# coding: cp1252\n# caf\u00e9\nimport new_helper\n".encode("cp1252"))
         self.write(os.path.join("tests", "powershell", "sub", "a.Tests.ps1"), b"")
         self.write(os.path.join("tests", "powershell", "run-pester.ps1"),
                    "\ufeffInvoke-Pester # caf\u00e9\n".encode("utf-16-le"))
-        r = self.run_validate()
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertNotIn("new_helper.py: no test file names", r.stdout)
-        r0 = subprocess.run([sys.executable, os.path.join(HERE, "validate.py"), HERE],
-                            capture_output=True, text=True)
-        self.assertNotIn("no test file names this script", r0.stdout)
+        self.assertNotIn("new_helper.py: no test file names", self.assertPasses())
+        self.assertNotIn("no test file names this script", lint(HERE)[1])
 
     def test_virtualenv_tests_are_ignored(self):
         self.write(os.path.join("myenv", "pyvenv.cfg"), b"home = /usr\n")
         self.write(os.path.join("myenv", "lib", "test_thirdparty.py"), b"")
         self.write(os.path.join("venv", "test_other.py"), b"")
-        r = self.run_validate()
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertPasses()
 
     EVALS = os.path.join("skills", "gh-comment-watch", "evals", "trigger-evals.json")
 
@@ -183,41 +226,6 @@ class ValidateTest(unittest.TestCase):
         for name in os.listdir(os.path.join(HERE, "skills")):
             if os.path.isfile(os.path.join(HERE, "skills", name, "SKILL.md")):
                 self.assertTrue(os.path.isfile(os.path.join(HERE, "skills", name, "evals", "trigger-evals.json")), name)
-
-    def test_trigger_evals_schema(self):
-        import json
-        pos = {"query": "watch this PR", "should_trigger": True}
-        neg = {"query": "list my repos", "should_trigger": False}
-        for data, problem in (
-                ("[", "invalid JSON"),
-                (json.dumps({"query": "x", "should_trigger": True}), "trigger evals must be a non-empty JSON list"),
-                ("[]", "trigger evals must be a non-empty JSON list"),
-                (json.dumps([pos, "watch it"]), "case 2 is not an object"),
-                (json.dumps([pos, {"prompt": "x", "should_trigger": False}]), "case 2: 'query' must be"),
-                (json.dumps([pos, {"query": "x", "should_trigger": "false"}]), "case 2: 'should_trigger' must be"),
-                (json.dumps([pos, {"query": "x", "expected": False}]), "case 2: 'should_trigger' must be"),
-                (json.dumps([pos, {"query": "  ", "should_trigger": False}]), "case 2: 'query' must be"),
-                (json.dumps([pos]), "no should-not-trigger case"),
-                (json.dumps([neg]), "no should-trigger case"),
-                (json.dumps([pos, neg, {"query": "Watch  this PR", "should_trigger": True}]), "case 3: duplicate query"),
-                (json.dumps([pos, {"query": "fix A & B", "should_trigger": False}]), "case 2: query contains '&'"),
-                (json.dumps([pos, {"query": "say \"hi\"", "should_trigger": False}]), "case 2: query contains '\"'"),
-                (json.dumps([pos, {"query": "is <tag> ok", "should_trigger": False}]), "case 2: query contains '<'"),
-                (json.dumps([pos, {"query": "100% done", "should_trigger": False}]), "case 2: query contains '%'"),
-                (json.dumps([pos, {"query": "done!", "should_trigger": False}]), "case 2: query contains '!'"),
-                (json.dumps([pos, {"query": "a | b", "should_trigger": False}]), "case 2: query contains '|'"),
-                (json.dumps([pos, {"query": "line one\nline two", "should_trigger": False}]), "case 2: query contains '\\n'")):
-            with self.subTest(data=data):
-                self.write(self.EVALS, data.encode("utf-8"))
-                self.assertFails(self.EVALS.replace(os.sep, "/") + ": " + problem)
-
-    def test_trigger_evals_valid_forms(self):
-        # Non-ASCII, apostrophes, ? and $ are fine; so is another JSON file in evals/ that is not a list.
-        self.write(self.EVALS, '[{"query": "it\'s showing \u00e2\u20ac\u201d, why? $_ too", "should_trigger": true},'
-                               ' {"query": "list my repos", "should_trigger": false}]'.encode("utf-8"))
-        self.write(os.path.join("skills", "gh-comment-watch", "evals", "other.json"), b'{"a": 1}')
-        r = self.run_validate()
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
 class InputFormsTest(unittest.TestCase):
@@ -229,10 +237,8 @@ class InputFormsTest(unittest.TestCase):
         os.makedirs(os.path.join(self.root, "skills", "demo", "references"))
         self.write("README.md", "`demo`")
         self.write("skills/demo/real.md", "x")
-        stub = os.path.join(self.root, "no-yaml")
-        self.write("no-yaml/yaml.py", "raise ImportError\n")
         # Both frontmatter readers: PyYAML (when installed, as in CI) and the built-in one.
-        self.envs = {"default": None, "without PyYAML": dict(os.environ, PYTHONPATH=stub)}
+        self.readers = {"default": True, "without PyYAML": False}
 
     def write(self, rel, data):
         p = os.path.join(self.root, *rel.split("/"))
@@ -240,16 +246,17 @@ class InputFormsTest(unittest.TestCase):
         with open(p, "wb") as fh:
             fh.write(data if isinstance(data, bytes) else data.encode("utf-8"))
 
-    def verdict(self, fm=NAME + "description: Watch.", body="", env=None, feedback=True):
+    def verdict(self, fm=NAME + "description: Watch.", body="", pyyaml=True, feedback=True):
         # Every skill needs a Feedback heading; put it first so it is outside any fence in `body`.
         self.write("skills/demo/SKILL.md", "---\n" + fm + "\n---\n" + ("## Feedback\n" if feedback else "") + body)
-        r = subprocess.run([sys.executable, os.path.join(HERE, "validate.py"), self.root],
-                           capture_output=True, text=True, env=env)
-        self.assertNotIn("Traceback", r.stderr)
-        return r.stdout
+        return lint(self.root, pyyaml)[1]
 
     def test_valid_frontmatter(self):
         for fm in ("name: demo # must match the folder\ndescription: Watch.",
+                   self.NAME + "description: Watch.\nlicense: MIT # SPDX id: MIT",
+                   self.NAME + "description: Watch.\n  # a comment: on its own line\nlicense: MIT",
+                   self.NAME + 'description: "Watch a\nthread."',
+                   self.NAME + "description: Watch.\nallowed-tools:\n- Read\n- Grep",
                    "name: demo\n# a comment: with a colon\ndescription: Watch.",
                    self.NAME + 'description: "Watch: all of it." # keep it short',
                    self.NAME + 'description: "Watch a\n  thread."',
@@ -294,12 +301,21 @@ class InputFormsTest(unittest.TestCase):
                    self.NAME + "metadata:\n  summary: &s Watch a thread.\ndescription: *s",
                    self.NAME + "license: &s\n  Watch a thread. # <x>\ndescription: *s",
                    "metadata:\n  id: &n demo\nname: *n\ndescription: Watch."):
-            for reader, env in self.envs.items():
+            for reader, pyyaml in self.readers.items():
                 with self.subTest(fm=fm[:90], reader=reader):
-                    self.assertEqual(self.verdict(fm, env=env), "OK: 1 skills valid.\n")
+                    self.assertEqual(self.verdict(fm, pyyaml=pyyaml), "OK: 1 skills valid.\n")
 
     def test_broken_frontmatter(self):
         for fm, problem in ((self.NAME + 'description: "Watch. # note', "not valid YAML"),
+                            # YAML starts a comment at " #" and drops the rest of the description.
+                            (self.NAME + "description: Watch PR #12 and reply.", "' #'"),
+                            (self.NAME + "description: Watch a thread\n  and PR #12 too.", "' #'"),
+                            (self.NAME + "description: Watch.\nlicense: MIT: Expat", "not valid YAML"),
+                            # Only an indented line carries a plain or block value on.
+                            (self.NAME + "description: Watch a thread\nand more text here", "not valid YAML"),
+                            (self.NAME + "description: >-\nWatch.", "not valid YAML"),
+                            (self.NAME + "description:\nWatch a thread.", "not valid YAML"),
+                            (self.NAME + "description: Watch.\n- item", "not valid YAML"),
                             (self.NAME + 'description: "Say "hi" now"', "not valid YAML"),
                             (self.NAME + "description: 'It's bad'", "not valid YAML"),
                             (self.NAME + 'description: "Fixes C:\\Users paths."', "not valid YAML"),
@@ -343,20 +359,20 @@ class InputFormsTest(unittest.TestCase):
                             (self.NAME + "license: &s Watch.\nmodel: &s Again.\ndescription: Watch.", "not valid YAML"),
                             (self.NAME + "allowed-tools: &t [a, b]\ndescription: *t", "not valid YAML"),
                             ("name: &n other\ndescription: Watch.", "does not match folder")):
-            for reader, env in self.envs.items():
+            for reader, pyyaml in self.readers.items():
                 with self.subTest(fm=fm[:90], reader=reader):
-                    self.assertIn(problem, self.verdict(fm, env=env))
+                    self.assertIn(problem, self.verdict(fm, pyyaml=pyyaml))
 
     def test_unknown_keys_warn_but_pass(self):
         fm = self.NAME + 'description: Watch.\ni18n: true\nfoo.bar: 1\n"a:b": 2\nallowed_tools: Read\nlicense : MIT'
-        for reader, env in self.envs.items():
+        for reader, pyyaml in self.readers.items():
             with self.subTest(reader=reader):
-                out = self.verdict(fm, env=env)
+                out = self.verdict(fm, pyyaml=pyyaml)
                 self.assertTrue(out.endswith("OK: 1 skills valid. 4 warning(s).\n"), out)
                 self.assertIn("unknown frontmatter key 'i18n'", out)
                 self.assertIn("unknown frontmatter key 'a:b'", out)
                 self.assertIn("unknown frontmatter key 'allowed_tools'; did you mean 'allowed-tools'?", out)
-                out = self.verdict(self.NAME + "description: Watch.\nwhen-to-use: x", env=env)
+                out = self.verdict(self.NAME + "description: Watch.\nwhen-to-use: x", pyyaml=pyyaml)
                 self.assertIn("did you mean 'when_to_use'?", out)
 
     def test_length_warnings(self):
@@ -365,17 +381,17 @@ class InputFormsTest(unittest.TestCase):
         self.assertIn("OK", out)
         self.assertEqual(self.verdict(body="line\n" * 495), "OK: 1 skills valid.\n")
         fm = self.NAME + "description: %s\nwhen_to_use: %s" % ("d" * 1000, "w" * 537)
-        for reader, env in self.envs.items():
+        for reader, pyyaml in self.readers.items():
             with self.subTest(reader=reader):
-                out = self.verdict(fm, env=env)
+                out = self.verdict(fm, pyyaml=pyyaml)
                 self.assertIn("description + when_to_use is 1537 chars", out)
                 self.assertIn("OK", out)
-                self.assertEqual(self.verdict(fm[:-1], env=env), "OK: 1 skills valid.\n")
+                self.assertEqual(self.verdict(fm[:-1], pyyaml=pyyaml), "OK: 1 skills valid.\n")
 
     def test_compatibility_limit(self):
-        for reader, env in self.envs.items():
+        for reader, pyyaml in self.readers.items():
             with self.subTest(reader=reader):
-                self.assertIn("compatibility is 501 chars", self.verdict(self.NAME + "description: W.\ncompatibility: " + "x" * 501, env=env))
+                self.assertIn("compatibility is 501 chars", self.verdict(self.NAME + "description: W.\ncompatibility: " + "x" * 501, pyyaml=pyyaml))
 
     def test_feedback_heading(self):
         for body in ("Feedback welcome.\n", "see ## Feedback\n",
@@ -514,6 +530,46 @@ class InputFormsTest(unittest.TestCase):
             with self.subTest(tag=tag):
                 self.assertEqual(self.verdict(feedback=False, body=tag + "\n## Feedback\n"), "OK: 1 skills valid.\n")
 
+    def test_feedback_heading_is_the_section_not_a_topic(self):
+        for heading in ("## Feedback", "## Feedback (optional)", "### feedback ##", "## Feedback & bugs"):
+            with self.subTest(heading=heading):
+                self.assertEqual(self.verdict(body=heading + "\nx\n", feedback=False), "OK: 1 skills valid.\n")
+        for heading in ("## Feedback loops in hook design", "### Feedback-driven retries"):
+            with self.subTest(heading=heading):
+                self.assertIn('no "Feedback" heading', self.verdict(body=heading + "\nx\n", feedback=False))
+
+    def test_folder_without_a_skill(self):
+        self.write("skills/.DS_Store", "x")  # a stray file ships nowhere
+        self.assertEqual(self.verdict(), "OK: 1 skills valid.\n")
+        self.write("skills/new-thing/skill.md", "---\nname: new-thing\ndescription: W.\n---\n## Feedback\n")
+        self.assertIn("skills/new-thing: has no SKILL.md", self.verdict())
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_scripts_are_checked_the_way_they_run(self):
+        flow = "export const meta = {name: 'x'}\nconst r = await agent('x')\n"
+        for src in (flow + "return r\n", "if (!process.argv[2]) return\nmodule.exports = 1\n",
+                    "import fs from 'node:fs'\nexport const a = fs.existsSync('.')\n", "import('node:fs').then(console.log)\n"):
+            with self.subTest(src=src):
+                self.write("skills/demo/tool.js", src)
+                self.assertIn("OK: 1 skills valid.", self.verdict())
+        for src in (flow + "const = ;\n", "const = ;\n", "import fs from 'node:fs'\nconst = ;\n",
+                    "const a = 1\nexport default a\nfunction ( {\n"):
+            with self.subTest(src=src):
+                self.write("skills/demo/tool.js", src)
+                self.assertIn("skills/demo/tool.js: syntax check failed: SyntaxError", self.verdict())
+
+    def test_messages_use_forward_slashes_on_windows(self):
+        self.write("skills/demo/references/r.md", "[x](no.md)")
+        self.write("skills/demo/scripts/bad.py", "return 1\n")
+        self.write("skills/demo/scripts/test_orphan.py", "")
+        self.write(".github/workflows/ci.yml", "on: push\n")
+        relpath = os.path.relpath
+        with mock.patch("os.sep", "\\"), mock.patch("os.path.relpath", lambda *a: relpath(*a).replace("/", "\\")):
+            out = self.verdict()
+        for rel in ("skills/demo/references/r.md: broken", "skills/demo/scripts/bad.py: syntax",
+                    "skills/demo/scripts/test_orphan.py: not run", "warning: skills/demo/scripts/bad.py: no test"):
+            self.assertIn(rel, out)
+
     def test_named_bundled_files(self):
         self.write("skills/demo/scripts/run.py", "print(1)\n")
         self.write("skills/other/SKILL.md", "---\nname: other\ndescription: O.\n---\n## Feedback\n")
@@ -537,6 +593,7 @@ class InputFormsTest(unittest.TestCase):
         return [re.findall(r"references/%d\.md: broken relative link '(.*)'" % n, out) for n in range(len(bodies))]
 
     def test_code_that_looks_like_a_link(self):
+        self.write("skills/demo/references/my guide.md", "x")
         bodies = (
             # Fenced blocks, also in list items and quotes.
             "```powershell\n[int]($a/2)\n```\n", "~~~md\n[x](no.md)\n```\n[x](no.md)\n~~~\n",
@@ -749,6 +806,21 @@ class InputFormsTest(unittest.TestCase):
                 self.assertIn("no.md", [target.split("#")[0] for target in reported])
         self.assertIn("SKILL.md: broken relative link 'no.md", self.verdict(body=bodies[0]))
 
+    def test_link_forms(self):
+        for rel in ("my guide.md", "a(b).md", "re_al.md"):
+            self.write("skills/demo/references/" + rel, "x")
+        for body in ("[x](<my guide.md>)", "[x](my%20guide.md)", "[x](a(b).md)", "[x](re\\_al.md)", "[x](re_al.md?plain=1#top)",
+                     "[x](re_al.md 'A \\'good\\' guide')", "[x]( re_al.md (A guide) )", "[x][g]\n\n[g]: re_al.md 'T'",
+                     "[x][g]\n\n[g]: HTTPS://e.x/a(b", "[m](MAILTO:a@b.c)", "A note.[^1]\n\n[^1]: see no.md", "[x](#top)"):
+            with self.subTest(body=body):
+                self.assertEqual(self.reported([body + "\n"]), [[]])
+        for body, target in (("[x](no.md 'A guide')", "no.md"), ("[x](no.md (A guide))", "no.md"), ("[x]( no.md )", "no.md"),
+                             ('[x](no.md "A \\"good\\" guide")', "no.md"), ("![x](no.png 'alt')", "no.png"),
+                             ("[x](<no file.md>)", "no file.md"), ("[x](no%20file.md)", "no%20file.md"),
+                             ("[x][g]\n\n[g]: no.md", "no.md"), ("[x][g]\n\n  [g]: <no.md> 'T'", "no.md"), ("[x](C:/no.md)", "C:/no.md")):
+            with self.subTest(body=body):
+                self.assertEqual(self.reported([body + "\n"]), [[target]])
+
     def test_one_line_cannot_stall_the_linter(self):
         # A backslash in a link target was once read in two ways, so each one doubled the time.
         # A run of "://" or "[^" was read to its end from each of them, and the list items that
@@ -774,6 +846,56 @@ class InputFormsTest(unittest.TestCase):
         self.write("skills/demo/bad.py", b"print('\x93')\n")
         self.assertIn("skills/demo/bad.py: syntax check failed", self.verdict())
 
+    EVALS = "skills/demo/evals/trigger-evals.json"
+
+    def test_eval_queries_hold_no_character_the_probe_refuses(self):
+        # The rule is written in both files. Over all of ASCII they must agree, whichever one changes.
+        import importlib.util
+        import json
+        path = os.path.join(HERE, "skills", "skill-execution-hardening", "scripts", "trigger_probe.py")
+        spec = importlib.util.spec_from_file_location("trigger_probe", path)
+        probe = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(probe)
+        queries = ["a %s b" % chr(n) for n in range(128)]
+        self.write(self.EVALS, json.dumps([{"query": "%d: %s" % (n, q), "should_trigger": n % 2 == 0} for n, q in enumerate(queries)]))
+        refused = [int(n) for n in re.findall(r"case (\d+): query contains", self.verdict())]
+        self.assertEqual(refused, probe.unsafe_for_shim([{"query": q} for q in queries]))
+        self.assertEqual([chr(n - 1) for n in refused], list('\n\r!"%&<>^|'))
+
+    def test_trigger_evals_schema(self):
+        import json
+        pos = {"query": "watch this PR", "should_trigger": True}
+        neg = {"query": "list my repos", "should_trigger": False}
+        for data, problem in (
+                ("[", "invalid JSON"),
+                (json.dumps({"query": "x", "should_trigger": True}), "trigger evals must be a non-empty JSON list"),
+                ("[]", "trigger evals must be a non-empty JSON list"),
+                (json.dumps([pos, "watch it"]), "case 2 is not an object"),
+                (json.dumps([pos, {"prompt": "x", "should_trigger": False}]), "case 2: 'query' must be"),
+                (json.dumps([pos, {"query": "x", "should_trigger": "false"}]), "case 2: 'should_trigger' must be"),
+                (json.dumps([pos, {"query": "x", "expected": False}]), "case 2: 'should_trigger' must be"),
+                (json.dumps([pos, {"query": "  ", "should_trigger": False}]), "case 2: 'query' must be"),
+                (json.dumps([pos]), "no should-not-trigger case"),
+                (json.dumps([neg]), "no should-trigger case"),
+                (json.dumps([pos, neg, {"query": "Watch  this PR", "should_trigger": True}]), "case 3: duplicate query"),
+                (json.dumps([pos, {"query": "fix A & B", "should_trigger": False}]), "case 2: query contains '&'"),
+                (json.dumps([pos, {"query": "say \"hi\"", "should_trigger": False}]), "case 2: query contains '\"'"),
+                (json.dumps([pos, {"query": "is <tag> ok", "should_trigger": False}]), "case 2: query contains '<'"),
+                (json.dumps([pos, {"query": "100% done", "should_trigger": False}]), "case 2: query contains '%'"),
+                (json.dumps([pos, {"query": "done!", "should_trigger": False}]), "case 2: query contains '!'"),
+                (json.dumps([pos, {"query": "a | b", "should_trigger": False}]), "case 2: query contains '|'"),
+                (json.dumps([pos, {"query": "line one\nline two", "should_trigger": False}]), "case 2: query contains '\\n'")):
+            with self.subTest(data=data):
+                self.write(self.EVALS, data)
+                self.assertIn(self.EVALS + ": " + problem, self.verdict())
+
+    def test_trigger_evals_valid_forms(self):
+        # Non-ASCII, apostrophes, ? and $ are fine; so is another JSON file in evals/ that is not a list.
+        self.write(self.EVALS, '[{"query": "it\'s showing \u00e2\u20ac\u201d, why? $_ too", "should_trigger": true},'
+                               ' {"query": "list my repos", "should_trigger": false}]')
+        self.write("skills/demo/evals/other.json", '{"a": 1}')
+        self.assertEqual(self.verdict(), "OK: 1 skills valid.\n")
+
     def test_unreadable_files_are_named(self):
         for rel in ("skills/demo/references/r.md", "skills/demo/x.json", "README.md",
                     ".github/ISSUE_TEMPLATE/skill-report.yml"):
@@ -784,6 +906,38 @@ class InputFormsTest(unittest.TestCase):
         self.assertIn("skills/other/SKILL.md: not UTF-8", self.verdict())
         os.remove(os.path.join(self.root, "README.md"))
         self.assertIn("README.md: cannot read", self.verdict())
+
+
+class CommandLineTest(unittest.TestCase):
+    """The program itself, in a process of its own; every other test calls lint()."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="validate-test-")
+        self.addCleanup(shutil.rmtree, self.root)
+        os.makedirs(os.path.join(self.root, "skills", "demo"))
+        with open(os.path.join(self.root, "README.md"), "w") as fh:
+            fh.write("`demo`")
+
+    def run_program(self, description, encoding):
+        with open(os.path.join(self.root, "skills", "demo", "SKILL.md"), "w", encoding="utf-8") as fh:
+            fh.write("---\nname: demo\ndescription: %s\n---\n## Feedback\n" % description)
+        r = subprocess.run([sys.executable, VALIDATE, self.root], capture_output=True,
+                           env=dict(os.environ, PYTHONIOENCODING=encoding))
+        self.assertEqual(r.stderr, b"")
+        return r.returncode, r.stdout.decode(encoding)
+
+    def test_exit_codes(self):
+        self.assertEqual(self.run_program("Watch.", "utf-8")[0], 0)
+        self.assertEqual(self.run_program("Watch <tag>.", "utf-8")[0], 1)
+
+    def test_report_survives_a_pipe_that_cannot_show_a_character(self):
+        # Windows gives a pipe the ANSI code page, which has no arrow.
+        for encoding, shown in (("cp1252", "DPI \\u2192 cm/360"), ("utf-8", "DPI \u2192 cm/360")):
+            with self.subTest(encoding=encoding):
+                code, out = self.run_program("Converts DPI \u2192 cm/360. Use when: asked.", encoding)
+                self.assertEqual(code, 1)
+                self.assertIn(shown, out)
+                self.assertIn("1 problem(s)", out)
 
 
 if __name__ == "__main__":

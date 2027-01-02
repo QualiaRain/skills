@@ -695,6 +695,18 @@ def check_trigger_evals(rel, data):
             err(rel, f"no {label} case; a trigger-eval set needs both")
 
 
+def find_bash():
+    """A bash that runs scripts. On Windows the one on PATH is mostly the WSL launcher, which fails
+    where no Linux is installed; Git brings a real one and keeps it off PATH."""
+    bash = shutil.which("bash")
+    if os.name == "nt" and (not bash or re.search(r"system32|windowsapps", bash, re.I)):
+        git = shutil.which("git")
+        bash = os.path.join(os.path.dirname(os.path.dirname(git)), "bin", "bash.exe") if git else None
+        return bash if bash and os.path.isfile(bash) else None
+    return bash
+
+
+BASH = find_bash()
 names = []
 for d in sorted(os.listdir(SKILLS)):
     if os.path.isdir(os.path.join(SKILLS, d)):
@@ -820,8 +832,8 @@ for name in names:
                         compile(fh.read(), p, "exec")
                 except Exception as e:  # SyntaxError; ValueError for a null byte; OSError
                     err(rel, f"syntax check failed: {type(e).__name__}: {getattr(e, 'msg', None) or e}")
-            elif f.endswith(".sh") and shutil.which("bash"):
-                cmd = ["bash", "-n", p]
+            elif f.endswith(".sh") and BASH:
+                cmd = [BASH, "-n", p]
             elif f.endswith(".js") and shutil.which("node"):
                 src = read(rel)
                 if src is None:

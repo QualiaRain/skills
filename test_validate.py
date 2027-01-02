@@ -23,6 +23,7 @@ with open(VALIDATE, "rb") as fh:
     CODE = compile(fh.read(), VALIDATE, "exec")
 
 
+REAL_BASH = shutil.which("bash")
 NO_PYYAML = "note: PyYAML is not installed, so the frontmatter was only partly checked; CI reads it in full\n"
 
 
@@ -637,6 +638,24 @@ class InputFormsTest(unittest.TestCase):
             with self.subTest(src=src):
                 self.write("skills/demo/tool.js", src)
                 self.assertIn("skills/demo/tool.js: syntax check failed: SyntaxError", self.verdict())
+
+    @unittest.skipIf(os.name == "nt" or not shutil.which("bash"), "stands in for Windows")
+    def test_bash_on_windows_is_the_one_git_brings(self):
+        launcher = os.path.join(self.root, "System32", "bash")  # like WSL's, where no Linux is installed
+        self.write("System32/bash", "#!/bin/sh\nexit 1\n")
+        os.chmod(launcher, 0o755)
+        git = os.path.join(self.root, "Git", "cmd", "git.exe")
+        found = {"bash": launcher, "git": git}
+        self.write("skills/demo/ok.sh", "echo hi\n")
+        with mock.patch("os.name", "nt"), mock.patch("shutil.which", found.get):
+            self.assertIn("OK: 1 skills valid.", self.verdict())  # no Git: not checked
+            self.write("skills/demo/broken.sh", "if true; then\n")
+            self.assertIn("OK: 1 skills valid.", self.verdict())
+            os.makedirs(os.path.join(self.root, "Git", "bin"))
+            os.symlink(REAL_BASH, os.path.join(self.root, "Git", "bin", "bash.exe"))
+            out = self.verdict()
+        self.assertIn("skills/demo/broken.sh: syntax check failed", out)
+        self.assertNotIn("ok.sh: syntax", out)
 
     def test_messages_use_forward_slashes_on_windows(self):
         self.write("skills/demo/references/r.md", "[x](no.md)")

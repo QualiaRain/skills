@@ -20,7 +20,7 @@ Minimal wiring (every hook: JSON event on stdin, optional JSON on stdout):
 
 `matcher` syntax: `"*"`, `""` or omitted matches everything; a value of only letters, digits, `_`, `-`, spaces, `,` and `|` is an exact name or a list (`"Edit|Write"`); anything else is an unanchored JavaScript regex. On the tool events (`PreToolUse`, `PostToolUse`, ...) it matches the tool name; on `SessionStart` it matches how the session started (`startup`, `resume`, `clear`, `compact`, `fork`). `UserPromptSubmit`, `Stop` and some others have no matcher support and **silently ignore** one, so a matcher there is not a filter. Merge into the existing `"hooks"` object rather than replacing it. Run `/hooks` (a read-only browser) to confirm the hook is registered.
 
-Exit codes: **0** = success, Claude Code applies your JSON. **2** = blocking error: on events that can block, the action is stopped and stderr is the reason given to Claude. **Anything else** (including the 1 an uncaught Python exception gives) = non-blocking error: the action proceeds (unless the hook sets `"onFailure": "block"`), and the owner sees a `hook failed` notice with your stderr; the model does not. Plain-text stdout (or none) with exit 0 is still success; only stdout that looks like JSON (starts with `{`) but fails to parse is a non-blocking error.
+Exit codes: **0** = success, Claude Code applies your JSON. **2** = blocking error: on events that can block, the action is stopped and stderr is the reason given to Claude. **Anything else** (including the 1 an uncaught Python exception gives) = non-blocking error: the action proceeds (unless the hook sets `"onFailure": "block"`, or leaves `onFailure` unset on Windows without Git Bash), and the owner sees a `hook failed` notice with your stderr; the model does not. Plain-text stdout (or none) with exit 0 is still success; stdout wrapped in `{` and `}` that does not parse or fails the schema is a non-blocking error. JSON cut off before its `}` counts as plain text: no error, and its fields are ignored.
 
 **Hook and settings edits are the owner's call.** A hook changes what every future session does, so propose the change (what it does, the diff, how you tested it) and wait for the owner's go before writing it into the live hooks folder or `settings.json`.
 
@@ -122,5 +122,6 @@ The consequence for design: **prefer one config-driven router over N single-purp
 If this skill misfires or breaks for you, a short report helps everyone who installs it:
 https://github.com/QualiaRain/skills/issues/new?template=skill-report.yml (which skill, which surface -
 Claude Code / claude.ai / Cowork - your OS, what you asked, what happened). This is optional. If the person
-agrees, Claude can file it with `gh issue create --body-file FILE`; one report per distinct problem, and say
-it was AI-assisted. `gh-comment-watch` (in this pack) can follow the thread for replies.
+agrees, Claude can file it with `gh issue create --repo QualiaRain/skills --title "SKILL: PROBLEM" --body-file FILE`;
+one report per distinct problem, and say it was AI-assisted. `gh-comment-watch` (in this pack) can follow the
+thread for replies.

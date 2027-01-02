@@ -61,7 +61,7 @@ A flailing model doesn't reliably know it's flailing — never rely on the execu
 - phase exceeds **~2× its planned tool-call budget** with <half the acceptance criteria met
 - a verification pass rejects the same deliverable **twice**
 
-On a trip: halt, state plainly what tripped, present the ask. **Escalate effort first, model second** — ladder: effort +1 → next model up at medium → that model high. Exception: when what failed is a made-up specific (number, name, citation, flag, config key), skip the effort rung: check that piece against a source or a tool, or send it alone to the next model up (`sonnet-fabrication-calibration`).
+On a trip: halt, state plainly what tripped, present the ask. **Escalate effort first, model second** — ladder: effort +1 → next model up at medium → that model high. Exception: when what failed is a made-up specific (number, name, citation, flag, config key), skip the effort rung: check that piece against a source or a tool, or send it alone to your strongest model (`sonnet-fabrication-calibration`).
 
 **De-escalation only at phase boundaries, never mid-phase.** Escalate eagerly, de-escalate lazily (hysteresis): being stuck wastes more than an oversized model does, and mid-phase flips are where cache churn costs.
 
@@ -102,5 +102,6 @@ Same rule as the blast-surface override in `workflow-cost-discipline`. Spend int
 If this skill misfires or breaks for you, a short report helps everyone who installs it:
 https://github.com/QualiaRain/skills/issues/new?template=skill-report.yml (which skill, which surface -
 Claude Code / claude.ai / Cowork - your OS, what you asked, what happened). This is optional. If the person
-agrees, Claude can file it with `gh issue create --body-file FILE`; one report per distinct problem, and say
-it was AI-assisted. `gh-comment-watch` (in this pack) can follow the thread for replies.
+agrees, Claude can file it with `gh issue create --repo QualiaRain/skills --title "SKILL: PROBLEM" --body-file FILE`;
+one report per distinct problem, and say it was AI-assisted. `gh-comment-watch` (in this pack) can follow the
+thread for replies.

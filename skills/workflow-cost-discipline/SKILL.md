@@ -5,7 +5,7 @@ description: "Model-routing, cost, and mechanism judgment for Claude Code workfl
 
 # Workflow cost discipline
 
-**Prime directive: never let a fan-out silently inherit the session model/effort.** Every `agent()` that omits `model` inherits the **session model**; every one that omits `effort` inherits the **session effort**. An Opus/high session therefore spawns an all-Opus, all-high-effort fleet unless the script routes per stage. **Set `model` and `effort` explicitly on EVERY `agent()` call** — per-call `opts.effort` ('low'|'medium'|'high'|'xhigh'|'max') exists in the Workflow API (verified live 2026-07-01; recheck if the schema drops it): mechanical stages low, deep verify/judge stages high. A pure-Opus run is allowed only as a deliberate, justified choice, never the silent default.
+**Prime directive: never let a fan-out silently inherit the session model/effort.** Every `agent()` that omits `model` inherits the **session model**; every one on the session's model that omits `effort` inherits the **session effort**. An Opus/high session therefore spawns an all-Opus, all-high-effort fleet unless the script routes per stage. **Set `model` and `effort` explicitly on EVERY `agent()` call** — per-call `opts.effort` ('low'|'medium'|'high'|'xhigh'|'max') exists in the Workflow API (verified live 2026-07-01; recheck if the schema drops it): mechanical stages low, deep verify/judge stages high. A pure-Opus run is allowed only as a deliberate, justified choice, never the silent default.
 
 **Efficiency is part of quality.** The usage limit gates how long you can iterate; an Opus blowout that benches you until reset yields lower total quality than an efficient run that leaves headroom. Ferrari rule: capable models are fine, but don't send the premier model to do work a cheaper one does just as well.
 
@@ -55,7 +55,7 @@ Name the model on every call: **`sonnet` for most stages**, **up** to `opus` onl
 
 ## Hard guardrails
 - **Never silently launch a large all-Opus fan-out.** Route down or surface it first.
-- **Effort is the lever that dominated a measured 6.6M-token incident.** Never run a broad finder/mapper fan-out at xhigh. Backstop if any call omits `effort` (or the schema ever drops it): **ask the owner to drop the session effort to the cheapest stage's level (≤ medium) before a wide fan-out.** A custom agent's `effort:` frontmatter also pins it.
+- **Effort is the lever that dominated a measured 6.6M-token incident.** Never run a broad finder/mapper fan-out at xhigh. Backstop if any call omits `effort` (or the schema ever drops it): **ask the owner to drop the session effort to the cheapest stage's level (≤ medium) before a wide fan-out** (agents on another model ignore it: set their `effort` per call). A custom agent's `effort:` frontmatter also pins it.
 - **Right-size TOOLS, not just models.** A workflow's default subagent carries the FULL kit (Write/Edit/Bash/WebFetch/WebSearch/all MCP). Pin any stage that only reads local files (read / synthesize / verify / critique) to a minimal-tools `agentType`, so a **prompt-injection from the untrusted input it reads** can't write, shell out, or hit the network. `Explore` keeps Bash and MCP, so it is not a lockdown; use a custom type such as `~/.claude/agents/readonly-worker.md` (frontmatter `name: readonly-worker`, a `description:`, `tools: Read, Grep, Glob`; not shipped with this pack), which works in the same session you write it.
 - **Several agents on ONE structured file: state the write MECHANISM, not just the key list** — a whole-file rewrite (`json.load` + `json.dump`) clobbers other agents' string edits even when everyone honours their key boundary. (1) Tell each agent *edit in place, preserve the rest byte-for-byte* or *you may rewrite the whole file, and say so in your return*; (2) a whole-file rewrite is a reportable event; (3) never string-match a shared file without counting occurrences first — require exactly one, refuse on 0 or >1; (4) re-read immediately before editing if anyone has touched it; (5) **prefer serialising edits to one file over parallelising them.**
 - **`+Nk` budget counts OUTPUT tokens only** — a real throw-stop on thinking/xhigh runs, loose on low-output mechanical fan-outs. Pair it with agent-count × per-agent-context × model-price.
@@ -74,7 +74,7 @@ A workflow's output lands only in an **ephemeral** temp file that gets reaped, a
 0. **Which mechanism?** (First gate) — tier 1, one line of work in one context: do it directly and skip the rest. A subagent fan-out or a workflow: steps 1-6 apply. (Ultracode raises this bar.)
 1. **Mode?** Conserve unless the owner said burn or ultracode is on. Don't ask separately: a plausible burn is the thorough option in step 5.
 2. **Right-size models and effort** per stage; Sonnet session model unless Opus is warranted; minimal tools for read-only stages.
-3. **Estimate** agent count + model mix. For big/conserve runs suggest a `+Nk` budget in step 5: the owner types it in their prompt (e.g. `+300k`); you cannot set it.
+3. **Estimate** agent count + model mix. For big/conserve runs suggest a `+Nk` budget in step 5: the owner types it in their prompt (e.g. `+300k`), you cannot set it, and the script reads it as `budget.total` (null if none).
 4. **Verify** — include a cross-check stage if the workflow produces findings.
 5. **Launch gate.** Ultracode OFF and the run non-trivial → **present 2-3 costed options and WAIT for the owner's pick** (lean / standard / thorough, each with agent count + model mix + rough token cost, as a clickable `AskUserQuestion`, recommended first). Ultracode ON → state the chosen plan and its rough cost in one line, then launch.
 6. **Plan the result's home** (see *After the run*).
@@ -87,5 +87,6 @@ A workflow's output lands only in an **ephemeral** temp file that gets reaped, a
 If this skill misfires or breaks for you, a short report helps everyone who installs it:
 https://github.com/QualiaRain/skills/issues/new?template=skill-report.yml (which skill, which surface -
 Claude Code / claude.ai / Cowork - your OS, what you asked, what happened). This is optional. If the person
-agrees, Claude can file it with `gh issue create --body-file FILE`; one report per distinct problem, and say
-it was AI-assisted. `gh-comment-watch` (in this pack) can follow the thread for replies.
+agrees, Claude can file it with `gh issue create --repo QualiaRain/skills --title "SKILL: PROBLEM" --body-file FILE`;
+one report per distinct problem, and say it was AI-assisted. `gh-comment-watch` (in this pack) can follow the
+thread for replies.

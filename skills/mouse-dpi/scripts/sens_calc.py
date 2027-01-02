@@ -158,7 +158,7 @@ FORMULAS = {
 NO_SPIN = {
     "valorant": "Vanguard",
     # https://www.arcraiders.com/news/ensuring-fair-play (2026-05-07)
-    "arcraiders": "Easy Anti-Cheat",
+    "arcraiders": "Denuvo Anti-Cheat",
 }
 
 ALIASES = {
@@ -561,7 +561,9 @@ def main(argv=None) -> int:
                    f"{fmt(a.dpi, 0)} DPI")
         if out_of_range(s, smin, smax):
             edge = smax if (smax is not None and s > smax) else smin
+            # A whole number that works: nearest could land just outside the slider again.
             need_dpi = TURN_CM_NUMERATOR / (target * fn(edge))
+            need_dpi = math.ceil(need_dpi - 1e-6) if edge == smax else math.floor(need_dpi + 1e-6)
             if range_verified:
                 # Do not hand back a number the game will refuse. Say what DPI
                 # would put the target back inside the slider instead - that is

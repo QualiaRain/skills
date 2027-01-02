@@ -113,6 +113,7 @@ Describe 'smoke.ps1' {
         $lines = Invoke-SmokeWithStubs @{ python = 'exit /b 0'; uv = $uv }
         $LASTEXITCODE | Should -Be 1
         @($lines -match 'logi_dpi read')[0] | Should -Match '^FAIL.*VERDICT: FAIL - a HID\+\+ device answered'
+        ($lines -join ' ') | Should -Match 'logi_dpi FAIL while a game is running.*run it again'
     }
 
     It 'keeps SKIP when no Logitech mouse answered, and counts that single SKIP' -TestCases @(

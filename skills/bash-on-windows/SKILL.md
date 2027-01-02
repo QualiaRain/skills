@@ -1,7 +1,7 @@
 ---
 name: bash-on-windows
 description: >-
-  Rules for Claude Code's Bash tool (Git Bash/MSYS2) on Windows, and when to use the PowerShell tool instead. The Bash tool has been measured to silently halve doubled backslashes, corrupting Windows paths, regex, escapes and sed/grep patterns. Read before ANY backslash or heredoc in a Bash command, a commit message with backticks, $ or multiple lines, capturing gh/git output in Python (cp1252 mojibake), passing /c/... paths to .exe programs, grep -i with several -e patterns, nohup or background loops, or choosing Bash vs PowerShell. Not for .ps1 file encoding or PowerShell output encodings (powershell-scripting-encoding), or elevated commands (windows-elevation-uac).
+  Rules for Claude Code's Bash tool (Git Bash/MSYS2) on Windows, and when to use the PowerShell tool instead. Before Claude Code 2.1.340 that tool silently halved doubled backslashes, corrupting Windows paths, regex, escapes and sed/grep patterns. Read before ANY backslash or heredoc in a Bash command, a commit message with backticks, $ or multiple lines, capturing gh/git output in Python (cp1252 mojibake), passing /c/... paths to .exe programs, grep -i with several -e patterns, nohup or background loops, or choosing Bash vs PowerShell. Not for .ps1 file encoding or PowerShell output encodings (powershell-scripting-encoding), or elevated commands (windows-elevation-uac).
 ---
 
 # Bash tool on Windows - sharp edges
@@ -32,9 +32,11 @@ use Bash, the traps below bite.
 
 ## The backslash-halving bug (the big one)
 
-Claude Code's Bash tool has been measured to **silently halve runs of backslashes** in the `command`
-field before the shell sees it. This is a Claude Code preprocessing bug, not shell behaviour
-(measured on 2.1.x; method and receipts in [reference/measurements.md](reference/measurements.md)).
+Before version 2.1.340, Claude Code's Bash tool on Windows **silently halved runs of backslashes** in the
+`command` field before the shell saw it. That was a Claude Code preprocessing bug, not shell behaviour
+(method and receipts in [reference/measurements.md](reference/measurements.md)). The
+[changelog](https://code.claude.com/docs/en/changelog) for 2.1.340 says Bash commands now treat backslashes as
+Git Bash does, so a command that was doubled up to survive the bug is now wrong.
 
 **Check whether your install has it** (one Bash tool call):
 
@@ -42,8 +44,8 @@ field before the shell sees it. This is a Claude Code preprocessing bug, not she
 printf '%s\n' 'a\\b'
 ```
 
-Output `a\b` = the bug is active, follow this section. Output `a\\b` = your version does not halve;
-the rest of this file still applies. Re-check after a Claude Code update.
+Output `a\b` = the bug is active, follow this section. Output `a\\b` = your version does not halve: skip to
+[the next section](#grep--i-with-multiple--e-aborts-and-looks-like-zero-matches).
 
 ### The rule
 
@@ -76,7 +78,7 @@ Damage modes to recognise:
   `\\bin` -> backspace. The corrupting characters are `a b f n r t v x u U N` and `0-7`; other letters
   survive, so the technique looks reliable because most paths happen to be fine.
 - **Dated paths.** `0-7` are in that set via octal: `logs\\2026-08-18` halves to `\2026...` and
-  Python reads `\202`. **A digit right after a backslash means the Write-tool route, no exceptions.**
+  Python reads `\202`. **In a path or a Python string, a digit right after a backslash means the Write-tool route.**
 - **Source code with escapes.** A patch adding `"...\n"` to a file halves to a real newline inside
   the literal and the file dies with `unterminated string literal` on a line you did not think you
   touched.
@@ -197,5 +199,6 @@ two config traps for a path-repair variant, are in
 If this skill misfires or breaks for you, a short report helps everyone who installs it:
 https://github.com/QualiaRain/skills/issues/new?template=skill-report.yml (which skill, which surface -
 Claude Code / claude.ai / Cowork - your OS, what you asked, what happened). This is optional. If the person
-agrees, Claude can file it with `gh issue create --body-file FILE`; one report per distinct problem, and say
-it was AI-assisted. `gh-comment-watch` (in this pack) can follow the thread for replies.
+agrees, Claude can file it with `gh issue create --repo QualiaRain/skills --title "SKILL: PROBLEM" --body-file FILE`;
+one report per distinct problem, and say it was AI-assisted. `gh-comment-watch` (in this pack) can follow the
+thread for replies.

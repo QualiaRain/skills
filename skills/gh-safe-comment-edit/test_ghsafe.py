@@ -113,6 +113,7 @@ still_flagged = ["\u2014", "\u201c", "\u2019", "\u2026", "\u00e9", "c\u0153ur", 
                  # single characters whose mangled form looks like letter + punctuation
                  "Hawai\u02bbi", "e\u0302tre", "Ma\u0304ori", "/\u0254/", "the \u3092 particle",
                  "kanji \u4ed6 here", "Nguy\u1ec5n", "t\u1eeb", "H\u1ed3"]
+still_flagged += ("O\u02bbzbekiston", "HAWAI\u02bbI")  # the letter goes on: no closing guillemet
 missed = [s for s in still_flagged if ghsafe.find_mojibake(mangle(s)) == []]
 check("find_mojibake still flags mangled text of every kind" + (" (missed %r)" % missed if missed else ""),
       not missed)

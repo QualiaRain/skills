@@ -107,7 +107,7 @@ When closing a chat that documented anything for future sessions — a new READM
 
 **Pre-flight gate — run BEFORE spawning anything; the most-forgotten step.** Did THIS session create or edit the project CLAUDE.md?
 - **Edited a pre-existing CLAUDE.md** → `general-purpose` subagents hold the stale copy. Use `Explore` subagents, or prepend the new section (efficacy form, below). Skip this and the audit silently grades the OLD docs.
-- **Created CLAUDE.md fresh this session** → no cached copy; discoverability testing is valid as-is.
+- **Created CLAUDE.md fresh this session** → subagents of this session do not auto-load it. Use a `claude -p` probe or the efficacy form.
 - **Didn't touch CLAUDE.md** → no special handling.
 
 Spawn 1–3 subagents with `model: 'haiku'`. The `prompt` is **exactly this shape and nothing more**:
@@ -172,5 +172,6 @@ skill self-triggers). Why: [references/evidence.md](references/evidence.md#remov
 If this skill misfires or breaks for you, a short report helps everyone who installs it:
 https://github.com/QualiaRain/skills/issues/new?template=skill-report.yml (which skill, which surface -
 Claude Code / claude.ai / Cowork - your OS, what you asked, what happened). This is optional. If the person
-agrees, Claude can file it with `gh issue create --body-file FILE`; one report per distinct problem, and say
-it was AI-assisted. `gh-comment-watch` (in this pack) can follow the thread for replies.
+agrees, Claude can file it with `gh issue create --repo QualiaRain/skills --title "SKILL: PROBLEM" --body-file FILE`;
+one report per distinct problem, and say it was AI-assisted. `gh-comment-watch` (in this pack) can follow the
+thread for replies.

@@ -82,6 +82,10 @@ class VttToText(unittest.TestCase):
             self.assertAlmostEqual(rate, 240, delta=240 * 0.03)
 
     # Valid controls: the snippet handled these, and so must the script.
+    def test_speech_that_repeats_is_kept_in_manual_captions(self):
+        text, _ = self.convert(HEADER + cues("Did you take it?", "No.", "No.", "10", "10"))
+        self.assertEqual(text, "Did you take it? No. No. 10 10")
+
     def test_rolling_captions_give_each_line_once(self):
         lines = ["so today we look at this", "and then we try that one", "which is where it ends"]
         text, _ = self.convert(HEADER + rolling(lines, 0.3))

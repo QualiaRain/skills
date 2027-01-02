@@ -10,8 +10,8 @@ about your version.
 Submit a **quoted** heredoc `<<'EOF'` (bash does no processing inside it) containing runs of 1-8
 backslashes, and dump the bytes with `od -c`. Recorded input carried 1,2,3,4,5,6,7,8 backslashes;
 bash's stdin received **1,1,2,2,3,3,4,4**. The same 1-8 probe through the PowerShell tool came through
-with all eight intact. Measured on Claude Code 2.1.x on Windows; upstream issue #11225 was closed
-not-planned. Re-run the probe after an update rather than trusting this table.
+with all eight intact. Measured on Claude Code 2.1.x on Windows before 2.1.340, whose changelog
+announces the change. Re-run the probe after an update rather than trusting this table.
 
 Layering example: `"a\\\\b"` in the command field -> the tool halves it to `a\\b` -> bash's
 double-quote rules -> `a\b`.

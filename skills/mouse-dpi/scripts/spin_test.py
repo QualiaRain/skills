@@ -12,7 +12,7 @@ CONSENT-GATED. This moves the mouse on someone else's machine, so:
   * never while a live match is on - injected input mid-match is indistinguishable
     from cheating, and a mis-aimed spin can get someone killed in game.
   * NEVER at all against a game with a kernel-level anti-cheat driver - Vanguard
-    (Valorant), EAC, BattlEye, Javelin. Those watch for synthetic input and can
+    (Valorant), EAC, BattlEye, Javelin, Denuvo. Those watch for synthetic input and can
     flag it in a practice range or an offline mode just as readily as in a match,
     and the account is what is at risk. Use the hand-distance test on those
     instead (SKILL.md step 7).
@@ -228,7 +228,7 @@ def main() -> int:
 
     if args.dry_run:
         print("anti-cheat  never against kernel anti-cheat: Vanguard, EAC, "
-              "BattlEye, Javelin; hand-distance test there")
+              "BattlEye, Javelin, Denuvo; hand-distance test there")
         print("VERDICT: dry run - plan built, nothing injected")
         return 0
 
@@ -237,7 +237,7 @@ def main() -> int:
         print("  said go in the current conversation, and only once they have")
         print("  clicked into the game window. Never during a live match, and")
         print("  never at all against a game with kernel-level anti-cheat")
-        print("  (Vanguard, EAC, BattlEye, Javelin) - injected input can be")
+        print("  (Vanguard, EAC, BattlEye, Javelin, Denuvo) - injected input can be")
         print("  flagged even in a practice range. Use the hand-distance test.")
         print("VERDICT: refusing to inject without --yes")
         return 2

@@ -83,8 +83,8 @@ LINKS = (re.compile(r"\]\(\s*%s\s*\)" % TARGET_TITLE),
 
 # A public pack shows no one's home folder: what follows is a placeholder (<you>, [name], $USER) or a
 # stand-in word. "He" and "his" are how notes about one person got in before.
-HOME_FOLDER = re.compile(r"(?:[A-Za-z]:[\\/]+Users[\\/]+|/(?:home|Users|c/Users)/)"
-                         r"(?!(?:you|me|user|username|name|runner|public|default)\b)[A-Za-z][\w.-]*", re.I)
+HOME_FOLDER = re.compile(r"(?:[A-Za-z]:[\\/]+[Uu]sers[\\/]+|(?<![\w.~/-])/(?:home|Users|c/Users)/)(?!(?i:you|me|user|username"
+                         r"|name|owner|public|default|shared|runner|linuxbrew|node|vscode|ubuntu)\b)[A-Za-z][\w.-]*")
 ONE_PERSON = re.compile(r"\b(?:he|his|him|himself|she|her|hers|herself)\b", re.I)
 
 errors = []
@@ -234,6 +234,9 @@ def parse_frontmatter(fm_text):
     """Return (fields, problem): the text fields (name, description, when_to_use, compatibility;
     None where only PyYAML could work the text out) plus "keys", every top-level key; and why a
     YAML loader would reject the frontmatter, or None."""
+    plain = re.search(r"""^description[ \t]*:(?:[ \t]+(?=\S)|[ \t]*\n[ \t]+)(?![ \t"'>|*&!\[{#])(.*(?:\n[ \t]+(?![ \t#]).*)*)""", fm_text, re.M)
+    if plain and re.search(r"\s#", plain.group(1)):
+        return {}, CUT_SHORT
     if yaml is not None:
         try:
             data = yaml.safe_load(fm_text)
@@ -241,9 +244,6 @@ def parse_frontmatter(fm_text):
             return {}, " ".join(str(e).split())
         if not isinstance(data, dict):
             return {}, "frontmatter is not a key: value mapping"
-        plain = re.search(r"""^description[ \t]*:[ \t]+(?!["'>|*&!\[{#])(.*(?:\n[ \t]+(?![ \t#]).*)*)""", fm_text, re.M)
-        if plain and re.search(r"\s#", plain.group(1)):
-            return {}, CUT_SHORT
         fields = {"keys": [str(k) for k in data]}
         for key in TEXT_KEYS:
             val = data.get(key)
@@ -255,8 +255,8 @@ def parse_frontmatter(fm_text):
                 return {}, f"{key}: YAML reads this as a number; quote it"
         return fields, None
 
-    # No PyYAML: catch the common mistakes. Don't reject what a YAML loader accepts, except a plain
-    # description with " #", which it would silently cut short there, and a tag other than !!str.
+    # No PyYAML: catch the common mistakes. Don't reject what a YAML loader accepts, except a tag
+    # other than !!str.
     # A value that can't be worked out here (an alias to an anchor that is not on a top-level key
     # with text behind it) comes back as None, and goes unchecked.
     entries = []  # [key, value, where the value starts: "block", "inline" or "below", anchor and tag, line]
@@ -310,8 +310,6 @@ def parse_frontmatter(fm_text):
         elif kind == "inline" and key in TEXT_KEYS and re.match(r"[\[\]{}&*!|>%@`,]|[-?:](?: |$)", val):
             return fields, f"{key}: starts with {val[0]}, which YAML reads as syntax; quote it or use >-"
         elif kind == "inline" and val[0] not in "[{&*!|>":
-            if key == "description" and " #" in val:
-                return fields, CUT_SHORT
             val = val.split(" #", 1)[0].rstrip()
             if re.search(r":(?:[ \t]|$)", val):  # a no-break space is no space to YAML
                 return fields, f"{key}: plain value contains ': '; quote it or use >-"
@@ -922,13 +920,16 @@ if os.path.isdir(wf_dir):
     workflows = re.sub(r"(?m)(?:^|(?<=[ \t]))#.*$", "", workflows)  # a step in a comment runs nothing
 
     steps = re.split(r"(?m)^\s*- ", workflows)
+    for folder in re.findall(r"(?m)^\s*defaults:\s*\n\s*run:\s*\n(?:\s*shell:.*\n)?\s*working-directory:\s*(\S+)", workflows):
+        steps = [step + "\n" + folder for step in steps]
 
     def named(word, text=workflows):
         return re.search(r"(?<![\w-])" + re.escape(word) + r"(?![\w/-])", text) is not None
 
     def run_by_a_step(rel, *words):
         folder = os.path.dirname(rel)
-        return any((not folder or named(folder, step)) and any(named(w, step) for w in words) for step in steps)
+        return any(named(rel, step) or (not folder or named(folder, step) or named(folder + "/", step))
+                   and any(named(w, step) for w in words) for step in steps)
 
     def pester_runner_named(dirpath):
         # A runner is a .ps1 that calls Invoke-Pester and that a workflow names by its path. The

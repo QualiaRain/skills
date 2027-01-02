@@ -216,6 +216,20 @@ test('a 1-based verifier reply verifies nothing in that lens', async () => {
   assert.ok(logs.some(l => /evidence:stability/.test(l)))
 })
 
+test('an index that the analyst sends itself does not move its verdicts', async () => {
+  const mine = ['REAL', 'FABRICATED'].map((title, i) => ({ title, claim: 'c', severity: 'high', evidence: ['e'], interpretation: 'i', confidence: 1, cheapest_next_check: 'n', index: 1 - i }))
+  const { result } = await runWorkflow({
+    respond: (label, prompt) => {
+      if (label === 'analyze:stability') return { lens: 'stability', findings: mine, coverage: 'all' }
+      if (label === 'evidence:stability' || label === 'judge:stability') {
+        const sent = JSON.parse(prompt.split('FINDINGS (JSON):\n')[1])
+        return { verdicts: sent.map(f => ({ index: f.index, ok: f.title === 'REAL', reason: 'r', severity: 'high' })) }
+      }
+    },
+  })
+  assert.deepEqual(result.dropped.map(d => d.title), ['FABRICATED'])
+})
+
 test('a repeated index fails if any of its verdicts fails, in either order', async () => {
   for (const oks of [[false, true], [true, false], [true, true]]) {
     const { result } = await runWorkflow({

@@ -23,7 +23,7 @@ foreach ($d in Get-ChildItem -LiteralPath $src -Directory) {  # literal: a [ ] i
   $was = Join-Path $replaced $d.Name
   if ((Test-Path $target) -and -not $Force) { $skipped += $d.Name; continue }
   $stage = Join-Path $work $d.Name
-  $building = $false
+  $building = $false; $swapping = $false
   try {
     New-Item -ItemType Directory -Force $work | Out-Null
     # What failed runs left behind, newest first. The previous version of this script kept its copies in
@@ -57,19 +57,20 @@ foreach ($d in Get-ChildItem -LiteralPath $src -Directory) {  # literal: a [ ] i
       # stops halfway. This is a plain rename, which happens as a whole or not at all.
       [IO.Directory]::Move($target, $was)
     }
+    $swapping = $true  # from here on, what is at $target is the new copy, or part of it
     Move-Item $stage $target
     $n++
   } catch {
     $failed += $d.Name
     $why = $_.Exception.Message
-    $old = 'the installed copy is unchanged'
-    if (Test-Path $was) {  # it was already set aside: anything in its place is part of the new copy
+    $state = 'nothing was changed'
+    if ($swapping) {
       try {
         if (Test-Path $target) { Remove-Item $target -Recurse -Force }
-        [IO.Directory]::Move($was, $target)
-      } catch { $old = "the copy you had is in $was" }
+        if (Test-Path $was) { [IO.Directory]::Move($was, $target) }
+      } catch { $state = "$target is incomplete; a copy you had before is in $was" }
     }
-    Write-Warning "$($d.Name): not replaced ($why); $old. Close any program using files in $target or fix the problem, then run the same command again."
+    Write-Warning "$($d.Name): not installed ($why); $state. Close any program using files in $target or fix the problem, then run the same command again."
     # Only a stage this run started: one it could not set aside may hold the only baseline.md.
     if ($building -and (Test-Path $stage)) { Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue }
     continue
@@ -80,7 +81,7 @@ foreach ($d in Get-ChildItem -LiteralPath $src -Directory) {  # literal: a [ ] i
   foreach ($p in $left) {
     $i++
     $old = Join-Path $work "$($d.Name).old-$stamp-$i"
-    try { Move-Item $p.FullName $old } catch { $old = $p.FullName }
+    try { [IO.Directory]::Move($p.FullName, $old) } catch { $old = $p.FullName }
     $note = 'delete it once the new copy works'
     foreach ($k in $preserve) {
       if (-not (Test-Path (Join-Path $old $k))) { continue }

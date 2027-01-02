@@ -97,7 +97,7 @@ def _is_typography(run, prev):
     `prev` is the character before the run (always ASCII, or "" at the start). Asking
     for a letter there keeps a lone mangled character flagged (an okina, a combining
     accent, an IPA letter, a CJK character after a space). Still missed: such a character
-    glued to an ASCII letter of the matching case, e.g. mangled `HAWAI\u02bbI`, `abc\u3092`.
+    glued to an ASCII letter of the matching case, e.g. mangled `abc\u3092`.
     """
     lead, tail = run[0], run[1:]
     if run.startswith("\u00e1\u00bb"):   # mangled Vietnamese (`Nguy\u1ec5n`, `t\u1eeb`)
@@ -124,7 +124,9 @@ def find_mojibake(text):
     hits = []
     for m in re.finditer(r"[^\x00-\x7f]{2,}", text):
         run = m.group()
-        if _is_typography(run, text[m.start() - 1:m.start()]):
+        before, after = text[m.start() - 1:m.start()], text[m.end():m.end() + 1]
+        # A letter never follows a closing guillemet, but it does follow one inside a mangled okina.
+        if _is_typography(run, before) and not (run[-1] == "\u00bb" and after.isalpha()):
             continue
         if any(c in run for c in _CONSOLE):
             hits.append(run)

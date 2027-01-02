@@ -82,7 +82,7 @@ function analystPrompt(l) {
   return `${RULES}\n\n${CONTEXT}\n\nYOUR LENS: ${l.prompt}\n\nRead these files fully (exact paths):\n${files}\n\nReturn structured findings. Each finding: a specific, checkable claim; severity by impact on the owner (high = likely explains a reported symptom or is a real risk; info = notable but benign); 1-3 verbatim evidence quotes each naming the file; a short interpretation; confidence 0-1; and the single cheapest next check that would confirm or kill it. Include "this is normal" verdicts for things that LOOK alarming but are benign in this context (e.g. DistributedCOM 10016), as info-severity findings, so the owner is not spooked by noise. Do not pad: 4-12 findings. In coverage, list which files you read fully.`
 }
 
-const withIndex = findings => findings.map((f, i) => ({ index: i, ...f }))
+const withIndex = findings => findings.map((f, i) => ({ ...f, index: i }))  // ours last: an analyst may send one of its own
 
 // Join verdicts to findings by index. One index outside 0..n-1 means the verifier numbered them its own
 // way, so none of its verdicts is known to sit on the right finding: use none (they go to UNVERIFIED).
@@ -152,8 +152,8 @@ const report = await agent(synthPrompt, { agentType: AGENT_TYPE, label: 'synthes
 phase('Critique')
 const critic = await agent(`${RULES}\n\n${CONTEXT}\n\nYou are a COMPLETENESS CRITIC. Read the draft report below, then re-read the sweep files (exact paths below) looking for what the report MISSED or got wrong: a file or section nobody used, a symptom left unexplained, a claim contradicted by a file line, a benign thing called a problem, a high-leverage fix omitted, an internal inconsistency in dates/numbers. Return up to 5 concrete gaps, each phrased as a question answerable from the named files, plus a one-paragraph verdict on the report's overall reliability.\n\nFiles:\n${FILELIST}\n\nDRAFT REPORT:\n${report}`, { agentType: AGENT_TYPE, label: 'critic', phase: 'Critique', schema: GAPS, model: 'opus', effort: 'medium' })
 
-// The critic has read untrusted text, so its file names are matched to the sweep files by base name:
-// a path outside DIR never reaches an agent.
+// The critic has read untrusted text, so its file names are matched to the sweep files by base name, and
+// a path outside DIR is never on a file list. Its question is passed on as written: RULES is the limit there.
 const sweepPaths = names => names
   .map(n => String(n).split(/[\\/]/).pop().trim().toLowerCase().replace(/\.txt$/, '') + '.txt')
   .filter(f => FILES.includes(f)).map(f => DIR + '\\' + f).join(', ')

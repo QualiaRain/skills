@@ -181,9 +181,16 @@ class ValidateTest(unittest.TestCase):
         # A step runs test_watch_issue, but the one in gh-comment-watch.
         self.write(os.path.join("skills", "pc-health-sweep", "scripts", "test_watch_issue.py"), b"")
         self.assertFails("skills/pc-health-sweep/scripts/test_watch_issue.py: not run by any workflow")
-        self.append(WORKFLOW, "      - run: python3 -m unittest test_watch_issue\n"
-                              "        working-directory: skills/pc-health-sweep/scripts\n")
-        self.assertPasses()
+        with open(os.path.join(self.root, WORKFLOW), encoding="utf-8") as fh:
+            before = fh.read()
+        folder = "skills/pc-health-sweep/scripts"
+        for step in ("  a:\n    steps:\n      - run: python3 -m unittest test_watch_issue\n        working-directory: %s\n" % folder,
+                     "  a:\n    steps:\n      - run: python3 -m unittest test_watch_issue\n        working-directory: %s/\n" % folder,
+                     "  a:\n    steps:\n      - run: python3 %s/test_watch_issue.py\n" % folder,
+                     "  a:\n    defaults:\n      run:\n        working-directory: %s\n    steps:\n      - run: python3 -m unittest test_watch_issue\n" % folder):
+            with self.subTest(step=step):
+                self.write(WORKFLOW, (before.rstrip("\n") + "\n" + step).encode("utf-8"))
+                self.assertPasses()
 
     def test_lists_of_skills(self):
         form = os.path.join(".github", "ISSUE_TEMPLATE", "skill-report.yml")
@@ -356,6 +363,7 @@ class InputFormsTest(unittest.TestCase):
                             # YAML starts a comment at " #" and drops the rest of the description.
                             (self.NAME + "description: Watch PR #12 and reply.", "' #'"),
                             (self.NAME + "description: Watch a thread\n  and PR #12 too.", "' #'"),
+                            (self.NAME + "description:\n  Watch PR #12 and reply.", "' #'"),
                             (self.NAME + "description: Watch.\nlicense: MIT: Expat", "not valid YAML"),
                             (self.NAME + 'description: "Watch\n  # <tag> too."', "contains < or >"),  # no comment in quotes
                             # Only an indented line carries a plain or block value on.
@@ -606,7 +614,10 @@ class InputFormsTest(unittest.TestCase):
 
     def test_personal_text(self):
         for body in ("Open C:\\Users\\<you>\\x, C:/Users/[name]/x, /home/you/x, /Users/$USER/x, %USERPROFILE%\\x.\n",
-                     "Anything under C:\\Users\\ or /home/ counts; so does `~/.claude/skills/`.\n", "Ask the owner; they decide.\n"):
+                     "Anything under C:\\Users\\ or /home/ counts; so does `~/.claude/skills/`.\n", "Ask the owner; they decide.\n",
+                     # not a home folder, or not a person's
+                     "`src/home/page.tsx`, https://docs.example.com/home/intro, `gh api /users/OWNER/repos`\n",
+                     "/home/linuxbrew/.linuxbrew/bin, /Users/Shared/x, /home/runner/work, C:\\Users\\Public\\x\n"):
             with self.subTest(body=body):
                 self.assertEqual(self.verdict(body=body), "OK: 1 skills valid.\n")
         for body in ("Open C:\\Users\\jsmith\\x.\n", "`/home/jsmith/x`\n", "See /Users/jane.smith.\n", '"C:\\\\Users\\\\jsmith"\n'):

@@ -20,7 +20,7 @@ Smaller / faster models (Haiku, fast inference paths) pattern-match against trai
 - **README and CLAUDE.md at the project root**, not setup notes in `docs/intro.md`.
 - **Script names verb-first lowercase-underscore.** `scan_prices.py`, not `ScanPrices.py` or `prices.scan.v2.py`.
 
-**The escape hatch when you must deviate.** For each off-convention location (such as a JS file served from a Python string template), **leave a stub at the conventional location** pointing at the real one — e.g. `webapp/static/bridge.js` containing only `// SEE: webapp/bridge.py BRIDGE_JS_TEMPLATE`. A fast session that globs the conventional path lands on the truth instead of "not found → confident guess." NEVER leave a comment-only stub at a path a tool loads by itself (`eslint.config.js`, `pytest.ini`): the tool takes it as the config and the real settings SILENTLY stop applying. Make that file a real forwarder (`module.exports = require("./config/eslint.config.js")`) or move the config there.
+**The escape hatch when you must deviate.** For each off-convention location (such as a JS file served from a Python string template), **leave a stub at the conventional location** pointing at the real one — e.g. `webapp/static/bridge.js` containing only `// SEE: webapp/bridge.py BRIDGE_JS_TEMPLATE`. A fast session that globs the conventional path lands on the truth instead of "not found → confident guess." NEVER leave a comment-only stub at a path a tool loads by itself (`eslint.config.js`, `pytest.ini`): the tool takes it as the config and the real settings stop applying, with at most a warning. Make that file a real forwarder (`module.exports = require("./config/eslint.config.js")`) or move the config there.
 
 **The fix-layer hierarchy**, ordered by **resistance to the model skipping the relevant investigation step** (validated against fast Haiku sessions):
 
@@ -80,5 +80,6 @@ Default to convention, surface deviations (worth stating in your own `CLAUDE.md`
 If this skill misfires or breaks for you, a short report helps everyone who installs it:
 https://github.com/QualiaRain/skills/issues/new?template=skill-report.yml (which skill, which surface -
 Claude Code / claude.ai / Cowork - your OS, what you asked, what happened). This is optional. If the person
-agrees, Claude can file it with `gh issue create --body-file FILE`; one report per distinct problem, and say
-it was AI-assisted. `gh-comment-watch` (in this pack) can follow the thread for replies.
+agrees, Claude can file it with `gh issue create --repo QualiaRain/skills --title "SKILL: PROBLEM" --body-file FILE`;
+one report per distinct problem, and say it was AI-assisted. `gh-comment-watch` (in this pack) can follow the
+thread for replies.

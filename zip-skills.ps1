@@ -14,6 +14,7 @@ foreach ($d in Get-ChildItem -LiteralPath $src -Directory) {
   $zip = Join-Path $dist ($d.Name + ".zip")
   if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip }
   $archive = [System.IO.Compression.ZipFile]::Open($zip, [System.IO.Compression.ZipArchiveMode]::Create)
+  $complete = $false
   try {
     foreach ($f in Get-ChildItem -LiteralPath $d.FullName -Recurse -File -Force) {
       $rel = $f.FullName.Substring($d.FullName.Length).TrimStart('\', '/')
@@ -23,6 +24,10 @@ foreach ($d in Get-ChildItem -LiteralPath $src -Directory) {
       $entry = ($d.Name + '/' + ($parts -join '/'))
       [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $f.FullName, $entry, [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
     }
-  } finally { $archive.Dispose() }
+    $complete = $true
+  } finally {
+    $archive.Dispose()  # writes a valid archive even when a file is missing from it
+    if (-not $complete) { Remove-Item -LiteralPath $zip }
+  }
   Write-Host "built $zip"
 }

@@ -50,7 +50,7 @@ real session time, with the detail needed to recognise it.
   and a 1000 Hz user reported 15-20% slower than predicted. Match hipfire only;
   ADS differs per weapon class. Sources and dates: `games.md`'s ARC section.
 - **Never run `spin_test.py` against a game with kernel-level anti-cheat** -
-  Vanguard (Valorant), EAC, BattlEye, Javelin. Injected input can be flagged even
+  Vanguard (Valorant), EAC, BattlEye, Javelin, Denuvo. Injected input can be flagged even
   in a practice range or offline, and the account is what is at risk. Use the
   hand-distance test there.
 - **Read/Glob/Grep can be blocked by a restrictive permission config on

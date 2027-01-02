@@ -88,6 +88,20 @@ class BashZipTest(Scenarios, unittest.TestCase):
 
 
 class PowerShellZipTest(Scenarios):
+    @unittest.skipUnless(WINDOWS, "needs a file that another program holds open")
+    def test_file_in_use_leaves_no_zip_without_it(self):
+        import ctypes
+        path = os.path.join(self.tmp, "skills", "mouse-dpi", "games.md")
+        create = ctypes.windll.kernel32.CreateFileW
+        create.restype = ctypes.c_void_p
+        handle = create(path, 0x80000000, 0, None, 3, 0, None)  # GENERIC_READ, shared with nobody, OPEN_EXISTING
+        try:
+            r = self.run_zip()
+        finally:
+            ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(handle))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "dist", "mouse-dpi.zip")))
+
     def test_folder_with_brackets_in_its_name(self):
         self.tmp = os.path.join(self.tmp, "pack [1]")
         os.makedirs(os.path.join(self.tmp, "skills", "alpha"))

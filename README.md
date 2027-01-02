@@ -36,7 +36,7 @@ Claude Code craft (portable, any OS):
 
 Windows practical:
 
-- `bash-on-windows` — the Bash tool (Git Bash/MSYS2) silently halves doubled backslashes; quoting and capture traps.
+- `bash-on-windows` — quoting, path and capture traps of the Bash tool (Git Bash/MSYS2), and the doubled backslashes that Claude Code before 2.1.340 silently halved.
 - `powershell-scripting-encoding` — PS 5.1 reads BOM-less `.ps1` as ANSI; encoding and cross-shell quoting gotchas.
 - `gh-safe-comment-edit` — post or edit GitHub comments from Windows without cp1252 mojibake or CRLF doubling.
 - `gh-comment-watch` — after posting to an upstream issue or PR, watch for replies and state changes and draft follow-ups; it posts only on your go unless you opt a thread into auto-replies.
@@ -68,7 +68,7 @@ Three skills act in public: `upstream-submission-walkthrough` pushes branches an
 - "the owner" in a skill means you, the person running Claude Code.
 - Six skills are Windows-specific (the Windows list above, minus the three GitHub ones). They are noise on macOS/Linux; skip them.
 - A few skills mention the Claude Desktop app, scheduled routines, or hooks. If you don't use those, ignore that section.
-- If you already have a folder with the same name under `~/.claude/skills/`, the installer skips it. Rename yours before you update with `-Force` / `FORCE=1`, which moves it aside.
+- If a skill of your own has the name of one of these, rename yours before you update (see Install).
 - Numbers quoted inside the skills (token savings, timings, costs) were measured on one machine. Don't take them on trust; run the skill and see.
 - `gh-safe-comment-edit`'s self-test is a plain script: run `python3 test_ghsafe.py` (pytest will find no tests in it).
 
@@ -105,7 +105,7 @@ It fails on what would break a skill for someone else and warns about what is on
 
 Then run the tests of what you touched. Each is one step in [validate.yml](.github/workflows/validate.yml), with its command and folder: `python3 -m unittest test_validate` at the root for the linter, `python3 -m unittest test_watch_issue` in `skills/gh-comment-watch/scripts` for that skill, and so on. CI runs all of them, plus `shellcheck` on every `.sh`, and the PowerShell tests (`tests/powershell/run-pester.ps1`) on Windows. A new test file needs a step there, or `validate.py` fails.
 
-Each skill also ships `evals/trigger-evals.json`: prompts that should and should not load it, many of them meant for a neighbouring skill. If you change a description, measure it again against a signed-in `claude` CLI (CI does not do this). Run the probe from the repo root; it starts every query in an empty folder of its own, so this repo's `CLAUDE.md` does not count:
+Each skill also ships `evals/trigger-evals.json`: prompts that should and should not load it, many of them meant for a neighbouring skill. If you change a description, measure it again against a signed-in `claude` CLI (CI does not do this). The probe tests the installed copy, so install your change first (`FORCE=1 ./install.sh`), then run it from the repo root:
 
     python3 skills/skill-execution-hardening/scripts/trigger_probe.py --skill-name NAME --eval-set skills/NAME/evals/trigger-evals.json
 

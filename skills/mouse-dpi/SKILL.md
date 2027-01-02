@@ -170,7 +170,7 @@ python scripts/spin_test.py --game source --sens 1.5 --yes       # injects input
 `--dry-run` prints the plan and injects nothing - always run that first and show it.
 The real run needs `--yes`, needs them clicked into the game, and needs their
 explicit go in the current chat. **Never against kernel anti-cheat: Vanguard,
-EAC, BattlEye, Javelin; hand-distance test there** - the dry run prints that same
+EAC, BattlEye, Javelin, Denuvo; hand-distance test there** - the dry run prints that same
 line above its VERDICT, so it is on screen before anyone reaches for `--yes`.
 
 **Hand-distance test (no tooling, works anywhere).** Tell them the computed cm/360,
@@ -251,5 +251,6 @@ machine. What each check covers: **`reference/scripts.md`**.
 If this skill misfires or breaks for you, a short report helps everyone who installs it:
 https://github.com/QualiaRain/skills/issues/new?template=skill-report.yml (which skill, which surface -
 Claude Code / claude.ai / Cowork - your OS, what you asked, what happened). This is optional. If the person
-agrees, Claude can file it with `gh issue create --body-file FILE`; one report per distinct problem, and say
-it was AI-assisted. `gh-comment-watch` (in this pack) can follow the thread for replies.
+agrees, Claude can file it with `gh issue create --repo QualiaRain/skills --title "SKILL: PROBLEM" --body-file FILE`;
+one report per distinct problem, and say it was AI-assisted. `gh-comment-watch` (in this pack) can follow the
+thread for replies.

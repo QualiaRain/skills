@@ -21,6 +21,7 @@ on_exit() {
       mv "$replaced/$name" "$target" || echo "install: the copy you had is in $replaced/$name" >&2
     fi
     rmdir "$replaced" 2>/dev/null || true
+    if [ -d "$replaced" ]; then echo "install: the folders replaced before that are in $replaced" >&2; fi
     echo "install: $name was not replaced. Fix the problem, then run the same command again." >&2; rm -rf "$stage"
   fi
   rmdir "$work" 2>/dev/null || true  # only if nothing is left in it

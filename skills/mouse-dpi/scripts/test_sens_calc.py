@@ -32,6 +32,16 @@ class SolverTests(unittest.TestCase):
                 rc, output = sens_calc.run_capture(["--dpi", advised, *argv])
                 self.assertEqual(rc, 0, output)
 
+    def test_dpi_advised_for_a_target_outside_the_slider_works(self):
+        for game, dpi, target in (("arc", "400", "25"), ("arc", "400", "24.7"), ("arc", "3200", "4000")):
+            with self.subTest(game=game, target=target):
+                argv = ["--game", game, "--target-cm360", target]
+                rc, output = sens_calc.run_capture(["--dpi", dpi, *argv])
+                self.assertEqual(rc, 3, output)
+                advised = re.search(r"Change the DPI to about (\d+)", output).group(1)
+                rc, output = sens_calc.run_capture(["--dpi", advised, *argv])
+                self.assertEqual(rc, 0, output)
+
     def test_builtin_selftest_passes(self):
         rc, output = sens_calc.run_capture(["--selftest"])
         self.assertEqual(rc, 0, output)

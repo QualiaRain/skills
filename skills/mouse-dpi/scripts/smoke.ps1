@@ -29,7 +29,7 @@
     sens_calc --selftest, spin_test --dry-run, the rawinput refusal path,
     ghub_dpi, and the logi_dpi HID++ read all pass on both.
 
-    Check 6 can SKIP transiently on a Logitech rig: the HID++ read is a live
+    Check 6 can SKIP or FAIL transiently on a Logitech rig: the HID++ read is a live
     request to the mouse, and a receiver saturated with motion (someone is
     playing, 2000 Hz report rate) can miss the reply window. Measured 2026-09-02
     while the machine was in a game: roughly one run in three answered, and the
@@ -197,8 +197,8 @@ if ($fail -eq 0) {
     Write-Output 'VERDICT: PASS - the skill works on this machine.'
     exit 0
 }
-Write-Output 'A windows_pointer_check FAIL is a finding about the machine; any other FAIL'
-Write-Output 'means the skill itself needs fixing.'
+Write-Output 'A windows_pointer_check FAIL is a finding about the machine. A logi_dpi FAIL while a game is'
+Write-Output 'running can be lost replies: run it again. Any other FAIL means the skill itself needs fixing.'
 Write-Output ("VERDICT: FAIL - {0} of {1} checks failed; see the FAIL lines above." -f `
     $fail, ($pass + $fail + $skip))
 exit 1

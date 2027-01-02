@@ -57,8 +57,8 @@ names its source so a later session can re-check it rather than inherit it.
   gives a different cm/360 per gun. Match hipfire only unless asked otherwise.
 - **Ground truth route:** measure a real 360 at a known DPI and polling rate at
   two sensitivity values, solve for `k`, and replace the provisional row
-  (`reference/finding-a-formula.md`, method A: the game runs Easy Anti-Cheat at
-  kernel level, so `spin_test.py` refuses it). mouse-sensitivity.com has the
+  (`reference/finding-a-formula.md`, method A: the game runs a kernel-level
+  anti-cheat, Denuvo according to its Steam page, so `spin_test.py` refuses it). mouse-sensitivity.com has the
   game in its database and is the next-best source, but it is a browser tool and
   opening a browser needs explicit permission.
 

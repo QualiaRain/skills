@@ -18,6 +18,7 @@ def seconds(h, m, s):
 def parse(raw):
     """Return (text, end of the last cue, start time of every word that has one)."""
     lines = raw.splitlines()
+    rolling = re.search("<" + STAMP + ">", raw)
     out, starts, start, end = [], set(), None, 0.0
     for i, line in enumerate(lines):
         timing = TIMING.match(line)
@@ -33,8 +34,8 @@ def parse(raw):
         line = html.unescape(re.sub(r"<[^>]+>", "", line)).strip()
         if line.isdigit() and i + 1 < len(lines) and TIMING.match(lines[i + 1]):
             continue  # a cue number; any other bare number was spoken
-        # Auto-captions roll: every line shows up in up to three cues in a row.
-        if line and line != (out[-1] if out else None):
+        # Auto-captions (the ones with word timestamps) roll: a line shows up in up to three cues in a row.
+        if line and not (rolling and out and line == out[-1]):
             out.append(line)
     return re.sub(r"\s+", " ", " ".join(out)), end, sorted(starts)
 

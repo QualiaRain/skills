@@ -192,6 +192,21 @@ class Scenarios:
                 self.install()
                 self.assertInstalled("1600 dpi")
 
+    def test_failed_first_install_leaves_no_half_skill(self):
+        # A half-copied folder would be "already present" to every later run.
+        self.install(fail="swap", force=False, code=1)
+        self.assertFalse(os.path.exists(os.path.join(self.skills, "mouse-dpi")))
+        self.install(force=False)
+        self.assertInstalled(None)
+
+    def test_failed_run_says_where_replaced_folders_are(self):
+        self.put(os.path.join(self.skills, "alpha", "SKILL.md"), "my own alpha")
+        self.installed_with("1600 dpi")
+        out = self.install(fail="copy", code=1)  # alpha was replaced before mouse-dpi failed
+        [folder] = self.replaced()
+        self.assertIn(folder, out)
+        self.assertEqual(self.read(".installing", folder, "alpha", "SKILL.md"), "my own alpha")
+
     def test_failed_copy_changes_nothing(self):
         self.installed_with("1600 dpi")
         self.install(fail="copy", code=1)

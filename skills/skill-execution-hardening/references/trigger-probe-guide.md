@@ -56,7 +56,7 @@ make them substantive multi-step asks — trivial one-step queries don't trigger
 description). Output: a per-query `[PASS|FAIL] hits/runs fired=… expected=…` table to stdout plus a
 JSON summary. A query "fired" if it triggered in ≥ half the runs (majority of 3). Exit status: 0 =
 measured (whatever the score), 1 = refused before any session starts (the message says why), 2 =
-`PREFLIGHT FAILED`, 3 = `RESULTS VOID`.
+`PREFLIGHT FAILED` or a wrong flag (argparse prints the usage), 3 = `RESULTS VOID`.
 
 Flags: `--eval-set` and `--skill-name` are required; `--runs` (default 3), `--workers` (default 6),
 `--model` (default: the CLI's default model), `--timeout` seconds per probe (default 70),

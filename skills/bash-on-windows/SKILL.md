@@ -181,10 +181,10 @@ by its exit status.
 
 - **Write paths as `C:/Users/...`** (drive letter, forward slashes): Git Bash builtins, MSYS coreutils
   and native programs all accept it. Git Bash translates its own form, `/c/Users/...`, for a native
-  `.exe` only in an environment variable or an argument, and by guessing: at its start, after `=`
-  (`--out=/c/x`) and in `open("/c/x")`, **but not in JSON or `open('/c/x')`, and never in a config
-  file or on stdin**. There the program sees a missing file, takes its "not found" branch and may exit
-  0 with no output, which looks like a broken program.
+  `.exe` only in an environment variable or an argument, and by guessing: at its start and after `=`
+  (`--out=/c/x`), **but not in JSON, never in a config file or on stdin, and in code (`python -c`)
+  depending on its quotes and spaces**. Where it does not, the program sees a missing file, takes its
+  "not found" branch and may exit 0 with no output, which looks like a broken program.
 - **The same guess garbles an argument with any other `/` in those places.** `taskkill /PID 12 /F`
   arrives as `C:/Program Files/Git/PID 12 F:/`; `reg query KEY /v NAME`, `gh api /repos/...` and
   `-f path=/docs` break the same way. Double the slash of a switch (`//PID`, `//F`, `//v`), leave it

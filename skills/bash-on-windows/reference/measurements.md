@@ -108,5 +108,6 @@ reaches MSYS grep at all now depends on the command. The `-E` alternation is saf
 - **MSYS paths to native programs (2026-08-21).** A hook under test, given a `/c/Users/...`
   transcript path in its JSON input, correctly took its "file missing" branch and printed nothing,
   which looked like a broken hook. Re-measured 2027-01-02: the same form arrives as `C:/...` at the
-  start of an argument, after a `=` in one (`--out=/c/x`, `p="/c/x"`) and in `open("/c/x")`; in
-  `open('/c/x')` and in JSON (`{"p":"/c/x"}`) it arrives unchanged.
+  start of an argument, after a `=` in one (`--out=/c/x`, `p="/c/x"`) and in `open("/c/x")`. It arrives
+  unchanged in `open('/c/x')`, after a space (`p = "/c/x"`, `import os; open("/c/x")`) and in JSON
+  (`{"p":"/c/x"}`).

@@ -197,7 +197,12 @@ class ValidateTest(unittest.TestCase):
         for text in ("defaults:\n  run:\n    working-directory: %s\njobs:\n  a:\n    steps:\n      - run: python3 -m unittest test_watch_issue\n" % folder,
                      "jobs:\n  a:\n    steps:\n      - run: |\n          cd %s\n          python3 -m unittest \\\n            test_watch_issue\n" % folder,
                      "jobs:\n  a:\n    strategy:\n      matrix:\n        dir: [%s]\n    steps:\n      - run: python3 -m unittest test_watch_issue\n"
-                     "        working-directory: ${{ matrix.dir }}\n" % folder):
+                     "        working-directory: ${{ matrix.dir }}\n" % folder,
+                     # the matrix folder by way of env, the step's or the job's
+                     "jobs:\n  a:\n    strategy:\n      matrix:\n        dir: [%s]\n    steps:\n      - run: cd \"$DIR\" && python3 -m unittest test_watch_issue\n"
+                     "        env: {DIR: \"${{ matrix.dir }}\"}\n" % folder,
+                     "jobs:\n  a:\n    env: {DIR: \"${{ matrix.dir }}\"}\n    strategy:\n      matrix:\n        dir: [%s]\n    steps:\n"
+                     "      - run: python3 -m unittest test_watch_issue\n        working-directory: ${{ env.DIR }}\n" % folder):
             with self.subTest(text=text):
                 self.write(other, text.encode("utf-8"))
                 self.assertPasses()
@@ -711,7 +716,8 @@ class InputFormsTest(unittest.TestCase):
     def test_step_with_its_command_on_several_lines(self):
         self.write("skills/demo/scripts/test_a.py", "")
         for step in ("|\n          cd skills/demo/scripts\n          python3 -m unittest \\\n            %s\n",
-                     ">-\n          python3 -m unittest\n          %s\n        working-directory: skills/demo/scripts\n"):
+                     ">-\n          python3 -m unittest\n          %s\n        working-directory: skills/demo/scripts\n",
+                     "python3 -m unittest\n          %s\n        working-directory: skills/demo/scripts\n"):
             for pyyaml in (True, False):
                 for name, wanted in (("test_a", "OK: 1 skills valid.\n"), ("test_b", "test_a.py: not run by any workflow")):
                     with self.subTest(step=step, pyyaml=pyyaml, name=name):

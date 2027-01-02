@@ -950,9 +950,9 @@ if os.path.isdir(wf_dir):
         if yaml is None:  # only an estimate: a list item with a command in it, started in any folder the file names
             text = SHELL_COMMENT.sub("", text)
             for item in re.split(r"(?m)^\s*- ", text):
-                if "run:" in item:  # its title runs nothing, and after > its lines are one
+                if "run:" in item:  # its title runs nothing, and its lines are one unless a | keeps them apart
                     item = re.sub(r"(?m)^\s*name:.*", "", item)
-                    steps.append((text, " ".join(item.split()) if re.search(r"run: *>", item) else re.sub(r"[\\`]\n", " ", item)))
+                    steps.append((text, re.sub(r"[\\`]\n", " ", item) if re.search(r"run: *\|", item) else " ".join(item.split())))
             continue
         try:
             workflow = yaml.safe_load(text)
@@ -965,8 +965,8 @@ if os.path.isdir(wf_dir):
                 folder = (at(step, "working-directory") or at(job, "defaults", "run", "working-directory")
                           or at(workflow, "defaults", "run", "working-directory"))
                 commands = SHELL_COMMENT.sub("", str(at(step, "run") or ""))
-                # A folder can come from the matrix. A \ or ` at a line's end joins two lines.
-                matrix = at(job, "strategy", "matrix") if "matrix" in f"{folder} {commands}" else ""
+                # A folder can come from the matrix, also by way of env. A \ or ` at a line's end joins two lines.
+                matrix = at(job, "strategy", "matrix") if "matrix" in f"{folder} {step} {at(job, 'env')}" else ""
                 steps.append((f"{folder or ''} {matrix or ''}", re.sub(r"[\\`]\n", " ", commands)))
     all_commands = "\n".join(commands for _, commands in steps)
 

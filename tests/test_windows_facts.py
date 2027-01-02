@@ -126,6 +126,18 @@ class Hook(FactCase):
                                    stdout=subprocess.PIPE, timeout=120)
                 self.assertEqual(p.stdout.decode("ascii").strip(), ascii(path))
 
+    def test_own_file_read_as_text_and_as_bytes(self):
+        rule = "D:/M\u00fcller"
+        env = {k: v for k, v in os.environ.items() if k != "PYTHONUTF8"}
+        with open(os.path.join(self.dir, "rules.json"), "w", encoding="utf-8") as fh:
+            json.dump([rule], fh, ensure_ascii=False)
+        as_text = "D:/M\u00c3\u00bcller" if sys.version_info < (3, 15) else rule
+        for mode, path in (("r", as_text), ("rb", rule)):
+            with self.subTest(mode=mode):
+                out = subprocess.check_output([sys.executable, "-c", "import json; print(ascii(json.load(open('rules.json', '%s'))[0]))" % mode],
+                                              cwd=self.dir, env=env, timeout=120)
+                self.assertEqual(out.decode("ascii").strip(), ascii(path))
+
 
 @unittest.skipUnless(len(SHELLS) == 2, "needs Windows PowerShell and PowerShell 7")
 class PowerShell(FactCase):

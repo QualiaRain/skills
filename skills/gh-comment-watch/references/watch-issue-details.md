@@ -76,7 +76,7 @@ In `GCW_DIR`, with `<slug>` = `OWNER_REPO-<number>`:
 | `gcw-<slug>.err` | `gh api` errors and `poll failed:` / `stopped:` lines, each with a UTC timestamp. |
 | `gcw-<slug>.baselined` | Left by an older version of the script. Taken over once (all three channels count as baselined) and then deleted. |
 
-`.alive` and `.err` are deleted at each launch, so each launch starts them afresh.
+Each launch starts afresh: it deletes `.alive` and empties `.err`.
 
 **To start over** (report nothing old, re-baseline everything): delete the seen-file, even while a
 watch is running. Without a seen-file the script throws away `.base`, `.state` and any
@@ -90,9 +90,11 @@ read the thread yourself, since anything that arrived in between will not be rep
 
 The script normally runs until Monitor's deadline ends it. It exits by itself, with status 1, only:
 
-- **No account to exclude.** `GCW_ME` is unset and `gh api user` failed three times (at 0, 15 and
-  30 seconds; the error is in `.err`). It refuses to run with an empty exclusion, which would make
-  your own replies look like new comments. Fix `gh auth` or set `GCW_ME`.
+- **No account to exclude.** `GCW_ME` is unset and `gh api user` failed three times (after waits of
+  0, 15 and 30 seconds; the error is in `.err`). It refuses to run with an empty exclusion, which
+  would make your own replies look like new comments. Fix `gh auth` or set `GCW_ME`.
+- **A setting it cannot use.** `GCW_DIR` cannot be created or written to, or `sleep` rejects
+  `GCW_INTERVAL`. The message on stderr says which.
 - **An event could not be printed or recorded.** Nobody is reading any more (Claude Code is gone) or
   the disk is full. The event is left unrecorded, so the next launch reports it; `.err` gets a
   `stopped: an event could not be printed or recorded` line.

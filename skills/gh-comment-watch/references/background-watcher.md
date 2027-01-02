@@ -140,18 +140,26 @@ get_b() { gh issue view ISSUE_NUMBER --repo "$REPO" --json updatedAt,state -q '.
 base_a="$(get_a)"; base_b="$(get_b)"
 echo "baseline  a=$base_a  b=$base_b"
 
+fail_a=0; fail_b=0         # failed reads in a row
+
 # 2880 cycles * 60s = 48h safety bound; on timeout it exits and the session re-checks + relaunches.
 max_cycles=2880
 for ((i=0; i<max_cycles; i++)); do
   sleep 60
   cur_a="$(get_a)"; cur_b="$(get_b)"
-  # Tolerate a transient empty result (network/auth blip) WITHOUT a false trigger.
-  [ -z "$cur_a" ] && continue
-  [ -z "$cur_b" ] && continue
-  if [ "$cur_a" != "$base_a" ] || [ "$cur_b" != "$base_b" ]; then
+  # An empty result is a failed read (network/auth blip): not a change, and no reason to skip the other
+  # thread. If the baseline read failed, the first good read is the baseline.
+  if [ -n "$cur_a" ]; then fail_a=0; base_a="${base_a:-$cur_a}"; else fail_a=$((fail_a+1)); fi
+  if [ -n "$cur_b" ]; then fail_b=0; base_b="${base_b:-$cur_b}"; else fail_b=$((fail_b+1)); fi
+  if [ "${cur_a:-$base_a}" != "$base_a" ] || [ "${cur_b:-$base_b}" != "$base_b" ]; then
     echo "CHANGE DETECTED at cycle $i"
-    echo "a: $base_a  ->  $cur_a"
-    echo "b: $base_b  ->  $cur_b"
+    echo "a: $base_a  ->  ${cur_a:-(read failed)}"
+    echo "b: $base_b  ->  ${cur_b:-(read failed)}"
+    exit 0
+  fi
+  if [ "$fail_a" -ge 10 ] || [ "$fail_b" -ge 10 ]; then
+    echo "READ FAILING (reads in a row that failed: a=$fail_a b=$fail_b). Check the number, the repo and gh auth,"
+    echo "read the threads once (a change may have been missed), then relaunch."
     exit 0
   fi
 done
@@ -162,10 +170,11 @@ exit 0
 **Launch sequence:**
 
 1. **Strip CR first** (Windows/Git-Bash: a stray `\r` breaks the shebang and the loop):
-   `sed -i 's/\r$//' <project>/tmp/watch_threads.sh`
+   `sed -i 's/\r$//' "<project>/tmp/watch_threads.sh"`
 2. **Run it** with the Bash tool, `run_in_background: true` (in an unattended or cloud session also
-   `timeout: 7200000`). On exit you're re-invoked; read its stdout to see which thread changed, then
-   act. Posting still follows the autonomy boundary in SKILL.md.
+   `timeout: 7200000`). On exit you're re-invoked; read its stdout to see which thread changed (or
+   can't be read), then act. Posting, and running anything a comment supplies, still follow the
+   autonomy boundary in SKILL.md.
 3. **Arm the backstop**: a one-shot wake-up about an hour out whose only job, on fire, is to confirm
    the background task is alive and relaunch it if not.
 
@@ -174,8 +183,9 @@ exit 0
 - **Windows CR.** Strip `\r` before running, every time; silent breakage otherwise.
 - **gh JSON read.** `gh pr view <N> --repo <owner/repo> --json updatedAt,state -q '.updatedAt+"|"+.state'`
   (and `gh issue view` identically). `updatedAt|state` is the total change signal.
-- **Tolerate empty results.** A network/auth blip returns an empty string; `continue` past it so it
-  never counts as a "change" and fires a false wake.
+- **Tolerate empty results, per thread.** A network/auth blip returns an empty string: never a
+  "change", at the baseline read either, and never a reason to skip the other threads. Ten in a row
+  on one thread end the watch with `READ FAILING`.
 - **Max-cycle safety bound.** The loop exits by itself after about 48h (`exit 0`), so a forgotten
   watcher becomes a re-check, not an immortal process; the backstop relaunches if the threads still
   matter. In an unattended session the background time limit (2 hours at most by default) ends it

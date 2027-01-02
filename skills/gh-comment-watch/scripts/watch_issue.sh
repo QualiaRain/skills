@@ -59,7 +59,12 @@ ALIVE="$DIR/gcw-$slug.alive"
 ERR="$DIR/gcw-$slug.err"
 BASE="$DIR/gcw-$slug.base"
 STATE="$DIR/gcw-$slug.state"
-rm -f "$ALIVE" "$ERR"
+rm -f "$ALIVE"
+# Without this file every gh call below would fail before gh even starts, and the watch would only look quiet.
+if ! { : > "$ERR"; } 2>/dev/null; then
+  echo "gh-comment-watch: cannot write in $DIR. Set GCW_DIR to a folder that can be written to." >&2
+  exit 1
+fi
 trap '' PIPE   # let a print that nobody can read fail instead of killing the script, so stop() can handle it
 # When a call fails, gh prints the error message where the answer would be, so only the exit status can be
 # trusted. (Taken for a login, that message would leave your own comments counted as new.) Try three times,
@@ -119,12 +124,15 @@ stop(){
 # Until the channel is baselined, new keys are recorded silently. Fails at the first
 # item it can't print or record, and leaves that one unrecorded.
 emit_new(){
-  local pfx="$1" label="$2" chan="$3" id author body key quiet=0
+  local pfx="$1" label="$2" chan="$3" id author body key known quiet=0
   grep -qxF "$chan" "$BASE" 2>/dev/null || quiet=1
+  # Old items are checked against a copy, because starting grep for each of them on every poll is slow.
+  known=$'\n'"$(cat "$SEEN" 2>/dev/null)"$'\n'
   while IFS=$'\t' read -r id author body; do
-    id="$(printf '%s' "$id" | tr -d '\r\n ')"
+    id="${id//[$'\r\n ']/}"
     [ -z "$id" ] && continue
     key="$pfx$id"
+    case "$known" in *$'\n'"$key"$'\n'*) continue;; esac
     if ! grep -qxF "$key" "$SEEN" 2>/dev/null; then
       if [ "$quiet" = 0 ]; then
         printf 'NEW %s on %s#%s by %s (id %s): %s\n' "$label" "$GCW_REPO" "$GCW_NUMBER" "$author" "$id" "$body" || return 1
@@ -191,5 +199,9 @@ while true; do
   # Heartbeat only after a fully successful poll (mtime checked by the backstop).
   [ "$ok" = 1 ] && : > "$ALIVE"
 
-  sleep "$INT"
+  # Going on after a failed sleep would poll GitHub without any pause.
+  if ! sleep "$INT"; then
+    echo "gh-comment-watch: cannot wait '$INT' seconds. Set GCW_INTERVAL to a whole number." | tee -a "$ERR" >&2
+    exit 1
+  fi
 done

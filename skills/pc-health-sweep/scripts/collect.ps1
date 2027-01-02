@@ -57,13 +57,13 @@ function Write-RedactionBanner([string]$Path, $Config, [string[]]$RedactDirs, [h
 # 'pwsh -File' passes a,b as ONE string (quotes included when typed in a PowerShell host), so split it
 # here. With -Paths a comma splits only where a new path starts: 'D:/Smith, Jones and Co' is one folder.
 function Expand-ListArg([string[]]$Value, [switch]$Paths) {
-    $separator = if ($Paths) { ',(?=\s*[''"]?(?:[A-Za-z]:|~|[\\/]))' } else { ',' }
+    $separator = if ($Paths) { ',(?=\s*[''"]?(?:[A-Za-z]:|[~%$\\/]))' } else { ',' }
     $Value | Where-Object { $_ } | ForEach-Object { $_ -split $separator } | ForEach-Object { $_.Trim().Trim("'", '"').Trim() } | Where-Object { $_ }
 }
-# Windows gives a long name an 8.3 name too (C:\PROGRA~1), which TEMP, services and crash messages show.
-# This gives the long path for a short one, if the folder exists.
+# The path as Windows has it: without \..\, or a dot or space at its end. Windows gives a long name an 8.3 name
+# too (C:\PROGRA~1), which TEMP, services and crash messages show. If that exists, this gives the long one.
 function Get-LongPath([string]$Path) {
-    if ($Path -match '^(?:[A-Za-z]:|[\\/])[\\/].*~') { try { return [IO.Path]::GetFullPath($Path) } catch { } }
+    if ($Path -match '^(?:[A-Za-z]:|[\\/])[\\/]') { try { return [IO.Path]::GetFullPath($Path) } catch { } }
     $Path
 }
 # The parts of a folder's path as patterns. Each part of an existing path on a drive matches by both names.
@@ -74,10 +74,12 @@ function Get-PathPart([string]$Path) {
     $parent = ''
     foreach ($part in ($Path -split '[\\/]+' | Where-Object { $_ })) {
         $parent += "$part\"
+        # A command line may have a backslash before a space, or %20 for it, and an apostrophe twice.
+        $name = [regex]::Escape($part).Replace('\ ', '(?:\\? |%20)').Replace("'", "'{1,2}")
         $short = ''
         # Nothing exists below a folder that does not, so ask no further: on a dead network drive each question takes seconds.
         if ($fso) { try { $short = $fso.GetFolder($parent).ShortName } catch { $fso = $null } }
-        if ($short -and $short -ne $part) { '(?:' + [regex]::Escape($part) + '|' + [regex]::Escape($short) + ')' } else { [regex]::Escape($part) }
+        if ($short -and $short -ne $part) { '(?:' + $name + '|' + [regex]::Escape($short) + ')' } else { $name }
     }
 }
 # Variables that stand for the folder or drive (D:/Tax, X:) or a place in it, and so do not show its name:
@@ -99,17 +101,16 @@ function New-RedactionRules {
     $fencedDirs = @()
     if ($cfg -and $cfg.fenced_dirs) { $fencedDirs += @($cfg.fenced_dirs) }
     if ($RedactDirs) { $fencedDirs += $RedactDirs }
-    foreach ($d in $fencedDirs) {
+    $fencedDirs = @($fencedDirs | Where-Object { $_ -and "$_".Trim() } | ForEach-Object {
+        $dir = [Environment]::ExpandEnvironmentVariables("$_".Trim()) -replace '^~(?=[\\/]|$)', ($HomeDir -replace '\\', '/')
+        $dir = ((Get-LongPath $dir) -replace '\\', '/').TrimEnd('/')
         # None of these would match the folder it was meant to name: "D:\taxes" in JSON is D:<TAB>axes, a file
         # that is not UTF-8 gives U+FFFD for each accented letter, D:\taxes without quotes in Git Bash arrives
-        # as D:taxes, and a * stands for nothing here.
-        if ($d -and ($d -isnot [string] -or $d -match '[\x00-\x1f\ufffd*?"<>|]|^\s*(?:[A-Za-z]:|~)[^\\/\s]')) {
-            throw "Redaction: the folder '$($d -replace '[\x00-\x1f\ufffd]', '?')' is not a full path in plain text. Write D:/x, not D:\x, without a wildcard, and save the file as UTF-8 if it comes from the config - refusing to run."
+        # as D:taxes, a * stands for nothing here, nor does $env:X, nor %X% when X is not set.
+        if ($_ -isnot [string] -or $_ -match '[\x00-\x1f\ufffd*?"<>|]' -or $dir -notmatch '^(?:[A-Za-z]:?$|[A-Za-z]:/|/.)') {
+            throw "Redaction: the folder '$($_ -replace '[\x00-\x1f\ufffd]', '?')' is not a full path in plain text. Write D:/x, not D:\x, without a wildcard or a variable that is not set, and save the file as UTF-8 if it comes from the config - refusing to run."
         }
-    }
-    $fencedDirs = @($fencedDirs | Where-Object { $_ -and $_.Trim() } | ForEach-Object {
-        $dir = [Environment]::ExpandEnvironmentVariables($_.Trim()) -replace '^~', ($HomeDir -replace '\\', '/')
-        ((Get-LongPath $dir) -replace '\\', '/').TrimEnd('/')
+        $dir
     } | Sort-Object -Unique)
     $fencedDrives = @()
     if ($cfg -and $cfg.fenced_drives) { $fencedDrives += @($cfg.fenced_drives) }
@@ -127,13 +128,17 @@ function New-RedactionRules {
     $leafNames = New-Object System.Collections.Generic.List[string]
     foreach ($d in $fencedDirs) {
         $parts = @(Get-PathPart $d)
+        # This takes D:\Taxes too when D:/Tax is listed: better that than a folder left out by one letter.
         $patterns.Add('(?i)' + ($parts -join '[\\/]+') + $tail)
         foreach ($p in Get-VariablePattern $d) { $patterns.Add('(?i)' + $p + $tail) }
         # A path can reach the folder in more ways than a list could hold (/mnt/d/Tax, %OneDrive%\Tax,
         # \Device\HarddiskVolume5\Tax, a backup in E:\old\Tax), so any path is cut at a folder of that name.
-        # In path context only (after a slash; before a slash, whitespace, quote or end): a bare substring
-        # match over-redacts ordinary words that equal a fenced folder name (e.g. a Private_MB column).
-        $leafNames.Add('(?i)(?<=[\\/])' + $parts[-1] + '(?:[\\/]' + $tail + '|(?=[\s"''<>|]|$))')
+        # In path context only (after a slash or ->; before a slash, or where a path can end): a bare substring
+        # match over-redacts ordinary words that equal a fenced folder name (e.g. a Private_MB column). Nor is
+        # the 2025 of 12/31/2025 such a folder.
+        $leaf = $parts[-1]
+        if ($d -eq "$UserProfile".Replace('\', '/')) { $leaf = '(?:' + $leaf + '|%USERNAME%|\$\{?env:USERNAME\}?)' }  # the whole profile
+        $leafNames.Add('(?i)(?<=[\\/]|->)(?<!(?<![\w\\/])\d+/(?:\d+/)?)' + $leaf + '(?:[\\/]' + $tail + '|(?=\.?(?:[\s"''<>|:;,)\]}]|$)))')
     }
     # Built-in layer: applied after the fenced paths (which may sit under the profile), longest value first.
     $profilePattern = if ($UserProfile) { '(?i)' + (@(Get-PathPart $UserProfile) -join '[\\/]+') + '(?![A-Za-z0-9])' }
@@ -156,8 +161,8 @@ function New-RedactionRules {
         # Normalise to 'X:' so a bare 'X' cannot turn into a pattern that redacts every standalone letter X.
         $drv = $letter + ':'
         $excludedLetters += $letter
-        # X:\, X$\ in \\host\X$\, and /x/, /mnt/x/ or /cygdrive/x/ in Git Bash, WSL and Cygwin.
-        $patterns.Add('(?i)(?:(?<![A-Za-z0-9])(?:X[:$]|/X(?=/))|/(?:mnt|cygdrive)/X(?=/))[\\/]'.Replace('X', $letter) + $tail)
+        # X:\, also behind a switch as in -oX:\, X$\ in \\host\X$\, and /x/, /mnt/x/ or /cygdrive/x/ in Git Bash, WSL and Cygwin.
+        $patterns.Add('(?i)(?:(?<![A-Za-z0-9])(?:X[:$]|/X(?=/))|(?<=[\s"''][-/][A-Za-z])X:|/(?:mnt|cygdrive)/X(?=/))[\\/]'.Replace('X', $letter) + $tail)
         $patterns.Add('(?i)(?<![A-Za-z0-9])' + [regex]::Escape($drv) + '(?![A-Za-z0-9])')
         foreach ($p in Get-VariablePattern $drv) { $patterns.Add('(?i)' + $p + $tail) }
     }
@@ -173,6 +178,9 @@ function Redact([string]$text, [hashtable]$Rules = $redaction) {
     foreach ($b in $Rules.Builtin) { $text = [regex]::Replace($text, $b[0], $b[1]) }
     return $text
 }
+# The process table of nvidia-smi cuts a long path from the left: ...vate\Acme plan\render.exe. The folder can no
+# longer be recognised then, so only the file name may stay.
+function Hide-CutPath([string]$Line) { $Line -replace '\.\.\..*\\', '...\' }
 function Trunc([string]$s, [int]$n) {
     if (-not $s) { return '' }
     $s = Redact $s   # before the cut, or a name cut in half no longer matches; before line ends are collapsed
@@ -466,8 +474,8 @@ Section '07_storage' {
     Get-Volume | Where-Object { $_.DriveLetter -and ([string]$_.DriveLetter).ToUpper() -notin $excludedLetters } | Select-Object DriveLetter, FileSystemLabel, FileSystem, DriveType, HealthStatus, OperationalStatus, @{n = 'SizeGB'; e = { [math]::Round($_.Size / 1GB, 1) } }, @{n = 'FreeGB'; e = { [math]::Round($_.SizeRemaining / 1GB, 1) } }, @{n = 'FreePct'; e = { if ($_.Size) { [math]::Round($_.SizeRemaining / $_.Size * 100) } } } | Format-Table -AutoSize
     "C: dirty bit:"; fsutil dirty query C: 2>&1
     "TRIM (DisableDeleteNotify 0 = TRIM on):"; fsutil behavior query DisableDeleteNotify 2>&1
-    "Mapped network drives:"; Get-SmbMapping -EA SilentlyContinue | Select-Object LocalPath, RemotePath, Status | Format-Table -AutoSize
-    "SMB shares served by this PC:"; Get-SmbShare -EA SilentlyContinue | Select-Object Name, Path, Description | Format-Table -AutoSize
+    "Mapped network drives (without fenced ones):"; Get-SmbMapping -EA SilentlyContinue | Where-Object { (Redact $_.LocalPath) -notmatch '\[FENCED' } | Select-Object LocalPath, RemotePath, Status | Format-Table -AutoSize
+    "SMB shares served by this PC (without those of fenced folders):"; Get-SmbShare -EA SilentlyContinue | Where-Object { (Redact $_.Path) -notmatch '\[FENCED' } | Select-Object Name, Path, Description | Format-Table -AutoSize
     "Pagefile usage:"; Get-CimInstance Win32_PageFileUsage | Select-Object Name, AllocatedBaseSize, CurrentUsage, PeakUsage | Format-Table -AutoSize
     "Pagefile settings:"; Get-CimInstance Win32_PageFileSetting -EA SilentlyContinue | Select-Object Name, InitialSize, MaximumSize | Format-Table -AutoSize
     "Shadow storage (may need admin):"; vssadmin list shadowstorage 2>&1 | Select-Object -First 30
@@ -514,7 +522,7 @@ Section '09_gpu' {
         "GPU compute processes:"
         nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv 2>&1
         "nvidia-smi header (utilization/mem/processes):"
-        nvidia-smi 2>&1 | Select-Object -First 40
+        nvidia-smi 2>&1 | Select-Object -First 40 | ForEach-Object { Hide-CutPath "$_" }
     } else { 'nvidia-smi not on PATH' }
     "NVIDIA display container services:"
     Get-Service | Where-Object { $_.Name -like 'NV*' -or $_.DisplayName -like 'NVIDIA*' } | Select-Object Name, Status, StartType | Format-Table -AutoSize

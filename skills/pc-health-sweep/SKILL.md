@@ -27,7 +27,7 @@ directly; the display lines in `09_gpu` and `16_display_session_misc` are not a 
 2. **Read `_index.txt` first.** A section marked `SECTION ERROR` stopped part-way; its file ends with the
    reason. One with suspiciously few lines usually means a query failed, not that the machine is clean.
    In a section file, a line that starts with `ERROR:` is a command that failed.
-   `05_events_hardware_stability` ends with a "Query errors" block - read it before trusting that section.
+   `05_events_hardware_stability` has a "Query errors" block near its end - read it before trusting that section.
 
 3. **Read the two or three sections the symptom points at**, and say what is true. For most reports
    this is the whole job and you stop here.
@@ -59,7 +59,7 @@ directly; the display lines in `09_gpu` and `16_display_session_misc` are not a 
 
 ## What is missing without elevation
 
-The sweep never prompts for elevation. These degrade gracefully and say `n/a` - if one of them is
+The sweep never prompts for elevation. These say `n/a` or show Windows' own access error - if one of them is
 the question, ask the owner for a go and re-run just that section elevated (skill `windows-elevation-uac`):
 
 - SMART reliability counters on the **boot** disk (`07_storage`)
@@ -70,7 +70,8 @@ the question, ask the owner for a go and re-run just that section elevated (skil
 
 ## Redaction
 
-The collector redacts every section file before writing it (the last console line names the output folder as given):
+The collector redacts every section file before writing it (the `COLLECTION COMPLETE` line on the console names
+the output folder as given):
 
 - **Always (built-in baseline), no setup needed:** the profile path becomes `%USERPROFILE%`, and
   `$env:USERNAME`, `$env:COMPUTERNAME` and `$env:USERDOMAIN` become `[USER]`, `[HOST]` and
@@ -82,18 +83,20 @@ The collector redacts every section file before writing it (the last console lin
   {"fenced_dirs": ["C:/path/one", "D:/Private"], "fenced_drives": ["X:"]}
   ```
 
-  Matching paths become `[FENCED]`. Any other path is cut at a folder with the name of a fenced one:
-  `/mnt/d/Private/x.pdf` becomes `/mnt/d/[FENCED-NAME]`, and so do `%OneDrive%\Private\x.pdf` and a backup
-  in `E:\Old\Private`. A share or link with another name has to be listed too. A fenced drive is also
-  excluded from volume queries, but a message that names only its volume (`\Device\HarddiskVolume5\...`)
-  or no drive gets past it: list the private folders on that drive as well. Names contain spaces, so an
-  unquoted fenced path takes the text after it too, up to a double space. Write folders with `/`, and
-  drives as `"X:"`; a bare `"X"` is treated the same.
+  Matching paths become `[FENCED]`. Any other path is cut where a slash leads to a folder with the name of a
+  fenced one: `/mnt/d/Private/x.pdf` becomes `/mnt/d/[FENCED-NAME]`, and so do `%OneDrive%\Private\x.pdf` and
+  a backup in `E:\Old\Private`. The lists of volumes, mapped drives and shares leave fenced ones out. Names
+  contain spaces, so an unquoted fenced path takes the text after it too, up to a double space. Write folders
+  with `/`, and drives as `"X:"`; a bare `"X"` is treated the same.
+
+  These get past it: a share, link or encoded form with another name (`M%C3%BCller`) - list those too; a
+  relative path that starts with the folder (`Private\x.py`); and, for a fenced drive, a message that names only
+  its volume (`\Device\HarddiskVolume5\...`) or no drive - list the private folders on that drive as well.
 - **Fail closed:** if the config file exists but is unreadable, malformed, has neither key, or has another
-  key with "fenc" in its name (`fenced_dir`, `fence_drives`), or if a folder is no full path (`D:tax`,
-  `D:/tax/*`), the script refuses to run rather than write unredacted output. If the file is absent, it
-  runs with the baseline only and says so - tell the owner, and ask whether any folder should be added
-  before you share the output.
+  key with "fenc" in its name (`fenced_dir`, `fence_drives`), or if a folder is no full path (`tax`, `D:tax`,
+  `D:/tax/*`, `%X%` when that is not set), the script refuses to run rather than write unredacted output.
+  If the file is absent, it runs with the baseline only and says so - tell the owner, and ask whether any
+  folder should be added before you share the output.
 
 ## Scope rules, non-negotiable
 

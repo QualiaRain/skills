@@ -369,6 +369,7 @@ Describe 'Redact: fenced folders (-RedactDirs and fenced_dirs)' {
         @{ Json = '{"fenced_dirs": ["D:/taxes/*"]}' }, @{ Json = '{"fenced_dirs": ["D:taxes"]}' }, @{ Json = '{"fenced_dirs": ["~taxes"]}' },
         @{ Json = '{"fenced_dirs": ["taxes"]}' }, @{ Json = '{"fenced_dirs": ["%NOT_SET_HERE%"]}' }, @{ Json = '{"fenced_dirs": ["$env:OneDrive"]}' },
         @{ Json = '{"fenced_dirs": ["D:/Clients/%NOT_SET_HERE%"]}' }, @{ Json = '{"fenced_dirs": ["D:/$env:NOT_SET_HERE/x"]}' },
+        @{ Json = '{"fenced_dirs": ["D:/%AB%"]}' }, @{ Json = '{"fenced_dirs": ["D:/%DATA_NOT_SET%2025"]}' },  # begin like an encoded letter
         @{ Json = '{"fenced_dirs": [":OneDrive"]}' }, @{ Json = '{"fenced_dirs": ["/"]}' }  # what bash makes of "$env:OneDrive"; no folder at all
     ) {
         { New-TestRules -Config ($Json | ConvertFrom-Json) } | Should -Throw '*refusing to run*'
@@ -384,6 +385,9 @@ Describe 'Redact: fenced folders (-RedactDirs and fenced_dirs)' {
         Redact 'open D:\taxes\returns\2025.pdf' (New-TestRules -RedactDirs 'D:\taxes\returns') | Should -Be 'open [FENCED]'
         Redact 'open D:\My Clients\Acme\x.pdf' (New-TestRules -RedactDirs 'D:/My Clients/Acme') | Should -Be 'open [FENCED]'
         Redact 'open D:\50% off 20% tax\x.pdf' (New-TestRules -RedactDirs 'D:/50% off 20% tax') | Should -Be 'open [FENCED]'
+        foreach ($name in 'M%C3%BCller', 'My%20Private%20Files', '%E6%97%A5%E6%9C%AC') {  # encoded, as SKILL.md says to list them
+            Redact "`"file:///D:/$name/x.html`"" (New-TestRules -RedactDirs "D:/$name") | Should -Be '"file:///[FENCED]"'
+        }
         Redact 'open \\srv\share\Tax\x.pdf' (New-TestRules -RedactDirs '\\srv\share\Tax') | Should -Be 'open \\[FENCED]'
         Redact 'open /mnt/d/Tax/x.pdf' (New-TestRules -RedactDirs '/mnt/d/Tax') | Should -Be 'open /[FENCED]'
     }

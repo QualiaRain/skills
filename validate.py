@@ -167,6 +167,22 @@ RAW = re.compile(r"(?=(%s|%s|\]\[(?:\\.|[^\[\]\\]){0,1000}\]|\[\^[^\]\n]{0,1000}
                  r"|(?:://|www\.)(?:[^ \n<]{0,1000}(?![^ \n<])|.*)))" % (HTML, TARGET), re.S | re.I)
 
 
+def read_loose(rel):
+    """A file's text for a name search only: never reports an error. Honours a BOM (UTF-32 is
+    tried before UTF-16, whose BOM it starts with) and otherwise decodes UTF-8 with replacement,
+    which keeps ASCII names intact in any ASCII-compatible encoding (a cp1252 coding cookie, say)."""
+    try:
+        with open(os.path.join(ROOT, rel), "rb") as fh:
+            data = fh.read()
+    except OSError:
+        return ""
+    for bom, enc in ((b"\xff\xfe\x00\x00", "utf-32-le"), (b"\x00\x00\xfe\xff", "utf-32-be"),
+                     (b"\xff\xfe", "utf-16-le"), (b"\xfe\xff", "utf-16-be"), (b"\xef\xbb\xbf", "utf-8")):
+        if data.startswith(bom):
+            return data[len(bom):].decode(enc, "replace")
+    return data.decode("utf-8", "replace")
+
+
 def read(rel):
     """Return a pack file's text, or None after reporting why it can't be read."""
     try:
@@ -828,7 +844,7 @@ if os.path.isdir(wf_dir):
             rel_d = os.path.relpath(d, ROOT).replace(os.sep, "/")
             for f in sorted(os.listdir(d)):
                 if f.endswith(".ps1") and not f.endswith(".Tests.ps1") and named(f"{rel_d}/{f}") \
-                        and "invoke-pester" in (read(f"{rel_d}/{f}") or "").lower():
+                        and "invoke-pester" in read_loose(f"{rel_d}/{f}").lower():
                     return True
             d = os.path.dirname(d)
         return False
@@ -859,7 +875,7 @@ if os.path.isdir(wf_dir):
     # heuristic (a test may load the script through a variable), and some scripts are thin wrappers.
     tests_text = ""
     for rel in test_files:
-        tests_text += (read(rel) or "") + "\n"
+        tests_text += read_loose(rel) + "\n"
     for name in names:
         for dirpath, dirs, files in os.walk(os.path.join(SKILLS, name)):
             dirs[:] = [d for d in dirs if not d.startswith(".") and d not in ("__pycache__", "node_modules")]

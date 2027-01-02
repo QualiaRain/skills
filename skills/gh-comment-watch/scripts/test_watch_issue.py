@@ -467,6 +467,40 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(self.watch(), [])
         self.assertReportsOnlyNew()
 
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "needs named pipes")
+    def test_pipe_in_place_of_a_state_file(self):
+        # Opening one waits for somebody at the other end, so the watch would hang and look quiet.
+        for kind in ("seen", "alive", "err", "base", "state", "baselined"):
+            with self.subTest(kind=kind):
+                self.dir = os.path.join(self.tmp, "gcw-" + kind)
+                os.makedirs(self.dir)
+                os.mkfifo(os.path.join(self.dir, SLUG + "." + kind))
+                self.assertEqual(self.watch(), [])
+                self.assertTrue(self.stopped_itself)
+                self.assertIn("GCW_DIR", self.stderr)
+                self.assertEqual((self.text("calls"), self.files()), ("", {kind}))
+
+    def test_shared_folder(self):
+        os.chmod(self.dir, 0o1777)
+        self.assertEqual(self.watch(), [])
+        self.assertReportsOnlyNew()
+
+    @unittest.skipUnless(hasattr(os, "geteuid") and os.geteuid() == 0, "only root can give a file away")
+    def test_seen_file_of_somebody_else_in_a_shared_folder(self):
+        # It hides the comments it lists, and nothing looks wrong.
+        self.watch()
+        self.add("conv", self.item(2, "a reply", by="bob"))
+        self.fake(os.path.join("gcw", SLUG + ".seen"), "1\nrc:1\nrv:1\n2\n")
+        os.chown(os.path.join(self.dir, SLUG + ".seen"), 65534, -1)
+        os.chmod(self.dir, 0o1777)
+        self.assertEqual(self.watch(), [])
+        self.assertTrue(self.stopped_itself)
+        self.assertIn("not yours", self.stderr)
+        # In a folder of your own the owner may be a mapped one, as on a Windows drive in WSL.
+        self.fake(os.path.join("gcw", SLUG + ".seen"), "1\nrc:1\nrv:1\n")
+        os.chmod(self.dir, 0o755)
+        self.assertEqual(self.watch(), [self.REPLY])
+
     def test_interval_that_sleep_rejects(self):
         self.fake("after-1", "exit 1\n")
         self.assertEqual(self.watch(polls=9, GCW_INTERVAL="abc"), [])

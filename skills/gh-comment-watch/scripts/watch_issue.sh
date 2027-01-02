@@ -59,9 +59,12 @@ ALIVE="$DIR/gcw-$slug.alive"
 ERR="$DIR/gcw-$slug.err"
 BASE="$DIR/gcw-$slug.base"
 STATE="$DIR/gcw-$slug.state"
-for f in "$SEEN" "$ALIVE" "$ERR" "$BASE" "$STATE"; do
-  if [ -L "$f" ]; then   # in a shared /tmp, another user can put one there, and writing would go to the file it points to
-    echo "gh-comment-watch: $f is a link. Delete it, or set GCW_DIR to a folder of your own." >&2
+OLD="$DIR/gcw-$slug.baselined"   # the previous version's record that its baseline was taken
+# In a shared /tmp, another user can put these there first. Writing to a link would go to the file it points to, a pipe
+# would hang the script, and a ready-made seen-file would hide the comments it lists.
+for f in "$SEEN" "$ALIVE" "$ERR" "$BASE" "$STATE" "$OLD"; do
+  if [ -L "$f" ] || { [ -e "$f" ] && { [ ! -f "$f" ] || { [ -k "$DIR" ] && [ ! -O "$f" ]; }; }; }; then
+    echo "gh-comment-watch: $f is a link, not a regular file or not yours. Delete it, or set GCW_DIR to a folder of your own." >&2
     exit 1
   fi
 done
@@ -87,7 +90,6 @@ fi
 export ME
 # A baseline record only describes the seen-file it was written with. Without a seen-file (first
 # launch, or a reset) any record left over is stale: trusting it would replay the whole thread as NEW.
-OLD="$DIR/gcw-$slug.baselined"   # the previous version's record that its baseline was taken
 [ -f "$SEEN" ] || rm -f "$BASE" "$OLD" "$STATE"
 # Take over the old record once, then remove it so that it can't undo a later reset.
 if [ -f "$OLD" ]; then

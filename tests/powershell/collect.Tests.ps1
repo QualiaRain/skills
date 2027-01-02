@@ -445,6 +445,9 @@ Describe 'Redact: built-in layer (profile path, user, host, domain)' {
         @{ Line = 'curl https://bob:zq@Secret@web:8443/a?access_token=zqSecret -H "Authorization: Bearer zqSecret"'; Want = 'curl https://[SECRET]@web:8443/a?access_token=[SECRET] -H "Authorization: Bearer [SECRET]"' }
         @{ Line = 'x "Server=db;Pwd=zqSecret" /p:DbPassword=zqSecret AccountKey=zqSecret=='; Want = 'x "Server=db;Pwd=[SECRET]" /p:DbPassword=[SECRET] AccountKey=[SECRET]' }
         @{ Line = "x --token `"zq secret`r`nnext line"; Want = "x --token [SECRET]`r`nnext line" }
+        @{ Line = 'x -Command "y -Password (ConvertTo-SecureString ''zq Secret'' -AsPlainText -Force) -B"'; Want = 'x -Command "y -Password [SECRET] -B"' }
+        @{ Line = 'x -Password (ConvertTo-SecureString ("zq" + "Secret") -AsPlainText -Force) -B'; Want = 'x -Password [SECRET] -B' }
+        @{ Line = 'x --password (ab)zqSecret -B --auth.token zqSecret'; Want = 'x --password [SECRET] -B --auth.token [SECRET]' }
     ) {
         Redact $Line $rules | Should -Be $Want
         Redact $Want $rules | Should -Be $Want -Because 'a cell passes through here twice: in Trunc and with its section'
@@ -456,7 +459,14 @@ Describe 'Redact: built-in layer (profile path, user, host, domain)' {
         'powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\x\y.ps1'
         'TokenBroker  Running    PasswordLastSet PasswordRequired    Password: none'
         'C:\tools\token x, /mnt/d/secret y, http://web:8080/a@b, ssh.exe me@web'
+        '1Password = "C:\x\1Password.exe" --silent'
     ) { Redact $_ $rules | Should -Be $_ }
+
+    It 'is not held up by one long word' {
+        $time = [Diagnostics.Stopwatch]::StartNew()
+        foreach ($t in ('token' * 8000), ('-' * 40000), (' --token' * 5000)) { $null = Redact $t $rules }
+        $time.Elapsed.TotalSeconds | Should -BeLessThan 5
+    }
 
     It 'does not redact a 2-letter user name as a bare word, but still redacts the profile path' {
         $r = New-TestRules -UserName 'al' -ComputerName 'BOX1' -UserDomain 'BOX1'

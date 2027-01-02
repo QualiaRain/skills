@@ -43,6 +43,9 @@ jobs:
       - name: gh-comment-watch watcher tests
         run: python3 -m unittest test_watch_issue
         working-directory: skills/gh-comment-watch/scripts
+      - name: gh-comment-watch, a state file of another user (the one test that needs root)
+        run: sudo "$(which python3)" -m unittest -v test_watch_issue.WatchTest.test_seen_file_of_somebody_else_in_a_shared_folder
+        working-directory: skills/gh-comment-watch/scripts
       - name: youtube-transcript-captions converter tests
         run: python3 -m unittest test_vtt_to_text
         working-directory: skills/youtube-transcript-captions/scripts

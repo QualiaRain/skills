@@ -107,7 +107,7 @@ function New-RedactionRules {
         # None of these would match the folder it was meant to name: "D:\taxes" in JSON is D:<TAB>axes, a file
         # that is not UTF-8 gives U+FFFD for each accented letter, D:\taxes without quotes in Git Bash arrives
         # as D:taxes, a * stands for nothing here, nor does $env:X, nor %X% when X is not set.
-        if ($_ -isnot [string] -or $_ -match '[\x00-\x1f\ufffd*?"<>|]' -or $dir -notmatch '^(?:[A-Za-z]:?$|[A-Za-z]:/|/.)') {
+        if ($_ -isnot [string] -or $_ -match '[\x00-\x1f\ufffd*?"<>|]' -or $dir -match '%\w+%|\$\{?env:' -or $dir -notmatch '^(?:[A-Za-z]:?$|[A-Za-z]:/|/.)') {
             throw "Redaction: the folder '$($_ -replace '[\x00-\x1f\ufffd]', '?')' is not a full path in plain text. Write D:/x, not D:\x, without a wildcard or a variable that is not set, and save the file as UTF-8 if it comes from the config - refusing to run."
         }
         $dir
@@ -134,11 +134,12 @@ function New-RedactionRules {
         # A path can reach the folder in more ways than a list could hold (/mnt/d/Tax, %OneDrive%\Tax,
         # \Device\HarddiskVolume5\Tax, a backup in E:\old\Tax), so any path is cut at a folder of that name.
         # In path context only (after a slash or ->; before a slash, or where a path can end): a bare substring
-        # match over-redacts ordinary words that equal a fenced folder name (e.g. a Private_MB column). Nor is
-        # the 2025 of 12/31/2025 such a folder.
+        # match over-redacts ordinary words that equal a fenced folder name (e.g. a Private_MB column).
         $leaf = $parts[-1]
         if ($d -eq "$UserProfile".Replace('\', '/')) { $leaf = '(?:' + $leaf + '|%USERNAME%|\$\{?env:USERNAME\}?)' }  # the whole profile
-        $leafNames.Add('(?i)(?<=[\\/]|->)(?<!(?<![\w\\/])\d+/(?:\d+/)?)' + $leaf + '(?:[\\/]' + $tail + '|(?=\.?(?:[\s"''<>|:;,)\]}]|$)))')
+        # Nor is the 2025 of 12/31/2025 such a folder. Numbers that go on as a path are no date: Backup 2024/2025/x.
+        $notInDate = if ($d -match '/\d{1,4}$') { '(?<!(?<![\w\\/])(?:\d+/){1,2}(?=\d+(?:/\d+)?(?![-\w\\/]|\.\w)))' }
+        $leafNames.Add('(?i)(?<=[\\/]|->)' + $notInDate + $leaf + '(?:[\\/]' + $tail + '|(?=\.?(?:[\s"''<>|:;,)\]}]|$)))')
     }
     # Built-in layer: applied after the fenced paths (which may sit under the profile), longest value first.
     $profilePattern = if ($UserProfile) { '(?i)' + (@(Get-PathPart $UserProfile) -join '[\\/]+') + '(?![A-Za-z0-9])' }

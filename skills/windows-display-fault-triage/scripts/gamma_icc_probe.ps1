@@ -117,11 +117,11 @@ if (-not $Profiles) {
     $Profiles = @($assoc + $recent) | Where-Object { $_ -and $_ -match '\.ic[cm]$' } | ForEach-Object { Split-Path $_ -Leaf } | Sort-Object -Unique
 } else { $Profiles = Expand-ProfileList $Profiles $dir }
 foreach ($name in $Profiles) {
-    $p = if (Test-Path $name) { $name } else { Join-Path $dir $name }
-    if (-not (Test-Path $p)) { "  $name : absent"; continue }
+    $p = if (Test-Path -LiteralPath $name) { $name } else { Join-Path $dir $name }
+    if (-not (Test-Path -LiteralPath $p)) { "  $name : absent"; continue }
     $b = [IO.File]::ReadAllBytes($p)
     Format-IccProfile $name $b
-    "     file mtime: $((Get-Item $p).LastWriteTime)"
+    "     file mtime: $((Get-Item -LiteralPath $p).LastWriteTime)"
 }
 "== Registry key last-write times (what changed when) =="
 function KeyTime([string]$hive, [string]$path) {

@@ -316,7 +316,7 @@ Describe 'Redact: fenced folders (-RedactDirs and fenced_dirs)' {
     It 'leaves dates alone when a fenced folder is called like a year or a month: <Line>' -ForEach @(
         @{ Line = 'LastBoot: 12/31/2025 10:00:00, 01/12/2026 10:00:00'; Want = 'LastBoot: 12/31/2025 10:00:00, 01/12/2026 10:00:00' }
         @{ Line = 'LastBoot: 2025/12/31 10:00:00, 2026/01/12 10:00:00'; Want = 'LastBoot: 2025/12/31 10:00:00, 2026/01/12 10:00:00' }
-        @{ Line = '"/mnt/e/Backup 2024/2025/x.pdf"'; Want = '"/mnt/e/Backup 2024/[FENCED-NAME]"' }
+        @{ Line = '"/mnt/e/Backup 2024/2025/x.pdf" "/mnt/e/Backup 2024/12/1-x.pdf"'; Want = '"/mnt/e/Backup 2024/[FENCED-NAME]" "/mnt/e/Backup 2024/[FENCED-NAME]"' }
         @{ Line = '"\Device\HarddiskVolume5\2025\x.pdf"'; Want = '"\Device\HarddiskVolume5\[FENCED-NAME]"' }
         @{ Line = '"E:\v1\2025\x.pdf" "/mnt/d/2024/2025/x.pdf"'; Want = '"E:\v1\[FENCED-NAME]" "/mnt/d/2024/[FENCED-NAME]"' }
     ) {

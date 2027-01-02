@@ -65,6 +65,9 @@ jobs:
       - name: mouse-dpi G HUB agent probe against the real tasklist
         run: python -m unittest -v test_ghub_dpi.AgentProbeTests
         working-directory: skills/mouse-dpi/scripts
+      - name: trigger_probe tests (a real claude.cmd shim that hangs)
+        run: python -m unittest -v test_trigger_probe
+        working-directory: skills/skill-execution-hardening/scripts
   # Pester 5 unit tests for the pack's PowerShell scripts (tests/powershell/*.Tests.ps1). Display,
   # registry, CIM and P/Invoke calls are all mocked or faked, so nothing touches the runner's system
   # state. run-pester.ps1 prints per-test results plus a RESULT count line and exits 1 on any failure.
@@ -81,11 +84,13 @@ jobs:
   watcher-windows:
     runs-on: windows-latest
     timeout-minutes: 15
+    strategy:
+      matrix:
+        shard: ["1/3", "2/3", "3/3"]
     steps:
       - uses: actions/checkout@v5
-      - name: gh-comment-watch watcher tests (Git Bash)
+      - name: gh-comment-watch watcher tests (Git Bash), a third in each job
         run: python -m unittest -v test_watch_issue
         working-directory: skills/gh-comment-watch/scripts
-      - name: trigger_probe tests (a real claude.cmd shim that hangs)
-        run: python -m unittest -v test_trigger_probe
-        working-directory: skills/skill-execution-hardening/scripts
+        env:
+          SHARD: ${{ matrix.shard }}

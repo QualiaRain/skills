@@ -627,5 +627,12 @@ class TemplateTest(unittest.TestCase):
             self.assertEqual(fh.read(), self.script)
 
 
+def load_tests(loader, tests, pattern):
+    """SHARD=2/3 runs every third test, from the second on. CI splits the file on Windows, where Git Bash
+    starts processes so slowly that all of it takes three minutes."""
+    part, of = map(int, os.environ.get("SHARD", "1/1").split("/"))
+    return unittest.TestSuite([case for suite in tests for case in suite][part - 1::of])
+
+
 if __name__ == "__main__":
     unittest.main()

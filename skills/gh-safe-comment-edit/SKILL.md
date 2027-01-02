@@ -39,6 +39,9 @@ hand-roll the `gh api` PATCH each time.
 
 ## Use it
 
+Every write is public at once. Show the owner the final text and its target and wait for their go, unless
+they asked for exactly this write or opted the thread into auto-replies (`gh-comment-watch`, in this pack).
+
 Needs Python 3 and an authenticated `gh` (`gh auth status` exits 0). Use `python`
 on Windows, `python3` on macOS/Linux. `SKILL` is the path to `ghsafe.py` inside the
 installed skill folder (the path below is the usual one for Claude Code).
@@ -132,6 +135,5 @@ after any edit to `ghsafe.py`.
 If this skill misfires or breaks for you, a short report helps everyone who installs it:
 https://github.com/QualiaRain/skills/issues/new?template=skill-report.yml (which skill, which surface -
 Claude Code / claude.ai / Cowork - your OS, what you asked, what happened). This is optional. If the person
-agrees, Claude can file it with `gh issue create`; one report per distinct problem, and say it was
-AI-assisted. Posting from Windows? `gh-safe-comment-edit` (in this pack) keeps the text from being mangled,
-and `gh-comment-watch` (in this pack) can follow the thread for replies.
+agrees, Claude can file it with `gh issue create --body-file FILE`; one report per distinct problem, and say
+it was AI-assisted. `gh-comment-watch` (in this pack) can follow the thread for replies.

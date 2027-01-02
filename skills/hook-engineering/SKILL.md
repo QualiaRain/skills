@@ -1,6 +1,6 @@
 ---
 name: hook-engineering
-description: Write, test, wire, or debug a Claude Code hook, and move always-on CLAUDE.md rules into just-in-time hooks that fire once per session. Use when authoring or fixing a hook, cutting per-turn context cost, enforcing a rule by mechanism instead of prose, or when a rule keeps failing to fire. Not for measuring what a session re-bills per turn (token-efficiency-sweep). Not plain settings.json or permission edits (update-config).
+description: Write, test, wire, or debug a Claude Code hook, and move always-on CLAUDE.md rules into just-in-time hooks that fire once per session. Use when authoring or fixing a hook, enforcing a rule by mechanism instead of prose, or when a rule still fails to fire after rewording. Not for measuring or trimming what a session re-bills per turn (token-efficiency-sweep), or for testing and rewording a rule (headless-instruction-selftest). Not plain settings.json or permission edits (update-config).
 ---
 
 # Hook engineering
@@ -122,6 +122,5 @@ The consequence for design: **prefer one config-driven router over N single-purp
 If this skill misfires or breaks for you, a short report helps everyone who installs it:
 https://github.com/QualiaRain/skills/issues/new?template=skill-report.yml (which skill, which surface -
 Claude Code / claude.ai / Cowork - your OS, what you asked, what happened). This is optional. If the person
-agrees, Claude can file it with `gh issue create`; one report per distinct problem, and say it was
-AI-assisted. Posting from Windows? `gh-safe-comment-edit` (in this pack) keeps the text from being mangled,
-and `gh-comment-watch` (in this pack) can follow the thread for replies.
+agrees, Claude can file it with `gh issue create --body-file FILE`; one report per distinct problem, and say
+it was AI-assisted. `gh-comment-watch` (in this pack) can follow the thread for replies.

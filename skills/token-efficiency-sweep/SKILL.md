@@ -1,6 +1,6 @@
 ---
 name: token-efficiency-sweep
-description: Measure and cut what a session or a scheduled routine re-bills on EVERY turn. Use whenever the ask is token efficiency, cost per turn, cutting spend, "why is this chat/routine so expensive", shrinking CLAUDE.md or the skill listing, or a routine costing too much - and append what you learned before the chat closes. Not for model choice (phase-gated-model-routing) or fan-out cost (workflow-cost-discipline).
+description: Measure and cut what a session or a scheduled routine re-bills on EVERY turn. Use whenever the ask is token efficiency, cost per turn, cutting spend, "why is this chat/routine so expensive", shrinking CLAUDE.md or the skill listing, or a routine costing too much - and append what you learned before the chat closes. Not for model choice (phase-gated-model-routing), fan-out cost (workflow-cost-discipline) or writing the hook that replaces a rule (hook-engineering).
 ---
 
 # Token-efficiency sweep
@@ -57,7 +57,7 @@ The transcript records what the harness injected as `attachment` records (`skill
 
 **Count every startup component, not just the one you were pointed at** — `CLAUDE.md` files, the auto-memory `MEMORY.md` (on one setup the listing was 59% of startup and `MEMORY.md`, never looked at, was 17%), total `description:` chars across installed skills, and the SessionStart hook's injection (read it from the transcript; re-running the hook can block). In one sweep three of four premises in the brief were stale and all overstated the win.
 
-**Never accept a prior session's claim about how the harness behaves** — both ground-truth checks are free (one session shipped a "fix" for a bug that did not exist). **Settings never show in the session that made them** — startup context is snapshotted at session start, so probe a session opened *after* the change. To see what the harness will accept, grep the installed CLI binary for its own settings schema; it outranks the docs.
+**Never accept a prior session's claim about how the harness behaves** — both ground-truth checks are free (one session shipped a "fix" for a bug that did not exist). **A change to startup context (skill listing, `CLAUDE.md`, a `SessionStart` injection) never shows in the session that made it** — it is snapshotted at session start, so probe a session opened *after* the change. To see what the harness will accept, grep the installed CLI binary for its own settings schema; it outranks the docs.
 
 Parser snippets, the attachment table, the binary grep, the startup census commands, and the full `skillOverrides` key table: **[`references/startup-census.md`](references/startup-census.md)** — read it before measuring startup or changing a listing setting.
 
@@ -131,6 +131,5 @@ Details for both: [`references/startup-census.md`](references/startup-census.md)
 If this skill misfires or breaks for you, a short report helps everyone who installs it:
 https://github.com/QualiaRain/skills/issues/new?template=skill-report.yml (which skill, which surface -
 Claude Code / claude.ai / Cowork - your OS, what you asked, what happened). This is optional. If the person
-agrees, Claude can file it with `gh issue create`; one report per distinct problem, and say it was
-AI-assisted. Posting from Windows? `gh-safe-comment-edit` (in this pack) keeps the text from being mangled,
-and `gh-comment-watch` (in this pack) can follow the thread for replies.
+agrees, Claude can file it with `gh issue create --body-file FILE`; one report per distinct problem, and say
+it was AI-assisted. `gh-comment-watch` (in this pack) can follow the thread for replies.

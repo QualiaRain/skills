@@ -72,7 +72,8 @@ For **each** step below:
 5. **The outward steps** are exactly: push to the fork (step 5), open PR #1
    (step 6-7), open the remaining PRs (step 7b), and afterwards any push to a branch
    with an open PR and any comment or body edit on the upstream repo. Each one needs
-   its own fresh go.
+   its own fresh go, except replies on a thread the owner opted into auto-replies
+   (`gh-comment-watch`, in this pack).
 
 Keep each explanation scannable (front-loaded, tight). If the owner has been away a
 while, open with a one-line recap of where the sequence is.
@@ -147,7 +148,7 @@ Generalize the mechanics to the repo at hand. Gate each step per §1.
   the push does not carry over.
 - **Step 7 — Open PR #1 alone, then verify.** Open the highest-impact PR only:
   `gh pr create --repo <upstream> --base <default-branch> --head
-  <fork-owner>:<branch> --title "<title>" --body-file <absolute-file>`. Always pass
+  <fork-owner>:<branch> --title "<title>" --body-file "<absolute-file>"`. Always pass
   all of `--repo`, `--base`, `--head`: without `--head`, gh works from the current
   branch and may offer to push or fork for you, which is an outward step nobody
   approved. Then `gh pr view <url>` to confirm it rendered (title, body, any
@@ -223,6 +224,5 @@ set: `evals/trigger-evals.json`.
 If this skill misfires or breaks for you, a short report helps everyone who installs it:
 https://github.com/QualiaRain/skills/issues/new?template=skill-report.yml (which skill, which surface -
 Claude Code / claude.ai / Cowork - your OS, what you asked, what happened). This is optional. If the person
-agrees, Claude can file it with `gh issue create`; one report per distinct problem, and say it was
-AI-assisted. Posting from Windows? `gh-safe-comment-edit` (in this pack) keeps the text from being mangled,
-and `gh-comment-watch` (in this pack) can follow the thread for replies.
+agrees, Claude can file it with `gh issue create --body-file FILE`; one report per distinct problem, and say
+it was AI-assisted. `gh-comment-watch` (in this pack) can follow the thread for replies.

@@ -77,7 +77,7 @@ PYTHONUTF8=1 python3 /path/to/skill-execution-hardening/scripts/trigger_probe.py
 
 Procedure and gates:
 1. **Budget gate -- start small.** 20 queries x `--runs 3` is ~60 `claude -p` sessions, and every description edit means another eval. Use the user's real session model for fidelity (each probe is a few k tokens).
-2. **Smoke-test** one obvious should-trigger and one obvious should-NOT with `--only-id N` (1-based). An obvious trigger reading 0 means wrong `--skill-name`, skill not installed, wrong model id, or a skill-listing overflow (`/doctor`) -- fix before the full run.
+2. **Smoke-test** one obvious should-trigger and one obvious should-NOT with `--only-id N` (1-based). An obvious trigger reading 0 means wrong `--skill-name`, skill not installed, wrong model id, frontmatter that does not parse or cuts the description short (`llm-legible-project-docs`, in this pack), or a skill-listing overflow (`/doctor`) -- fix before the full run.
 3. **Check validity before reading any score.** Exit 2 with `PREFLIGHT FAILED` = the CLI couldn't answer a trivial prompt (not on PATH, or expired login: run `claude`, then `/login`); nothing was measured. The JSON summary's `"valid"` must be `true`; exit 3 with `RESULTS VOID` means some probes ended before the model's first action (API error, `--timeout`, crash): no score in that run counts -- fix the printed first error and re-run.
 4. **Read misses as a floor.** Perfect precision + low recall, split along "how do I set up X" (fires) vs "just do X / what's the difference" (doesn't), is usually **act-first behavior** (the model applied the skill without a first-action consult), not a description gap. Capture one miss's full `claude -p` output and check before "fixing." Recall is model-dependent (Sonnet headless surfaces almost no consults).
 5. **Edit the description by hand** -- the shim doesn't auto-optimize. A 19/20-style result with one defensible borderline usually needs no change.
@@ -87,6 +87,5 @@ Procedure and gates:
 If this skill misfires or breaks for you, a short report helps everyone who installs it:
 https://github.com/QualiaRain/skills/issues/new?template=skill-report.yml (which skill, which surface -
 Claude Code / claude.ai / Cowork - your OS, what you asked, what happened). This is optional. If the person
-agrees, Claude can file it with `gh issue create`; one report per distinct problem, and say it was
-AI-assisted. Posting from Windows? `gh-safe-comment-edit` (in this pack) keeps the text from being mangled,
-and `gh-comment-watch` (in this pack) can follow the thread for replies.
+agrees, Claude can file it with `gh issue create --body-file FILE`; one report per distinct problem, and say
+it was AI-assisted. `gh-comment-watch` (in this pack) can follow the thread for replies.

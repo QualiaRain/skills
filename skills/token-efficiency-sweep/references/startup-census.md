@@ -46,8 +46,8 @@ in `~/.claude/projects/<project-slug>/`, extended to print `names` if you need t
 
 Filter on `isInitial` - later records are mid-session re-injections of one skill,
 not a budget measurement. Startup context is snapshotted at session start, so
-**no settings edit is ever visible to the session that made it**; probe a session
-that opened *after* the change, or you are measuring the old state.
+**no edit to it is ever visible to the session that made it** (a hook edit is live at
+once); probe a session that opened *after* the change, or you are measuring the old state.
 
 **2. What the harness will accept.** The installed CLI binary has its JS bundle
 embedded and carries its own settings schema as literal strings. This outranks the

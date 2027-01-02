@@ -256,12 +256,15 @@ Describe 'collect.ps1 on a Windows that is not in English' {
     It 'counts crashed programs by their name, which may have a blank' {
         function Get-WinEvent {
             [CmdletBinding()] param([hashtable]$FilterHashtable)
-            foreach ($e in @(1000, 'My App.exe'), @(1000, 'My App.exe'), @(1000, 'My App.exe'), @(1002, 'explorer.exe'), @(1002, 'explorer.exe'), @(1005, 'D:\x')) {
-                [pscustomobject]@{ Id = $e[0]; Message = "Name der fehlerhaften Anwendung: $($e[1]), Version: 1.0"; Properties = @([pscustomobject]@{ Value = $e[1] }, [pscustomobject]@{ Value = '1.0' }) }
+            $events = @(1000, 'My App.exe', '1.0') * 4 + @(1002, 'explorer.exe', '10.0') * 3
+            $events += 1005, 'D:\a font.ttf', 'Acrobat Distiller'                # the file that could not be read, then the program
+            $events += 1000, '', '1.0', 1003, 'D:\x', 'y'
+            for ($i = 0; $i -lt $events.Count; $i += 3) {
+                [pscustomobject]@{ Id = $events[$i]; Message = "Name der fehlerhaften Anwendung: $($events[$i + 1]), Version: 1.0"; Properties = @($events[$i + 1], $events[$i + 2] | ForEach-Object { [pscustomobject]@{ Value = $_ } }) }
             }
         }
         @(& (Get-OwnLine 'Get-WinEvent' "'Application Hang'; StartTime = `$since30") | ForEach-Object { $_.Trim() }) |
-            Should -Be @('3  My App.exe', '2  explorer.exe', '1  unknown')
+            Should -Be @('4  My App.exe', '3  explorer.exe', '2  unknown', '1  Acrobat Distiller')
     }
 
     It 'does not report a query that found no events as an error' {
@@ -314,6 +317,19 @@ Describe 'collect.ps1 on a Windows that is not in English' {
         $out | Should -Not -Match 'Text Editor'
     }
 
+    It 'gets the texts of events where the region is not the language of the system, such as English Windows in Germany' {
+        $OutDir = $TestDrive
+        $Sections = $null
+        $redaction = New-TestRules
+        $script:index = New-Object System.Collections.Generic.List[string]
+        $texts = foreach ($c in (Get-UICulture).Name, 'de-DE', 'tr-TR', 'ja-JP') {
+            Invoke-InCulture $c { Section "94_texts_$c" { @(Get-WinEvent -LogName System -MaxEvents 300 -Oldest | Where-Object { $_.Message }).Count } }
+            (Get-Content (Join-Path $TestDrive "94_texts_$c.txt") -Raw).Trim()
+        }
+        [int]$texts[0] | Should -BeGreaterThan 100
+        $texts | Should -Be @(, $texts[0] * 4)
+    }
+
     It 'lists the apps of the last 45 days where years are counted differently: <Culture>' -ForEach @(@{ Culture = 'th-TH' }, @{ Culture = 'ar-SA' }) {
         $recent = (Get-Date).AddDays(-1).ToString('yyyyMMdd', [Globalization.CultureInfo]::InvariantCulture)
         function Get-ItemProperty {
@@ -339,6 +355,7 @@ Describe 'Hide-CutPath' {
         @{ Line = "14284, D:\M$([char]0xB3)ller\Acme plan\render.exe, 310 MiB"; Want = '14284, ...\render.exe, 310 MiB' }  # the accented letter arrived as another one
         @{ Line = '|  C+G   C:\Windows\explorer.exe   N/A |'; Want = '|  C+G   ...\explorer.exe   N/A |' }
         @{ Line = 'I:\x\y.exe'; Want = '...\y.exe' }
+        @{ Line = '|  C+G   \\nas\Acme plan\render.exe   N/A |'; Want = '|  C+G   ...\render.exe   N/A |' }
     ) {
         Invoke-InCulture 'tr-TR' { Hide-CutPath $Line } | Should -Be $Want
     }
@@ -407,6 +424,20 @@ Describe 'Redact: built-in layer (profile path, user, host, domain)' {
         Redact "$([char]0x30E6)Ben$([char]0x306F) (BEN)" $r | Should -Be "$([char]0x30E6)[USER]$([char]0x306F) ([USER])"
     }
 
+    It 'finds a name next to a quote, dash or no-break space that was read in code page <Page>' -ForEach @(
+        foreach ($page in 1252, 1250, 1254, 1257, 850, 437, 852, 857) { @{ Page = $page } }
+    ) {
+        # Windows itself shows the hotspot of an iPhone so: the curly apostrophe of "John's iPhone" is UTF-8, read as ANSI.
+        if ($PSVersionTable.PSVersion.Major -gt 5) { [Text.Encoding]::RegisterProvider([Text.CodePagesEncodingProvider]::Instance) }
+        $encoding = [Text.Encoding]::GetEncoding($Page)
+        $r = New-TestRules -UserName 'john'
+        $pairs = @(0x2018, 0x2019), @(0x201C, 0x201D), @(0x201E, 0x201C), @(0x2013, 0x2014), @(0xA0, 0xA0), @(0xAB, 0xBB)
+        foreach ($line in @("john$([char]0x2019)s iPhone") + @($pairs | ForEach-Object { "$([char]$_[0])john$([char]$_[1])" })) {
+            $garbled = $encoding.GetString([Text.Encoding]::UTF8.GetBytes($line))
+            Redact $garbled $r | Should -Be $garbled.Replace('john', '[USER]')
+        }
+    }
+
     It 'does not redact a 2-letter user name as a bare word, but still redacts the profile path' {
         $r = New-TestRules -UserName 'al' -ComputerName 'BOX1' -UserDomain 'BOX1'
         $out = Redact 'also all; al; C:\Users\al\Desktop' $r
@@ -470,9 +501,19 @@ Describe 'Redact: fenced folders (-RedactDirs and fenced_dirs)' {
         @{ Line = 'E:\old\Clients;C:\lib (E:\old\Clients), E:\old\Clients.'; Want = 'E:\old\[FENCED-NAME];C:\lib (E:\old\[FENCED-NAME]), E:\old\[FENCED-NAME].' }
         @{ Line = 'file:_E:\Backup\Clients.zip->Clients/2025/x.exe'; Want = 'file:_E:\Backup\Clients.zip->[FENCED-NAME]' }   # Defender, a file in an archive
         @{ Line = '"/mnt/e/Backup 2024/Clients/x.pdf" file:_E:\b.zip->2024/Clients/y.exe'; Want = '"/mnt/e/Backup 2024/[FENCED-NAME]" file:_E:\b.zip->2024/[FENCED-NAME]' }
+        @{ Line = 'E:\old\Clients... E:\old\Clients?'; Want = 'E:\old\[FENCED-NAME]... E:\old\[FENCED-NAME]?' }
         @{ Line = 'C:\ClientsApp\x.exe "C:\My Clients\y.exe" E:\Clients.bak\z'; Want = 'C:\ClientsApp\x.exe "C:\My Clients\y.exe" E:\Clients.bak\z' }
     ) {
         Redact $Line (New-TestRules -RedactDirs 'D:/Clients') | Should -Be $Want
+    }
+
+    It 'cuts it in front of a typographic quote or the punctuation of Chinese and Japanese too: U+<Code>' -ForEach @(
+        foreach ($code in '201D', '201C', '2019', '00AB', '00BB', '2026', '3002', '300D', 'FF0C', 'FF09') { @{ Code = $code } }
+    ) {
+        $mark = [string][char][Convert]::ToInt32($Code, 16)
+        $r = New-TestRules -RedactDirs 'D:/Clients'
+        Redact "E:\old\Clients${mark}x" $r | Should -Be "E:\old\[FENCED-NAME]${mark}x"
+        Redact "E:\old\ClientsB${mark}x" $r | Should -Be "E:\old\ClientsB${mark}x"
     }
 
     It 'also takes a folder next to it whose name only starts the same, in case the name was listed one letter short' {
@@ -700,6 +741,13 @@ Describe 'New-RedactionRules: fenced_drives normalisation' {
         Redact $Line (New-TestRules -Config ([pscustomobject]@{ fenced_drives = @('X:') })) | Should -Be $Want
     }
 
+    It 'leaves a word alone whose last letter is the one of the drive, also behind an accented letter' {
+        $r = New-TestRules -Config ([pscustomobject]@{ fenced_drives = @('E:') })
+        $words = "Dateigr$([char]0xF6)$([char]0xDF)e: 5 GB, size: 5 GB, $([char]0xFC)/e/x"
+        Redact $words $r | Should -Be $words
+        Redact 'volume E: (e:) /e/x' $r | Should -Be 'volume [FENCED] ([FENCED]) [FENCED]'
+    }
+
     It 'throws on an entry that is not a drive letter: <Entry>' -ForEach @(
         @{ Entry = 'XY' }, @{ Entry = '1:' }, @{ Entry = 'C:\Users' }
     ) {
@@ -799,6 +847,7 @@ Describe 'Write-RedactionBanner' {
         $dirs += "$TestDrive/M$([char]0xFC)llerplans"
         Write-RedactionBanner -Path $configPath -RedactDirs $dirs -Rules (New-TestRules -RedactDirs $dirs)
         $script:said | Should -Match '4 folder\(s\) from -RedactDirs\. NOT FOUND: 1 of these folders'
+        $script:said | Should -Match 'may not open it' -Because 'Test-Path says no for such a folder too, and its name is hidden'
     }
 }
 

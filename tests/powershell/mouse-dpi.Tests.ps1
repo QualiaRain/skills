@@ -312,6 +312,23 @@ Describe 'tools/build-pack.ps1' {
         $out | Should -Not -Match '\[nobody\]'
     }
 
+    It 'fails on a file that is not UTF-8, because a marker with an accent would not be found in it' {
+        $f = New-PackFixture 'ansi' ''
+        $ansi = [Text.Encoding]::GetEncoding(28591)
+        [IO.File]::WriteAllBytes((Join-Path $f.Src 'scripts\a.py'), $ansi.GetBytes("# M$([char]0xFC)ller"))
+        $out = & $f.Script -Source $f.Src -Markers "M$([char]0xFC)ller" | Out-String
+        $LASTEXITCODE | Should -Be 1
+        $out | Should -Match 'SCRUB GATE FAIL'
+        $out | Should -Match 'a\.py'
+        # Each of these can be read: UTF-8 without a byte order mark, and the two that have one.
+        $encodings = (New-Object Text.UTF8Encoding $false), (New-Object Text.UTF8Encoding $true), [Text.Encoding]::Unicode
+        foreach ($e in $encodings) {
+            [IO.File]::WriteAllText((Join-Path $f.Src 'scripts\a.py'), "# M$([char]0xFC)ller", $e)
+            & $f.Script -Source $f.Src -Markers 'nobody' | Out-String | Should -Match 'SCRUB GATE PASS'
+            & $f.Script -Source $f.Src -Markers "M$([char]0xFC)LLER" | Out-String | Should -Match 'a\.py:1 \['
+        }
+    }
+
     It 'passes the scrub gate when none of several markers is present' {
         $f = New-PackFixture 'nomarkers' ''
         & $f.Script -Source $f.Src -Markers 'zq-handle-one,ZQHOST2' | Out-String | Should -Match 'SCRUB GATE PASS'

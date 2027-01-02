@@ -59,6 +59,9 @@ jobs:
         run: python -m unittest -v test_install
       - name: ZIP builder tests (zip-skills.ps1 under Windows PowerShell 5.1 and PowerShell 7)
         run: python -m unittest -v test_zip_skills
+      - name: what the Windows skills say about Git Bash, PowerShell and elevation
+        run: python -m unittest -v test_windows_facts
+        working-directory: tests
       # Without PyYAML, as on most contributors' machines.
       - name: Lint the skill pack on Windows
         run: python validate.py

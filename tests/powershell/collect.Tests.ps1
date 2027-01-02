@@ -72,11 +72,44 @@ Describe 'collect.ps1 started with -File, as SKILL.md starts it' {
         $written | Should -Not -Match ([regex]::Escape('C:\ProgramData\Microsoft'))
     }
 
+    It 'stops at a stray word, such as the second half of a folder name that was not quoted' {
+        $stray = Join-Path $TestDrive 'stray'  # the sweep must not take it for -OutDir, or for a config path that does not exist
+        $r = Invoke-Collect '-Sections', '06_crash_dumps_wer', '-RedactDirs', 'D:/My', $stray
+        $r.ExitCode | Should -Not -Be 0
+        $r.Text | Should -Not -Match 'COLLECTION COMPLETE'
+        Test-Path -LiteralPath $stray | Should -BeFalse
+    }
+
     It 'refuses an unknown section instead of completing an empty sweep' {
         $r = Invoke-Collect '-OutDir', (Join-Path $TestDrive 'unknown'), '-Sections', '06_crash_dumps_wer,nope_section'
         $r.ExitCode | Should -Not -Be 0
         $r.Text | Should -Match 'Unknown section'
         $r.Text | Should -Not -Match 'COLLECTION COMPLETE'
+    }
+}
+
+Describe 'collect.ps1: a full sweep of this machine' {
+    It 'finishes every section, and no file holds the user name, the host name or a fenced folder' {
+        $dir = Join-Path $TestDrive 'full'
+        $ErrorActionPreference = 'Continue'
+        $text = & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File $script:collect -OutDir $dir -RedactDirs 'C:/Program Files' `
+            -RedactConfig (Join-Path $TestDrive 'none.json') 2>&1 | Out-String -Width 500
+        $LASTEXITCODE | Should -Be 0 -Because $text
+        $index = @(Get-Content -LiteralPath (Join-Path $dir '_index.txt'))
+        Write-Host ($index -join "`n")
+        foreach ($f in Get-ChildItem -LiteralPath $dir) {
+            $t = Get-Content -LiteralPath $f.FullName -Raw
+            Write-Host ("{0}: {1} characters, {2} wider than 220" -f $f.Name, $t.Length, @($t -split "`r?`n" | Where-Object { $_.TrimEnd().Length -gt 220 }).Count)
+            foreach ($m in [regex]::Matches($t, '(?im)^.*(?:~\d\\|cannot|is not recognized|valid|not supported|exception).*$')) { Write-Host ("    " + $m.Value.Trim()) }
+        }
+        $index.Count | Should -Be $sectionNames.Count
+        $index -match 'SECTION ERROR' | Should -BeNullOrEmpty
+        foreach ($f in Get-ChildItem -LiteralPath $dir) {
+            $t = Get-Content -LiteralPath $f.FullName -Raw
+            foreach ($private in $env:USERNAME, $env:COMPUTERNAME, 'C:\Program Files', 'C:/Program Files') {
+                $t | Should -Not -Match ('(?i)' + [regex]::Escape($private)) -Because $f.Name
+            }
+        }
     }
 }
 
@@ -109,6 +142,10 @@ Describe 'collect.ps1 section bodies (parsed, not run)' {
         }
         $checked | Should -BeGreaterThan 50
         $bad | Should -BeNullOrEmpty
+    }
+
+    It 'leaves the width of its tables to Section, which redacts before anything is cut' {
+        @($commands | Where-Object { $_.GetCommandName() -eq 'Out-String' }).Count | Should -Be 1
     }
 
     It 'passes each nvidia-smi list as one argument' {
@@ -184,6 +221,9 @@ Describe 'Redact: fenced folders (-RedactDirs and fenced_dirs)' {
         Redact 'D:\Clients\Acme Holdings\tools\sync agent.exe   Running' $r | Should -Be '[FENCED]   Running'
         Redact "D:\Clients\O'Neil\invoice.pdf" $r | Should -Be '[FENCED]'
         Redact '"X:\Tax Returns 2025\summary.pdf" ok' $r | Should -Be '"[FENCED]" ok'
+        # How Defender names a file inside an archive.
+        Redact 'file:_D:\Clients\mail.zip->Acme plan\viewer.exe' $r | Should -Be 'file:_[FENCED]'
+        Redact '<Path>D:\Clients\a-b</Path>' $r | Should -Be '<Path>[FENCED]</Path>'
     }
 
     It 'does not reach into the next line, or touch an unfenced path with spaces' {
@@ -271,7 +311,8 @@ Describe 'Read-RedactionConfig (fail closed)' {
     It 'throws when the config parses but names no fence: <Content>' -ForEach @(
         @{ Content = '' }, @{ Content = '  ' }, @{ Content = 'null' }, @{ Content = '["D:/Private"]' }, @{ Content = '"D:/Private"' },
         @{ Content = '42' }, @{ Content = '{}' }, @{ Content = '{ "fenced_dir": ["D:/Private"] }' },
-        @{ Content = '{ "fenced_dirs": ["D:/Private"], "fenced_drive": ["X:"] }' }
+        @{ Content = '{ "fenced_dirs": ["D:/Private"], "fenced_drive": ["X:"] }' },
+        @{ Content = '{ "fenced_dirs": ["D:/Private"], "fence_drives": ["X:"] }' }
     ) {
         $p = Join-Path $TestDrive 'shape.json'
         [IO.File]::WriteAllText($p, $Content)
@@ -381,6 +422,21 @@ Describe 'Section: redacts before writing, and indexes the file' {
         $written | Should -Not -Match '(?i)\\jd|jdoe|-DE|Clients'
         # Redacted before the line ends are collapsed, so a fenced path takes only its own line.
         $written | Should -Match ([regex]::Escape('a [FENCED] Module: ntdll.dll'))
+    }
+
+    It 'redacts before a long value is wrapped or a table cell is cut' {
+        $OutDir = $TestDrive
+        $Sections = $null
+        $redaction = New-TestRules -RedactDirs 'D:/Private'
+        $script:index = New-Object System.Collections.Generic.List[string]
+        $path = 'D:\Private\' + ('a b ' * 80) + 'SECRET.exe'
+        Section '94_wide' {
+            [pscustomobject]@{ Resources = @("file:_$path") } | Format-List
+            [pscustomobject]@{ Name = 'x' * 208; Path = $path } | Format-Table -AutoSize
+        }
+        $written = Get-Content (Join-Path $TestDrive '94_wide.txt') -Raw
+        $written | Should -Not -Match 'SECRET|D:\\P'
+        @([regex]::Matches($written, '\[FENCED\]')).Count | Should -Be 2
     }
 
     It 'writes into a folder whose name has brackets' {

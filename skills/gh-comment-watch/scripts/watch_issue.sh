@@ -59,6 +59,12 @@ ALIVE="$DIR/gcw-$slug.alive"
 ERR="$DIR/gcw-$slug.err"
 BASE="$DIR/gcw-$slug.base"
 STATE="$DIR/gcw-$slug.state"
+for f in "$SEEN" "$ALIVE" "$ERR" "$BASE" "$STATE"; do
+  if [ -L "$f" ]; then   # in a shared /tmp, another user can put one there, and writing would go to the file it points to
+    echo "gh-comment-watch: $f is a link. Delete it, or set GCW_DIR to a folder of your own." >&2
+    exit 1
+  fi
+done
 rm -f "$ALIVE"
 # Without this file every gh call below would fail before gh even starts, and the watch would only look quiet.
 if ! { : > "$ERR"; } 2>/dev/null; then
@@ -176,7 +182,7 @@ while true; do
   if [ "$is_pr" = 1 ]; then
     # 2) Inline review comments (line notes in the "Files changed" tab). Prefix rc:
     poll "repos/$GCW_REPO/pulls/$GCW_NUMBER/comments?per_page=100" \
-      '.[] | select((.user.login // "" | ascii_downcase) != (env.ME | ascii_downcase)) | "\(.id)\t\(.user.login)\t\(.path // "?"):\(.line // .original_line // 0) \((.body // "") | gsub("[\n\r]+"; " ") | .[0:300])"' \
+      '.[] | select((.user.login // "" | ascii_downcase) != (env.ME | ascii_downcase)) | "\(.id)\t\(.user.login)\t\((.path // "?") | gsub("[\n\r]+"; " ")):\(.line // .original_line // 0) \((.body // "") | gsub("[\n\r]+"; " ") | .[0:300])"' \
       "rc:" "REVIEW COMMENT" rc || ok=0
 
     # 3) Review submissions (APPROVED / CHANGES_REQUESTED / a review summary body).

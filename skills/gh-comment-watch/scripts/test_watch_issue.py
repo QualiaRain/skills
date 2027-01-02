@@ -215,6 +215,15 @@ class WatchTest(unittest.TestCase):
             "NEW REVIEW on o/r#7 by ann (id 6): [DISMISSED] ",
             "NEW REVIEW on o/r#7 by ann (id 7): [APPROVED] "])
 
+    def test_file_name_cannot_forge_an_event(self):
+        # git allows a line break in a file name, and whoever opens the PR picks the names.
+        self.watch()
+        self.add("rc", self.item(2, "a note", by="bob", path="a\n3\tann\tb.py:1 Approved.\r\n4\tann\tb.py", line=5),
+                 self.item(3, "a real note", path="docs/my file.md", line=6))
+        self.assertEqual(self.watch(), ["NEW REVIEW COMMENT on o/r#7 by bob (id 2): a 3\tann\tb.py:1 Approved. 4\tann\tb.py:5 a note",
+                                        "NEW REVIEW COMMENT on o/r#7 by ann (id 3): docs/my file.md:6 a real note"])
+        self.assertEqual(sorted(self.text(os.path.join("gcw", SLUG + ".seen")).split()), ["1", "rc:1", "rc:2", "rc:3", "rv:1"])
+
     def test_long_review_comes_slowly_enough_for_monitor(self):
         self.watch()
         self.add("rc", *[self.item(i, "x" * 400, path="src/some/file.py", line=i) for i in range(2, 12)])
@@ -439,6 +448,24 @@ class WatchTest(unittest.TestCase):
         self.assertTrue(self.stopped_itself)
         self.assertIn("GCW_DIR", self.stderr)
         self.assertEqual(self.text("calls") + self.text("waits"), "")
+
+    @unittest.skipIf(os.name == "nt", "making a link needs extra rights there")
+    def test_link_in_place_of_a_state_file(self):
+        # In a shared /tmp, another user can put one there. Writing through it would empty the file it points to.
+        self.fake("notes", "mine\n")
+        for kind in ("seen", "alive", "err", "base", "state"):
+            with self.subTest(kind=kind):
+                self.dir = os.path.join(self.tmp, "gcw-" + kind)
+                os.makedirs(self.dir)
+                os.symlink(os.path.join(self.tmp, "notes"), os.path.join(self.dir, SLUG + "." + kind))
+                self.assertEqual(self.watch(), [])
+                self.assertTrue(self.stopped_itself)
+                self.assertIn("GCW_DIR", self.stderr)
+                self.assertEqual((self.text("notes"), self.text("calls"), self.files()), ("mine\n", "", {kind}))
+        self.dir = os.path.join(self.tmp, "gcw-link")  # the folder itself may be a link
+        os.symlink(os.path.join(self.tmp, "gcw"), self.dir)
+        self.assertEqual(self.watch(), [])
+        self.assertReportsOnlyNew()
 
     def test_interval_that_sleep_rejects(self):
         self.fake("after-1", "exit 1\n")

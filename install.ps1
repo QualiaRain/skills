@@ -1,9 +1,10 @@
 # Copies each skill folder under .\skills\ into ~/.claude/skills/. Idempotent: existing folders are skipped (use -Force to replace them).
 # -Force replaces the installed folder instead of nesting the new copy inside it.
 # Personal state files a skill writes into its own folder (mouse-dpi's baseline.md) are kept across -Force.
-# The new copy is built first and swapped in only once it is complete, so a failed copy leaves the
-# installed skill as it was. If a file in use stops the swap halfway, the new copy and baseline.md stay
-# in .installing\, and the next run picks baseline.md up from there.
+# A replaced folder is moved to .installing\replaced-<time>\, not deleted: it may hold rows that were added
+# to a file the pack ships (games.md), or be a skill of your own that only shares the name.
+# The new copy is built first and swapped in only once it is complete, so a failed run (a full disk, a
+# file in use) leaves the installed skill as it was.
 param([switch]$Force)
 $ErrorActionPreference = 'Stop'
 $src = Join-Path $PSScriptRoot "skills"
@@ -13,14 +14,16 @@ $dst = Join-Path $HOME ".claude\skills"
 $work = Join-Path $dst '.installing'
 # UTC: local time jumps back when summer time ends, and the newest must sort first.
 $stamp = [DateTime]::UtcNow.ToString('yyyyMMddHHmmssfff')
+$replaced = Join-Path $work "replaced-$stamp"
 New-Item -ItemType Directory -Force $dst | Out-Null
 $n = 0; $skipped = @(); $failed = @()
 $preserve = @('baseline.md')
-foreach ($d in Get-ChildItem $src -Directory) {
+foreach ($d in Get-ChildItem -LiteralPath $src -Directory) {  # literal: a [ ] in the path is no wildcard
   $target = Join-Path $dst $d.Name
+  $was = Join-Path $replaced $d.Name
   if ((Test-Path $target) -and -not $Force) { $skipped += $d.Name; continue }
   $stage = Join-Path $work $d.Name
-  $building = $false; $removing = $false
+  $building = $false
   try {
     New-Item -ItemType Directory -Force $work | Out-Null
     # What failed runs left behind, newest first. The previous version of this script kept its copies in
@@ -35,7 +38,7 @@ foreach ($d in Get-ChildItem $src -Directory) {
       $left = @(Get-Item "$stage.prev-$stamp") + $left
     }
     $building = $true
-    Copy-Item $d.FullName $stage -Recurse
+    Copy-Item -LiteralPath $d.FullName $stage -Recurse
     Get-ChildItem $stage -Recurse -Force -Directory -Include '__pycache__', '.pytest_cache' | Remove-Item -Recurse -Force
     foreach ($k in $preserve) {
       # The installed copy, or else the newest leftover that has the file.
@@ -48,20 +51,19 @@ foreach ($d in Get-ChildItem $src -Directory) {
         break
       }
     }
-    $removing = $true
-    if (Test-Path $target) { Remove-Item $target -Recurse -Force }
+    if (Test-Path $target) {
+      New-Item -ItemType Directory -Force $replaced | Out-Null
+      Move-Item $target $was
+    }
     Move-Item $stage $target
     $n++
   } catch {
     $failed += $d.Name
-    if ($removing) {
-      # The old folder may be half deleted; the staged copy holds the new files and the kept baseline.md.
-      Write-Warning "$($d.Name): could not replace $target ($($_.Exception.Message)). The complete new copy (with your baseline.md, if you had one) is in $stage. Close any program using files in $target, then run the same command again."
-    } else {
-      Write-Warning "$($d.Name): not replaced ($($_.Exception.Message)); the installed copy is unchanged. Fix the problem, then run the same command again."
-      # Only a stage this run started: one it could not set aside may hold the only baseline.md.
-      if ($building -and (Test-Path $stage)) { Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue }
-    }
+    $why = $_.Exception.Message
+    if ((Test-Path $was) -and -not (Test-Path $target)) { Move-Item $was $target }
+    Write-Warning "$($d.Name): not replaced ($why); the installed copy is unchanged. Close any program using files in $target or fix the problem, then run the same command again."
+    # Only a stage this run started: one it could not set aside may hold the only baseline.md.
+    if ($building -and (Test-Path $stage)) { Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue }
     continue
   }
   # Everything worth keeping is in place. Rename the leftovers so they are not searched again:
@@ -81,7 +83,10 @@ foreach ($d in Get-ChildItem $src -Directory) {
     Write-Host "$($d.Name): an earlier unfinished install is in $old ($note)."
   }
 }
-if ((Test-Path $work) -and -not (Get-ChildItem $work -Force)) { Remove-Item $work -Force -ErrorAction SilentlyContinue }
+foreach ($p in $replaced, $work) {  # only if nothing is left in it
+  if ((Test-Path $p) -and -not (Get-ChildItem $p -Force)) { Remove-Item $p -Force -ErrorAction SilentlyContinue }
+}
 Write-Host "Installed $n skill(s) into $dst"
+if (Test-Path $replaced) { Write-Host "The folders they replaced are in $replaced (delete it once you have copied over anything you added to them)" }
 if ($skipped) { Write-Host "Skipped (already present, use -Force to replace): $($skipped -join ', ')" }
 if ($failed) { Write-Host "Failed: $($failed -join ', ')"; exit 1 }

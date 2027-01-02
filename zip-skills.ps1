@@ -2,6 +2,7 @@
 # (the layout claude.ai / Cowork expect under Customize > Skills > Upload a skill).
 # Skips caches and personal state (same list as zip-skills.sh). Entry names use forward slashes
 # so the archive reads correctly on any platform.
+$ErrorActionPreference = 'Stop'  # a ZIP that could not be written must not be announced as built
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $src = Join-Path $PSScriptRoot "skills"
@@ -9,12 +10,12 @@ $dist = Join-Path $PSScriptRoot "dist"
 New-Item -ItemType Directory -Force $dist | Out-Null
 $skipDirs = @('__pycache__', '.pytest_cache')
 $skipFiles = @('*.pyc', '.DS_Store', 'Thumbs.db', 'baseline.md')
-foreach ($d in Get-ChildItem $src -Directory) {
+foreach ($d in Get-ChildItem -LiteralPath $src -Directory) {
   $zip = Join-Path $dist ($d.Name + ".zip")
-  if (Test-Path $zip) { Remove-Item $zip }
+  if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip }
   $archive = [System.IO.Compression.ZipFile]::Open($zip, [System.IO.Compression.ZipArchiveMode]::Create)
   try {
-    foreach ($f in Get-ChildItem $d.FullName -Recurse -File -Force) {
+    foreach ($f in Get-ChildItem -LiteralPath $d.FullName -Recurse -File -Force) {
       $rel = $f.FullName.Substring($d.FullName.Length).TrimStart('\', '/')
       $parts = $rel -split '[\\/]'
       if ($parts | Where-Object { $skipDirs -contains $_ }) { continue }

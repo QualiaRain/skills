@@ -9,33 +9,44 @@ Errors, per skills/<name>/SKILL.md:
     `compatibility` at most 500 chars
   - the frontmatter description names no skill that is missing from this pack
   - body mentions of an unshipped skill carry "(not included in this pack)"
-  - relative links in every bundled .md resolve (a `#fragment` is stripped, not skipped; fenced
-    code and inline code on one line are ignored, where it is certain that they are code)
+  - relative links in every bundled .md resolve: inline links and "[label]: target" definitions (a
+    `#fragment` or `?query` is stripped, not skipped; fenced code and inline code on one line are
+    ignored, where it is certain that they are code)
   - a `scripts/...`, `references/...` (etc.) file path the SKILL.md names exists in the skill
     (or in the pack skill named just before it)
-  - the body has a "Feedback" heading (the README promises every skill ends with one)
+  - no bundled .md shows a home folder with a person's name in it
+  - the body has a "Feedback" heading (the README promises every skill ends with one; a topic such
+    as "Feedback loops" is none)
   - bundled Python compiles; shell / JS scripts pass a syntax check (when the tool exists)
   - an evals/trigger-evals.json is what trigger_probe.py --eval-set reads: a list of
     {"query", "should_trigger"} with at least one case of each kind, no duplicate query, and no
     character cmd.exe re-parses (& | < > ^ % ! " or a newline; the probe refuses those through
     a Windows claude.cmd shim)
+And for every script of the pack, in a skill or not:
   - a .sh file has no CRLF line endings (bash reads the CR as part of each command)
-  - a .ps1 file with non-ASCII text starts with a UTF-8 BOM (Windows PowerShell 5.1 reads a
-    BOM-less script as the ANSI code page, which garbles it); also the pack's own root scripts
-And pack-wide: README skill count and the issue-template dropdown match the folders; no query is
-a should-trigger case in two skills' eval sets; and every test file is run by a workflow under
-.github/workflows/: a test_*.py or *.test.js by name, a *.Tests.ps1 by name or through a Pester
-runner (.ps1 calling Invoke-Pester) in its folder or one above that a workflow names by path.
+  - a .ps1 file with non-ASCII text starts with a BOM (Windows PowerShell 5.1 reads a BOM-less
+    script as the ANSI code page, which garbles it)
+And pack-wide: every folder under skills/ has a SKILL.md, in exactly that spelling; README skill
+count and the issue-template dropdown match the folders; no query is a should-trigger case in two
+skills' eval sets; and every test file is run by a workflow under .github/workflows/: a test_*.py
+or *.test.js by its name and folder in one step, a *.Tests.ps1 by name or through a Pester runner (.ps1 calling Invoke-Pester)
+in its folder or one above that a workflow names by path.
 
 Warnings, per SKILL.md:
   - a frontmatter key no surface documents (likely a typo: `allowed_tools`, `when-to-use`)
   - SKILL.md over 500 lines (Anthropic's guidance: move detail into reference files)
   - `description` + `when_to_use` over 1,536 chars (Claude Code cuts the listing there)
+  - "he", "her" and the like in a bundled .md: a public skill speaks of "the owner"
 And pack-wide: a .py/.sh/.ps1/.js script in a skill that no test file names.
 
 Usage: python3 validate.py [pack-root]
 """
 import difflib, json, os, re, shutil, subprocess, sys, tempfile
+from urllib.parse import unquote as unquote_url
+from warnings import catch_warnings, simplefilter
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(errors="backslashreplace")  # a Windows pipe is cp1252: show \u2192 rather than crash
 
 ROOT = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.dirname(os.path.abspath(__file__))
 SKILLS = os.path.join(ROOT, "skills")
@@ -58,9 +69,23 @@ KNOWN_KEYS = {
 TEXT_KEYS = ("name", "description", "when_to_use", "compatibility")  # the fields that are read as text
 MAX_LINES = 500  # "Keep SKILL.md under 500 lines" (Claude Code docs and the Agent Skills spec)
 LISTING_CAP = 1536  # Claude Code truncates description + when_to_use here in the skill listing
-# A bundled file named in SKILL.md prose or code: `scripts/x.py`, `references/y.md`, ...
-BUNDLED_REF = re.compile(r"(?<![\w./~$%-])((?:scripts|references|reference|assets|tools)/[\w./-]*\w"
+# A bundled file named in SKILL.md prose or code: `scripts/x.py`, `references/y.md`, ..., which
+# "./" or "${CLAUDE_SKILL_DIR}/" before it does not change.
+BUNDLED_REF = re.compile(r"(?<![\w./~$%-])(?:\./|\$\{?CLAUDE_SKILL_DIR\}?/)?((?:scripts|references|reference|assets|tools)/[\w./-]*\w"
                          r"\.(?:py|sh|ps1|psm1|js|cjs|mjs|md|json|txt))\b")
+
+# A link's target, in <...> or without white space and with its ( ) in pairs, and a title behind it:
+# in an inline link, and in a definition such as "[label]: target" ("[^label]:" is a footnote).
+TARGET_TITLE = (r"""(?:<((?:\\.|[^<>\n\\])*)>|((?:\\.|\((?:\\.|[^()\s\\])*\)|[^()\s\\])+))"""
+                r"""(?:\s+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\)))?""")
+LINKS = (re.compile(r"\]\(\s*%s\s*\)" % TARGET_TITLE),
+         re.compile(r"^ {0,3}\[(?!\^)(?:\\.|[^\[\]\\])+\]:[ \t]*%s[ \t]*$" % TARGET_TITLE, re.M))
+
+# A public pack shows no one's home folder: what follows is a placeholder (<you>, [name], $USER) or a
+# stand-in word. "He" and "his" are how notes about one person got in before.
+HOME_FOLDER = re.compile(r"(?:[A-Za-z]:[\\/]+Users[\\/]+|/(?:home|Users|c/Users)/)"
+                         r"(?!(?:you|me|user|username|name|runner|public|default)\b)[A-Za-z][\w.-]*", re.I)
+ONE_PERSON = re.compile(r"\b(?:he|his|him|himself|she|her|hers|herself)\b", re.I)
 
 errors = []
 warnings = []
@@ -84,7 +109,8 @@ def check_bytes(rel):
         return  # reported by whichever check reads the file as text
     if rel.endswith(".sh") and b"\r\n" in raw:
         err(rel, "has CRLF line endings; bash reads the CR as part of each command (save as LF)")
-    if rel.endswith((".ps1", ".psm1")) and not raw.startswith(b"\xef\xbb\xbf") and any(b > 127 for b in raw):
+    if rel.endswith((".ps1", ".psm1")) and any(b > 127 for b in raw) \
+            and not raw.startswith((b"\xef\xbb\xbf", b"\xff\xfe", b"\xfe\xff")):  # UTF-8 or UTF-16, which 5.1 reads too
         err(rel, "non-ASCII text without a UTF-8 BOM; Windows PowerShell 5.1 reads it as ANSI "
                  "(save as UTF-8 with BOM, or use ASCII only)")
 
@@ -201,6 +227,9 @@ def escaped_end(line):
     return line[len(kept):len(kept) + (len(kept) - len(kept.rstrip("\\"))) % 2]
 
 
+CUT_SHORT = "description: plain value contains ' #', where YAML starts a comment and drops the rest; quote it or use >-"
+
+
 def parse_frontmatter(fm_text):
     """Return (fields, problem): the text fields (name, description, when_to_use, compatibility;
     None where only PyYAML could work the text out) plus "keys", every top-level key; and why a
@@ -212,6 +241,9 @@ def parse_frontmatter(fm_text):
             return {}, " ".join(str(e).split())
         if not isinstance(data, dict):
             return {}, "frontmatter is not a key: value mapping"
+        plain = re.search(r"""^description[ \t]*:[ \t]+(?!["'>|*&!\[{#])(.*(?:\n[ \t]+(?![ \t#]).*)*)""", fm_text, re.M)
+        if plain and re.search(r"\s#", plain.group(1)):
+            return {}, CUT_SHORT
         fields = {"keys": [str(k) for k in data]}
         for key in TEXT_KEYS:
             val = data.get(key)
@@ -239,8 +271,12 @@ def parse_frontmatter(fm_text):
                 val = ""
             kind = "block" if BLOCK.fullmatch(val) else "inline" if val else "below"
             entries.append([m.group(1).strip("\"'"), "" if kind == "block" else val, kind, properties, n])
-        elif entries and (not line.lstrip().startswith("#") or entries[-1][2] == "block" and line[0] in " \t"):
+        elif entries and (not line.lstrip().startswith("#") or entries[-1][2] == "block" and line[0] in " \t"
+                          or entries[-1][1][:1] in ('"', "'") and not QUOTED.fullmatch(entries[-1][1])):
             val = entries[-1][1]
+            if line[:1] not in (" ", "\t", "") and not (val[:1] and val[0] in "\"'[{") \
+                    and not (entries[-1][2] == "below" and re.match(r"-(?:\s|$)", line)):
+                return {"keys": []}, f"line {n + 1} of it is no key and is not indented"
             if entries[-1][2] != "block" and val[:1] == '"' and (len(val) - len(val.rstrip("\\"))) % 2:
                 val = val[:-1] + line.strip()  # a \ at the end of the line joins it to the next
             elif line.strip():
@@ -274,9 +310,11 @@ def parse_frontmatter(fm_text):
         elif kind == "inline" and key in TEXT_KEYS and re.match(r"[\[\]{}&*!|>%@`,]|[-?:](?: |$)", val):
             return fields, f"{key}: starts with {val[0]}, which YAML reads as syntax; quote it or use >-"
         elif kind == "inline" and val[0] not in "[{&*!|>":
-            if re.search(r":(?:\s|$)", val) or (key == "description" and " #" in val):
-                return fields, f"{key}: plain value contains ': ' or ' #'; quote it or use >-"
+            if key == "description" and " #" in val:
+                return fields, CUT_SHORT
             val = val.split(" #", 1)[0].rstrip()
+            if re.search(r":(?:[ \t]|$)", val):  # a no-break space is no space to YAML
+                return fields, f"{key}: plain value contains ': '; quote it or use >-"
         elif kind != "block" and val[:1] in ("[", "{"):
             val = [] if val[0] == "[" else {}
         elif kind == "below" and key not in TEXT_KEYS:
@@ -651,13 +689,19 @@ def check_trigger_evals(rel, data):
         if st is True and key not in seen_claim:
             seen_claim.add(key)
             eval_claims.setdefault(key, []).append((rel, i))
-    kinds = {c.get("should_trigger") for c in data if isinstance(c, dict)}
+    kinds = [c.get("should_trigger") for c in data if isinstance(c, dict)]
     for want, label in ((True, "should-trigger"), (False, "should-not-trigger")):
         if want not in kinds:
             err(rel, f"no {label} case; a trigger-eval set needs both")
 
 
-names = sorted(d for d in os.listdir(SKILLS) if os.path.isfile(os.path.join(SKILLS, d, "SKILL.md")))
+names = []
+for d in sorted(os.listdir(SKILLS)):
+    if os.path.isdir(os.path.join(SKILLS, d)):
+        if "SKILL.md" in os.listdir(os.path.join(SKILLS, d)):  # isfile() would take skill.md on Windows and macOS
+            names.append(d)
+        else:
+            err(f"skills/{d}", "has no SKILL.md (in exactly this spelling), but the installers would ship the folder")
 _alt = "|".join(map(re.escape, sorted(KNOWN_UNSHIPPED)))
 # "handoff" is also an English word, so only hyphenated names count in a description, and only
 # backticked ones in a body.
@@ -709,7 +753,7 @@ for name in names:
         warn(where, f"{nlines} lines; keep SKILL.md under {MAX_LINES} and move detail into reference files")
     # The heading must be one for every Markdown reader: a sample of it in what may be code is none.
     offset = text[: len(text) - len(body)].count("\n")
-    feedback = re.compile(r"#{1,6}[ \t]+Feedback\b", re.I)
+    feedback = re.compile(r"#{1,6}[ \t]+Feedback\b(?!-|[ \t]+\w)", re.I)  # not "Feedback loops in hook design"
     sure = without_blocks(body, strict=True)
     if not any(feedback.match(line) for line in sure):
         looks = [offset + n for n, line in enumerate(body.split("\n"), 1) if feedback.match(line)]
@@ -749,18 +793,33 @@ for name in names:
             cmd = None
             check_bytes(rel)
             if f.endswith(".md"):
+                src = text if f == "SKILL.md" else read(rel) or ""
+                for n, line in enumerate(src.split("\n"), 1):
+                    m = HOME_FOLDER.search(line)
+                    if m:
+                        err(f"{rel}:{n}", f"home folder of a person ({m.group()}); write <you> for the name")
+                    m = ONE_PERSON.search(line)
+                    if m:
+                        warn(f"{rel}:{n}", f"{m.group()!r} reads like notes about one person; write \"the owner\" or \"they\"")
                 # frontmatter holds no links
-                md = without_code(body if f == "SKILL.md" else read(rel) or "")
-                for target in re.findall(r"\]\(<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\)", md):
-                    path = target.split("#", 1)[0]
-                    if not path or re.match(r"^[a-z][a-z0-9+.-]*:", path):
-                        continue  # fragment-only link or URL
+                md = without_code(body if f == "SKILL.md" else src)
+                for m in (m for link in LINKS for m in link.finditer(md)):
+                    target = m.group(1) or m.group(2) or ""
+                    path = re.split(r"[?#]", target, maxsplit=1)[0]
+                    if not path or re.match(r"[a-z][a-z0-9+.-]+:", path, re.I):
+                        continue  # fragment-only link or URL ("C:" is a drive, not a scheme)
+                    path = unquote_url(re.sub(r"\\([!-/:-@\[-`{-~])", r"\1", path))
                     if not os.path.exists(os.path.join(dirpath, path)):
                         err(rel, f"broken relative link {target!r}")
             elif f.endswith(".py"):
                 # compile(), not ast.parse(): it also rejects a top-level return or a stray break.
                 # Bytes, not text: Python itself handles a BOM or a coding cookie.
-                cmd = [sys.executable, "-c", "import sys; compile(open(sys.argv[1],'rb').read(), sys.argv[1], 'exec')", p]
+                try:
+                    with open(p, "rb") as fh, catch_warnings():
+                        simplefilter("ignore")  # a stray "\d" is a SyntaxWarning, not an error
+                        compile(fh.read(), p, "exec")
+                except Exception as e:  # SyntaxError; ValueError for a null byte; OSError
+                    err(rel, f"syntax check failed: {type(e).__name__}: {getattr(e, 'msg', None) or e}")
             elif f.endswith(".sh") and shutil.which("bash"):
                 cmd = ["bash", "-n", p]
             elif f.endswith(".js") and shutil.which("node"):
@@ -771,14 +830,14 @@ for name in names:
                     # Workflow script: the harness runs its body inside an async function, so
                     # top-level `return`/`await` are legal there but not in a plain module.
                     # Check it the way it runs.
-                    wrapped = re.sub(r"^export (?=const meta\b)", "", src, flags=re.M)
-                    tmp = tempfile.NamedTemporaryFile("w", suffix=".cjs", delete=False, encoding="utf-8")
-                    tmp.write("(async () => {\n" + wrapped + "\n})\n")
-                    tmp.close()
-                    tmpfiles.append(tmp.name)
-                    cmd = ["node", "--check", tmp.name]
-                else:
-                    cmd = ["node", "--check", p]
+                    suffix = ".cjs"
+                    src = "(async () => {\n" + re.sub(r"^export (?=const meta\b)", "", src, flags=re.M) + "\n})\n"
+                else:  # Node 20 and 22 pass a broken ES module unless its name says what it is
+                    suffix = ".mjs" if re.search(r"^(?:export|import)\b(?!\s*[(.])", src, re.M) else ".cjs"
+                with tempfile.NamedTemporaryFile("w", suffix=suffix, delete=False, encoding="utf-8") as tmp:
+                    tmp.write(src)
+                tmpfiles.append(tmp.name)
+                cmd = ["node", "--check", tmp.name]
             elif f.endswith(".json"):
                 src = read(rel)
                 try:
@@ -799,9 +858,14 @@ readme = read("README.md")
 for n in re.findall(r"\b(\d+) (?:Claude Code )?skills\b", readme or ""):
     if int(n) != len(names):
         err("README.md", f"says {n} skills, pack has {len(names)}")
+m = re.search(r"^## The \d+ skills\n(.*?)(?=^## |\Z)", readme or "", re.M | re.S)
+listed = re.findall(r"^- `([a-z0-9-]+)`", m.group(1), re.M) if m else re.findall(r"`([^`\n]+)`", readme or "")
 for name in names:
-    if readme is not None and f"`{name}`" not in readme:
+    if readme is not None and name not in listed:
         err("README.md", f"skill {name!r} not listed")
+for name in listed if m else []:
+    if name not in names:
+        err("README.md", f"lists {name!r}, which is no skill of this pack")
 
 tmpl = os.path.join(ROOT, ".github", "ISSUE_TEMPLATE", "skill-report.yml")
 if os.path.exists(tmpl):
@@ -810,10 +874,21 @@ if os.path.exists(tmpl):
     for name in names:
         if name not in listed:
             err(".github/ISSUE_TEMPLATE/skill-report.yml", f"dropdown missing {name!r}")
+    for o in sorted(listed):
+        if NAME_RE.match(o) and o not in names + ["other"]:
+            err(".github/ISSUE_TEMPLATE/skill-report.yml", f"dropdown lists {o!r}, which is no skill of this pack")
 
-for f in sorted(os.listdir(ROOT)):
-    if f.endswith((".sh", ".ps1")) and os.path.isfile(os.path.join(ROOT, f)):
-        check_bytes(f)
+# The pack's own files: third-party ones in hidden, build and virtualenv folders are not.
+pack_files = []
+for dirpath, dirs, files in os.walk(ROOT):
+    dirs[:] = [d for d in dirs if not d.startswith(".")
+               and d not in ("dist", "build", "__pycache__", "node_modules", "venv", "env", "site-packages")
+               and not os.path.isfile(os.path.join(dirpath, d, "pyvenv.cfg"))]
+    for f in sorted(files):
+        pack_files.append((dirpath, f, os.path.relpath(os.path.join(dirpath, f), ROOT).replace(os.sep, "/")))
+for _, f, rel in pack_files:
+    if not rel.startswith("skills/"):  # those are checked above
+        check_bytes(rel)
 
 # One query that two skills both claim should trigger them: the listing cannot route it to both,
 # so at least one of the two eval sets is wrong, or the two descriptions overlap.
@@ -823,17 +898,25 @@ for key, owners in sorted(eval_claims.items()):
         err(owners[1][0], f"case {owners[1][1]}: {owners[0][0].split('/')[1]} also says this query "
                           "should trigger it; one query cannot route to two skills")
 
-# A test file nobody runs protects nothing. A workflow under .github/workflows/ must name every
-# test_*.py (Python unittest) and every *.test.js (node --test). A *.Tests.ps1 (Pester) counts as
+# A test file nobody runs protects nothing. A step of a workflow under .github/workflows/ must name
+# every test_*.py (Python unittest) and every *.test.js (node --test), and its folder, since two
+# skills may have test files of the same name. A *.Tests.ps1 (Pester) counts as
 # run when a workflow names it, or names a .ps1 runner in its folder or a folder above it (Pester
 # finds tests under the path it is given, subfolders included).
 wf_dir = os.path.join(ROOT, ".github", "workflows")
 if os.path.isdir(wf_dir):
     workflows = "".join(read(f".github/workflows/{f}") or "" for f in sorted(os.listdir(wf_dir))
                         if f.endswith((".yml", ".yaml")))
+    workflows = re.sub(r"(?m)(?:^|(?<=[ \t]))#.*$", "", workflows)  # a step in a comment runs nothing
 
-    def named(word):
-        return re.search(r"(?<![\w-])" + re.escape(word) + r"(?![\w-])", workflows) is not None
+    steps = re.split(r"(?m)^\s*- ", workflows)
+
+    def named(word, text=workflows):
+        return re.search(r"(?<![\w-])" + re.escape(word) + r"(?![\w/-])", text) is not None
+
+    def run_by_a_step(rel, *words):
+        folder = os.path.dirname(rel)
+        return any((not folder or named(folder, step)) and any(named(w, step) for w in words) for step in steps)
 
     def pester_runner_named(dirpath):
         # A runner is a .ps1 that calls Invoke-Pester and that a workflow names by its path. The
@@ -850,26 +933,20 @@ if os.path.isdir(wf_dir):
         return False
 
     test_files = []
-    for dirpath, dirs, files in os.walk(ROOT):
-        # Skip hidden, build and virtualenv folders: third-party tests there are not the pack's.
-        dirs[:] = [d for d in dirs if not d.startswith(".")
-                   and d not in ("dist", "build", "__pycache__", "node_modules", "venv", "env", "site-packages")
-                   and not os.path.isfile(os.path.join(dirpath, d, "pyvenv.cfg"))]
-        for f in sorted(files):
-            rel = os.path.relpath(os.path.join(dirpath, f), ROOT).replace(os.sep, "/")
-            if re.fullmatch(r"test_\w+\.py", f):
-                test_files.append(rel)
-                if not named(f[:-3]) and not named(f):
-                    err(rel, "not run by any workflow in .github/workflows/")
-            elif f.endswith(".test.js"):
-                test_files.append(rel)
-                if not named(f):
-                    err(rel, "not run by any workflow in .github/workflows/ (name it after node --test)")
-            elif f.endswith(".Tests.ps1"):
-                test_files.append(rel)
-                if not named(f) and not pester_runner_named(dirpath):
-                    err(rel, "not run by any workflow in .github/workflows/ (name it, or put it beside "
-                             "a Pester runner script a workflow runs)")
+    for dirpath, f, rel in pack_files:
+        if re.fullmatch(r"test_\w+\.py", f):
+            test_files.append(rel)
+            if not run_by_a_step(rel, f[:-3], f):
+                err(rel, "not run by any workflow in .github/workflows/")
+        elif f.endswith(".test.js"):
+            test_files.append(rel)
+            if not run_by_a_step(rel, f):
+                err(rel, "not run by any workflow in .github/workflows/ (name it after node --test)")
+        elif f.endswith(".Tests.ps1"):
+            test_files.append(rel)
+            if not named(f) and not pester_runner_named(dirpath):
+                err(rel, "not run by any workflow in .github/workflows/ (name it, or put it beside "
+                         "a Pester runner script a workflow runs)")
 
     # A bundled script that no test file even names is untested. Warn only: the name check is a
     # heuristic (a test may load the script through a variable), and some scripts are thin wrappers.
@@ -891,6 +968,8 @@ if os.path.isdir(wf_dir):
 for t in tmpfiles:
     os.unlink(t)
 
+if yaml is None:
+    print("note: PyYAML is not installed, so the frontmatter was only partly checked; CI reads it in full")
 for w in warnings:
     print("warning: " + w)
 if errors:

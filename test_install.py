@@ -14,7 +14,8 @@ WINDOWS = os.name == "nt"
 
 # Stand-ins that fail the way a full disk or a file in use does. $FAIL says which step fails:
 #   copy    copying the new mouse-dpi folder, part of the way through
-#   remove  deleting the installed mouse-dpi folder, after baseline.md is already gone
+#   in-use  moving the installed mouse-dpi folder out of the way
+#   swap    moving the new mouse-dpi folder into its place
 #   aside   moving a leftover copy of mouse-dpi out of the way
 #   keep    copying baseline.md
 #   kill    the same, but the whole installer is killed when half of the file has been copied
@@ -23,17 +24,17 @@ SH_STUBS = {
           '  mkdir -p "$3"; echo "cp: No space left on device" >&2; exit 1; fi\n'
           'if [ "$FAIL" = keep ] && [ "$1" = -p ]; then echo "cp: No space left on device" >&2; exit 1; fi\n'
           'if [ "$FAIL" = kill ] && [ "$1" = -p ]; then head -c 4 "$2" > "$3"; kill -9 $PPID; exit 1; fi',
-    "rm": 'last="${@: -1}"\nif [ "$FAIL" = remove ] && [ "$last" = "$HOME/.claude/skills/mouse-dpi" ]; then\n'
-          '  @REAL@ -f "$last/baseline.md"; echo "rm: Device or resource busy" >&2; exit 1; fi',
-    "mv": 'if [ "$FAIL" = aside ] && [ "$(basename "$1")" = mouse-dpi ] && [[ "$2" == *.prev-* ]]; then\n'
-          '  echo "mv: Permission denied" >&2; exit 1; fi',
+    "mv": 'busy() { echo "mv: Device or resource busy" >&2; exit 1; }\nskills="$HOME/.claude/skills"\n'
+          'if [ "$FAIL" = in-use ] && [ "$1" = "$skills/mouse-dpi" ]; then busy; fi\n'
+          'if [ "$FAIL" = swap ] && [ "$1" = "$skills/.installing/mouse-dpi" ] && [ "$2" = "$skills/mouse-dpi" ]; then busy; fi\n'
+          'if [ "$FAIL" = aside ] && [ "$(basename "$1")" = mouse-dpi ] && [[ "$2" == *.prev-* ]]; then busy; fi',
 }
 PS_STUBS = r"""
 param([string]$Script, [string]$HomeDir, [string]$Fail, [switch]$Force)
 Set-Variable HOME $HomeDir -Force
 $real = 'Microsoft.PowerShell.Management'
 if ($Fail -in 'copy', 'keep', 'kill') {
-  function Copy-Item($Path, $Destination, [switch]$Recurse, [switch]$Force) {
+  function Copy-Item([Alias('LiteralPath')]$Path, $Destination, [switch]$Recurse, [switch]$Force) {
     if ($Fail -eq 'copy' -and $Recurse -and (Split-Path $Path -Leaf) -eq 'mouse-dpi') {
       New-Item -ItemType Directory $Destination | Out-Null
       throw 'There is not enough space on the disk.'
@@ -47,18 +48,15 @@ if ($Fail -in 'copy', 'keep', 'kill') {
     & "$real\Copy-Item" @PSBoundParameters
   }
 }
-if ($Fail -eq 'remove') {
-  function Remove-Item($Path, [switch]$Recurse, [switch]$Force, $ErrorAction) {
-    if ($Path -eq (Join-Path $HOME '.claude\skills\mouse-dpi')) {
-      & "$real\Remove-Item" (Join-Path $Path 'baseline.md')
+if ($Fail -in 'in-use', 'swap', 'aside') {
+  $installed = Join-Path $HOME '.claude\skills\mouse-dpi'
+  $stage = Join-Path $HOME '.claude\skills\.installing\mouse-dpi'
+  function Move-Item($Path, $Destination, [switch]$Force) {
+    if (($Fail -eq 'in-use' -and $Path -eq $installed) -or
+        ($Fail -eq 'swap' -and $Path -eq $stage -and $Destination -eq $installed) -or
+        ($Fail -eq 'aside' -and (Split-Path $Path -Leaf) -eq 'mouse-dpi' -and $Destination -like '*.prev-*')) {
       throw 'The process cannot access the file because it is being used by another process.'
     }
-    if ($Path) { & "$real\Remove-Item" @PSBoundParameters }
-  }
-}
-if ($Fail -eq 'aside') {
-  function Move-Item($Path, $Destination, [switch]$Force) {
-    if ((Split-Path $Path -Leaf) -eq 'mouse-dpi' -and $Destination -like '*.prev-*') { throw 'Access to the path is denied.' }
     & "$real\Move-Item" @PSBoundParameters
   }
 }
@@ -120,6 +118,17 @@ class Scenarios:
         if baseline:
             self.put(os.path.join(self.skills, folder, "baseline.md"), baseline)
 
+    def left_by_previous_version(self, baseline):
+        """It deleted the old folder before the new one was in place. When that failed halfway, the
+        finished new copy in .installing/ held the only baseline.md."""
+        self.installed_with(None)
+        self.leftover(".installing/mouse-dpi", baseline)
+
+    def replaced(self):
+        """The folders that forced reinstalls set aside, oldest first."""
+        work = os.path.join(self.skills, ".installing")
+        return sorted(d for d in os.listdir(work) if d.startswith("replaced-")) if os.path.isdir(work) else []
+
     def assertInstalled(self, baseline):
         self.assertEqual(self.read("mouse-dpi", "SKILL.md"), "new mouse-dpi")
         self.assertEqual(self.read("mouse-dpi", "baseline.md"), baseline)
@@ -143,7 +152,39 @@ class Scenarios:
         self.assertEqual(self.read("mouse-dpi", "SKILL.md"), "old mouse-dpi")
         self.install()
         self.assertInstalled("1600 dpi")
+        self.assertEqual(sorted(os.listdir(self.skills)), [".installing", "alpha", "mouse-dpi", "zeta"])
+
+    def test_replaced_folder_is_kept(self):
+        # A row the skill told Claude to add to a shipped file, and a skill of the user's own that
+        # only has the same name: neither may vanish with the folder.
+        self.put(os.path.join(self.pack, "skills", "mouse-dpi", "games.md"), "shipped rows")
+        self.installed_with("1600 dpi")
+        self.put(os.path.join(self.skills, "mouse-dpi", "games.md"), "shipped rows\nmy own row")
+        self.put(os.path.join(self.skills, "zeta", "SKILL.md"), "my own zeta")
+        out = self.install()
+        self.assertInstalled("1600 dpi")
+        self.assertEqual(self.read("mouse-dpi", "games.md"), "shipped rows")
+        [folder] = self.replaced()
+        self.assertIn(folder, out)
+        self.assertEqual(self.read(".installing", folder, "mouse-dpi", "games.md"), "shipped rows\nmy own row")
+        self.assertEqual(self.read(".installing", folder, "zeta", "SKILL.md"), "my own zeta")
+
+    def test_first_install_sets_nothing_aside(self):
+        self.assertNotIn("replaced", self.install())
         self.assertEqual(sorted(os.listdir(self.skills)), ["alpha", "mouse-dpi", "zeta"])
+
+    def test_folder_in_use_changes_nothing(self):
+        for fail in ("in-use", "swap"):
+            with self.subTest(fail=fail):
+                shutil.rmtree(self.skills, ignore_errors=True)
+                self.installed_with("1600 dpi")
+                for _ in range(2):  # a second failed run must be as harmless as the first
+                    self.assertIn("mouse-dpi", self.install(fail=fail, code=1))
+                    self.assertEqual(self.read("mouse-dpi", "SKILL.md"), "old mouse-dpi")
+                    self.assertEqual(self.read("mouse-dpi", "only-in-old.txt"), "x")
+                    self.assertEqual(self.all_baselines(), ["1600 dpi"])
+                self.install()
+                self.assertInstalled("1600 dpi")
 
     def test_failed_copy_changes_nothing(self):
         self.installed_with("1600 dpi")
@@ -158,19 +199,15 @@ class Scenarios:
         self.assertEqual(self.read("mouse-dpi", "SKILL.md"), "old mouse-dpi")
         self.assertEqual(self.read("mouse-dpi", "baseline.md"), "1600 dpi")
 
-    def test_failed_removal_then_success(self):
-        self.installed_with("1600 dpi")
-        out = self.install(fail="remove", code=1)
-        self.assertIn("baseline.md", out)
-        self.assertEqual(self.all_baselines(), ["1600 dpi"])
+    def test_baseline_is_taken_from_an_unfinished_install(self):
+        self.left_by_previous_version("1600 dpi")
         out = self.install()
         self.assertIn("baseline.md was missing, so it was taken from", out)
         self.assertIn("delete it once the new copy works", out)
         self.assertInstalled("1600 dpi")
 
     def test_killed_while_copying_the_only_baseline(self):
-        self.installed_with("1600 dpi")
-        self.install(fail="remove", code=1)
+        self.left_by_previous_version("1600 dpi")
         self.install(fail="kill")
         self.install()
         self.assertInstalled("1600 dpi")  # not the half-copied "1600"
@@ -190,45 +227,34 @@ class Scenarios:
         self.install()
         self.assertInstalled("1600 dpi")
 
-    def test_failed_removal_then_failed_copies_then_success(self):
-        self.installed_with("1600 dpi")
-        self.install(fail="remove", code=1)
+    def test_only_baseline_survives_failed_copies(self):
+        self.left_by_previous_version("1600 dpi")
         self.install(fail="copy", code=1)
         self.install(fail="copy", code=1)
         self.assertEqual(self.all_baselines(), ["1600 dpi"])
         self.install()
         self.assertInstalled("1600 dpi")
 
-    def test_repeated_failed_removals_then_success(self):
-        self.installed_with("1600 dpi")
-        for _ in range(3):
-            self.install(fail="remove", code=1)
-        self.install()
-        self.assertInstalled("1600 dpi")
-
     def test_leftover_that_cannot_be_moved_is_not_deleted(self):
-        self.installed_with("1600 dpi")
-        self.install(fail="remove", code=1)
+        self.left_by_previous_version("1600 dpi")
         self.install(fail="aside", code=1)
         self.assertEqual(self.all_baselines(), ["1600 dpi"])
         self.install()
         self.assertInstalled("1600 dpi")
 
     def test_deleted_baseline_does_not_come_back(self):
-        self.installed_with("1600 dpi")
-        self.install(fail="remove", code=1)
+        self.left_by_previous_version("1600 dpi")
         self.install()
         os.remove(os.path.join(self.skills, "mouse-dpi", "baseline.md"))
         self.install()
         self.assertInstalled(None)
 
     def test_installed_baseline_beats_leftover_and_neither_is_lost(self):
-        self.installed_with("1600 dpi")
-        self.install(fail="remove", code=1)
+        self.left_by_previous_version("1600 dpi")
         self.installed_with("800 dpi")  # measured again before the reinstall was retried
         self.assertIn("so check it before you delete it", self.install())
         self.assertInstalled("800 dpi")
-        self.assertEqual(self.all_baselines(), ["1600 dpi", "800 dpi"])
+        self.assertEqual(self.all_baselines(), ["1600 dpi", "800 dpi", "800 dpi"])  # the last one in the replaced folder
 
     def test_leftovers_of_the_previous_installer_version(self):
         self.known_leftovers = {".mouse-dpi.installing", ".mouse-dpi.installing.prev-20261231000000"}
@@ -248,12 +274,25 @@ class BashInstallerTest(Scenarios, unittest.TestCase):
         stubs = os.path.join(self.tmp, "bin")
         for name, body in SH_STUBS.items():
             path = os.path.join(stubs, name)
-            real = shutil.which(name)
-            self.put(path, "#!/usr/bin/env bash\n" + body.replace("@REAL@", real) + '\nexec %s "$@"\n' % real)
+            self.put(path, "#!/usr/bin/env bash\n" + body + '\nexec %s "$@"\n' % shutil.which(name))
             os.chmod(path, 0o755)
         env = dict(os.environ, HOME=self.home, FAIL=fail, FORCE="1" if force else "0",
                    PATH=stubs + os.pathsep + os.environ["PATH"])
         return subprocess.run(["bash", os.path.join(self.pack, "install.sh")], env=env, capture_output=True, text=True)
+
+    def test_link_whose_target_is_away_is_skipped(self):
+        os.makedirs(self.skills)
+        link = os.path.join(self.skills, "mouse-dpi")
+        os.symlink(os.path.join(self.tmp, "not-mounted", "mouse-dpi"), link)
+        self.assertIn("Installed 2 skill(s)", self.install(force=False))
+        self.assertTrue(os.path.islink(link))
+        self.install()  # forced: the link itself is set aside
+        self.assertInstalled(None)
+        self.assertTrue(os.path.islink(os.path.join(self.skills, ".installing", self.replaced()[0], "mouse-dpi")))
+
+    def test_runs_as_the_readme_says(self):
+        r = subprocess.run(["./install.sh"], cwd=self.pack, env=dict(os.environ, HOME=self.home), capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_read_only_pack(self):
         for path in (self.pack, self.home):  # so that setUp's cleanup can delete them again
@@ -276,7 +315,17 @@ class PowerShellInstallerTest(Scenarios):
         cmd += ["-Fail", fail] if fail else []
         return subprocess.run(cmd + (["-Force"] if force else []), capture_output=True, text=True)
 
-    @unittest.skipUnless(WINDOWS, "only Windows refuses to delete a file that is open")
+    def test_pack_folder_with_brackets_in_its_name(self):
+        # Not through the wrapper: -File starts a script from such a folder, & may not.
+        pack = os.path.join(self.tmp, "pack [1]")
+        os.rename(self.pack, pack)
+        drive, path = os.path.splitdrive(self.home)
+        env = dict(os.environ, HOME=self.home, USERPROFILE=self.home, HOMEDRIVE=drive, HOMEPATH=path)
+        r = subprocess.run([self.exe, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(pack, "install.ps1")],
+                           env=env, capture_output=True, text=True)
+        self.assertIn("Installed 3 skill(s)", r.stdout, r.stderr)
+
+    @unittest.skipUnless(WINDOWS, "only Windows refuses to move a folder with an open file in it")
     def test_file_really_in_use(self):
         self.installed_with("1600 dpi")
         locked = os.path.join(self.skills, "mouse-dpi", "only-in-old.txt")

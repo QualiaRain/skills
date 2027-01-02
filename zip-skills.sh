@@ -11,6 +11,8 @@ mkdir -p "$root/dist"
 for d in "$root"/skills/*/; do
   name="$(basename "$d")"
   rm -f "$root/dist/$name.zip"
-  (cd "$root/skills" && zip -qr "$root/dist/$name.zip" "$name" -x '*/__pycache__/*' '*/.pytest_cache/*' '*.pyc' '*/.DS_Store' '*/Thumbs.db' '*/baseline.md')
+  # zip still writes an archive when it cannot read a file, just without that file.
+  (cd "$root/skills" && zip -qr "$root/dist/$name.zip" "$name" -x '*/__pycache__/*' '*/.pytest_cache/*' '*.pyc' '*/.DS_Store' '*/Thumbs.db' '*/baseline.md') ||
+    { rm -f "$root/dist/$name.zip"; echo "zip-skills.sh: could not build dist/$name.zip" >&2; exit 1; }
   echo "built dist/$name.zip"
 done

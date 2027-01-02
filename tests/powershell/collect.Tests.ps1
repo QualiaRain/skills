@@ -478,6 +478,19 @@ Describe 'Redact: names that PowerShell takes for equal or different by the lang
         } finally { $thread.CurrentCulture = $culture }
         $out | Should -Be '%USERPROFILE%\x [HOST] "[FENCED]" "[FENCED]" "file:///[FENCED]"'
     }
+
+    It 'takes i: for the drive I: on a Turkish system too, and refuses the other Turkish letter' {
+        $thread = [Threading.Thread]::CurrentThread
+        $culture = $thread.CurrentCulture
+        $thread.CurrentCulture = 'tr-TR'
+        try {
+            $r = New-TestRules -Config ([pscustomobject]@{ fenced_drives = @('i:') })
+            $out = Redact 'I:\film.mkv  i:\film.mkv' $r
+            { New-TestRules -Config ([pscustomobject]@{ fenced_drives = @("$([char]0x131):") }) } | Should -Throw '*is not a drive letter*'
+        } finally { $thread.CurrentCulture = $culture }
+        $out | Should -Be '[FENCED]  [FENCED]'
+        @($r.ExcludedLetters) | Should -Be @('I')
+    }
 }
 
 Describe 'New-RedactionRules: fenced_drives normalisation' {

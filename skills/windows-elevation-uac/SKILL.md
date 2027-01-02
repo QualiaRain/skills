@@ -30,7 +30,7 @@ Start-Transcript -Path "$PSScriptRoot\task.log" -Force
 # ... all elevated work here, absolute paths only ...
 # after each native tool (reg, bcdedit): if ($LASTEXITCODE -ne 0) { throw "exit $LASTEXITCODE" }
 Write-Output "TASK-DONE"
-# No Stop-Transcript: it closes the log before PowerShell has printed a table, and loses all that follows too.
+# No Stop-Transcript: it can close the log while PowerShell still holds back a table; that and this marker are then lost.
 ```
 
 Launch and check (from the non-elevated shell, after the owner's "go"):

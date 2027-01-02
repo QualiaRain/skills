@@ -181,7 +181,8 @@ class Elevation(FactCase):
         check = "if ($LASTEXITCODE -ne 0) { throw \"exit $LASTEXITCODE\" }"
         self.assertIn(slot, task)
         self.assertIn(check, task)
-        table = "[pscustomobject]@{ A = 'some'; B = 'thing' }\n"  # PowerShell holds a table back for a moment
+        # PowerShell holds such a table back for a moment; a Stop-Transcript in that time lost it and all after it.
+        table = "[pscustomobject]@{ A = 'some'; B = 'thing' }\n"
         for shell in SHELLS:
             for work, log in (("cmd /c echo native\n" + table + "'text'\ncmd /c exit 0", ["native", "some", "thing", "text", "TASK-DONE"]),
                               ("cmd /c exit 3", ["exit 3"]), ("Get-Item C:\\nope", ["C:\\nope"])):
@@ -192,25 +193,6 @@ class Elevation(FactCase):
                     for text in log:
                         self.assertIn(text, out)
                     self.assertEqual("TASK-DONE" in out, "TASK-DONE" in log, out)
-
-    @unittest.skipUnless(os.environ.get("GITHUB_ACTIONS") == "true", "would raise a UAC prompt")
-    def test_temporary_which_ending_keeps_all_output(self):
-        _, launch = re.findall(r"```powershell\n(.*?)```", skill("windows-elevation-uac"), re.S)
-        self.write("launch.ps1", launch, "ascii")
-        start = "$ErrorActionPreference = 'Stop'\nStart-Transcript -Path \"$PSScriptRoot\\task.log\" -Force\n"
-        endings = {"Write-Output + Stop": "%s\nWrite-Output TASK-DONE\nStop-Transcript\n", "Write-Host + Stop": "%s\nWrite-Host TASK-DONE\nStop-Transcript\n",
-                   "Write-Output, no Stop": "%s\nWrite-Output TASK-DONE\n", "block | Out-Host + Stop": "& {\n%s\n} | Out-Host\nWrite-Host TASK-DONE\nStop-Transcript\n"}
-        works = {"text": ("'mark'", "mark"), "location": ("Get-Location", "Path"), "object": ("[pscustomobject]@{ A = 'mark'; B = 2 }", "mark"),
-                 "service": ("Get-Service wuauserv", "wuauserv"), "registry": ("Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion'", "ProductName"),
-                 "native": ("cmd /c echo mark", "mark")}
-        for ending, text in endings.items():
-            row = []
-            for name, (work, mark) in works.items():
-                self.write("task.ps1", start + text % work, "ascii")
-                out = self.run_in("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "launch.ps1")[1]
-                body = out.split("Transcript started", 1)[-1].split("\n", 1)[-1]
-                row.append("%s: output %s, done %s" % (name, "yes" if mark in body else "NO", "yes" if "TASK-DONE" in body else "NO"))
-            print("   measured:", ending, "|", "; ".join(row), file=sys.stderr, flush=True)
 
     def test_comments_and_parentheses_in_a_batch_block(self):
         for body, rc, out in (("rem note\n  echo in", 0, "in\nafter"), ("echo in\n  rem note", 0, "in\nafter"),

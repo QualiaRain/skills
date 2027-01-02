@@ -97,7 +97,6 @@ Describe 'collect.ps1: a full sweep of this machine' {
         $LASTEXITCODE | Should -Be 0 -Because $text
         $index = @(Get-Content -LiteralPath (Join-Path $dir '_index.txt'))
         Write-Host ($index -join "`n")  # what each section costs, for the CI log
-        Write-Host ((Get-ChildItem -LiteralPath $dir | ForEach-Object { '{0}={1}' -f $_.Name.Substring(0, 2), (Get-Content -LiteralPath $_.FullName -Raw).Length }) -join ' ')
         $index.Count | Should -Be $sectionNames.Count
         $index -match 'SECTION ERROR' | Should -BeNullOrEmpty
         $private = @($env:USERNAME, $env:COMPUTERNAME, 'C:\Program Files' | ForEach-Object { [regex]::Escape($_) }) + 'C:\\PROGRA~1', 'C:\\Users\\[^\\\r\n]*~\d'

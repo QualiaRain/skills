@@ -315,6 +315,16 @@ class AgentProbeTests(unittest.TestCase):
         with mock.patch.object(G.subprocess, "run", return_value=miss):
             self.assertIs(G.agent_running(), False)
 
+    def test_tasklist_output_python_cannot_decode(self):
+        # tasklist writes in the code page of the console: \x81 is an accented letter there, and no character
+        # in UTF-8 or cp1252.
+        header, real_run = b"\r\nG\x94r\x81nt\x81 Ad\x8d    PID\r\n=========== =====\r\n", subprocess.run
+        for rows, expected in ((b"lghub_agent.exe  1234\r\n", True), (b"", False)):
+            code = "import sys; sys.stdout.buffer.write(%r)" % (header + rows)
+            with self.subTest(expected), mock.patch.object(
+                    G.subprocess, "run", side_effect=lambda command, **kw: real_run([sys.executable, "-c", code], **kw)):
+                self.assertIs(G.agent_running(), expected)
+
     def test_tasklist_error_exit_is_unknown(self):
         failed = mock.Mock(returncode=1, stdout="", stderr="ERROR: The RPC server is unavailable.")
         with mock.patch.object(G.subprocess, "run", return_value=failed):

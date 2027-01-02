@@ -229,8 +229,9 @@ def resolve_preset(card: dict, by_id: dict) -> tuple[dict | None, int | None, st
 
 def agent_running():
     try:
+        # errors: its headings are in the console's code page, which Python may not be able to decode.
         r = subprocess.run(["tasklist", "/FI", "IMAGENAME eq lghub_agent.exe"],
-                           capture_output=True, text=True, timeout=20)
+                           capture_output=True, text=True, errors="replace", timeout=20)
     except Exception:
         return None
     if "lghub_agent.exe" in (r.stdout or ""):

@@ -78,9 +78,13 @@ if ($files.Count -eq 0) { "SCRUB GATE FAIL: found no file to scan in $Dest"; exi
 # Every marker by the rules of this system and by the general ones: on a Turkish system I is not the capital of i.
 $thread = [Threading.Thread]::CurrentThread
 $cultures = $thread.CurrentCulture, [Globalization.CultureInfo]::InvariantCulture
+$strict = New-Object Text.UTF8Encoding $false, $true  # throws at a byte that is not UTF-8
 $hits = @()
 try {
     foreach ($f in $files) {
+        # Select-String takes a file without a byte order mark for UTF-8. In another encoding it misses a name with an accent.
+        try { $null = [IO.File]::ReadAllText($f.FullName, $strict) }
+        catch { $hits += "{0}: not checked, because it cannot be read as UTF-8. {1}" -f $f.FullName.Replace($Dest, '.'), $_.Exception.GetBaseException().Message }
         foreach ($m in $all) {
             $h = foreach ($c in $cultures) {
                 $thread.CurrentCulture = $c

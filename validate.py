@@ -926,19 +926,19 @@ for key, owners in sorted(eval_claims.items()):
 
 # A test file nobody runs protects nothing. Some step of a workflow under .github/workflows/ must run
 # every test_*.py (Python unittest) and every *.test.js (node --test): a command names it and a program that
-# runs tests, by a path that leads there from a folder the step is in, since two skills may have test files
+# runs tests, by a path that leads there from a folder the step was in, since two skills may have test files
 # of the same name. Where a variable or a wildcard is part of that, the name is enough.
 # A *.Tests.ps1 (Pester) counts as run when a step names it, or names a .ps1 runner in its folder or a
 # folder above it (Pester finds tests under the path it is given, subfolders included).
 RUNS_TESTS = re.compile(r"(?<![\w-])(?:python[\w.-]*|(?<!\.)(?:py|pytest|unittest|node|(?:uv|coverage)\s+run))(?![\w/-])", re.I)
-ENTERS = re.compile(r"(?<![\w./-])(?:cd|pushd|(?:Set|Push)-Location)(?:\s+-[\w-]*)*\s+[\"']?([^\s\"'),}]+)", re.I)
+ENTERS = re.compile(r"(?<![\w./-])(?:cd|pushd|(?:Set|Push)-Location)(?:\s+(?:-[\w-]*|/d(?=\s)))*\s+[\"']?(\([^)]*|[^\s\"'),}]+)", re.I)
 # Or, in group 1, what may hold a # or a quote and starts no comment: a quoted string, or a character behind a \.
 SHELL_COMMENT = re.compile(r"""(?m)(\\.|"(?:\\.|[^"\\\n])*"|'[^'\n]*')|(?:^|(?<=[ \t]))#.*$""")
 
 
 def shell(text):
-    """Commands without their comments and with / in paths. A \\ or ` at the end of a line joins it to the next."""
-    return re.sub(r"[\\`]\n", " ", SHELL_COMMENT.sub(lambda m: m.group(1) or "", text)).replace("\\", "/")
+    """Commands without their comments and with / in paths. A \\, ` or ^ at the end of a line joins it to the next."""
+    return re.sub(r"[\\`^]\n", " ", SHELL_COMMENT.sub(lambda m: m.group(1) or "", text)).replace("\\", "/")
 
 
 def at(node, *keys):
@@ -976,7 +976,7 @@ if os.path.isdir(wf_dir):
                 commands = "\n".join(map(str, [at(step, "run") or "", *(inputs.values() if isinstance(inputs, dict) else ())]))
                 values = [at(workflow, "env"), at(job, "env"), at(step, "env"), at(job, "strategy")]
                 steps.append(({shell(str(folder))}, shell(commands), str(values)))
-    all_commands = "\n".join(commands for _, commands, _ in steps)
+    all_commands = "\n".join(commands + values for _, commands, values in steps)
 
     def named(word, text=all_commands):
         return re.search(r"(?<![\w-])" + re.escape(word) + r"(?![\w/-])", text) is not None
@@ -986,22 +986,23 @@ if os.path.isdir(wf_dir):
         folder = posixpath.normpath(posixpath.dirname(rel))
         name = re.compile(r"(?<![\w-])(?:%s)(?![\w/-])" % "|".join(map(re.escape, names)))
         for starts, commands, values in steps:
-            places, last = set(starts), set()
-            for to in ENTERS.findall(commands):  # from where the step starts, or from where the cd before it led
-                last = {posixpath.join(p, to) for p in starts | last}
-                places |= last
+            places = set(starts)
             for command in re.split(r"\n|;|&&|\|\|", commands):
+                # It enters a folder from any it was in: a popd or the end of a ( ) leads back. Each cd can double their number.
+                for to in ENTERS.findall(command):
+                    places = {posixpath.join(p, to) for p in places} | (places if len(places) < 99 else starts)
                 if not RUNS_TESTS.search(command):
                     continue
-                if re.search(r"[$%*{]", "".join(places) + re.split("[|>]", command)[0]) and name.search(commands + values):
+                if re.search(r"[$%*]|\{\S", "".join(places) + re.split("[|>]", command)[0]) and name.search(commands + values):
                     return True
                 words = set(re.findall(r"[\w./-]+", command))
                 for word in filter(name.search, words):
                     path, slash, module = word[:name.search(word).start()].rpartition("/")
                     path += slash + module.replace(".", "/")  # python3 -m unittest scripts.test_x
                     # Another word can be a folder to start from: discover -s scripts -p test_x.py
-                    if any(posixpath.normpath(posixpath.join(p, w, path)) == folder for p in places for w in ("", *words)):
-                        return True
+                    for place in (posixpath.normpath(posixpath.join(p, w, path)) for p in places for w in ("", *words)):
+                        if place == folder or folder.startswith("skills/") and place.endswith("/" + folder):  # checked out below the start
+                            return True
         return False
 
     def pester_runner_named(dirpath):
@@ -1023,11 +1024,11 @@ if os.path.isdir(wf_dir):
         if re.fullmatch(r"test_\w+\.py", f):
             test_files.append(rel)
             if not run_by_a_step(rel, f[:-3], f):
-                err(rel, "not run by any workflow in .github/workflows/")
+                err(rel, "not run by any workflow in .github/workflows/ (name it after python3, from its folder or by its path)")
         elif f.endswith(".test.js"):
             test_files.append(rel)
             if not run_by_a_step(rel, f):
-                err(rel, "not run by any workflow in .github/workflows/ (name it after node --test)")
+                err(rel, "not run by any workflow in .github/workflows/ (name it after node --test, from its folder or by its path)")
         elif f.endswith(".Tests.ps1"):
             test_files.append(rel)
             if not named(f) and not pester_runner_named(dirpath):

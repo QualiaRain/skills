@@ -328,6 +328,7 @@ class InputFormsTest(unittest.TestCase):
             steps + "      - run: cd \"$DIR\" && python3 -m unittest test_a\n        env: {DIR: " + folder + "}\n",
             steps + "      - run: cd $env:DIR; python -m unittest test_a\n        env: {DIR: " + folder + "}\n",
             steps + "      - run: cd %DIR% && python -m unittest test_a\n        env: {DIR: " + folder + "}\n",
+            lines + "Set-Location (Join-Path $env:GITHUB_WORKSPACE '" + folder + "')\n          python -m unittest test_a\n",
             "env: {TEST: test_a}\n" + steps + by_name,
             "jobs:\n  a:\n    env: {TEST: test_a}\n    steps:\n" + by_name,
             "jobs:\n  a:\n    strategy: {matrix: {test: [test_a]}}\n    steps:\n" + by_name.replace("$TEST", "${{ matrix.test }}"),
@@ -336,7 +337,12 @@ class InputFormsTest(unittest.TestCase):
             "jobs:\n  a:\n    strategy: {matrix: {skill: [demo, two]}}\n    steps:\n" + unit + "        working-directory: skills/${{ matrix.skill }}/scripts\n",
             steps + "      - run: cd scripts && python3 -m unittest test_a\n        working-directory: skills/demo\n",
             lines + "(cd skills/two && ls)\n          pushd skills/demo\n          cd scripts\n          python3 -m unittest test_a\n",
+            lines + "cd skills/demo\n          (cd references && ls)\n          (cd scripts && python3 -m unittest test_a)\n",
+            # the ways to enter it, and where a repo checked out with path: pack has it
+            steps + "      - run: cd " + folder + "; python3 -m unittest test_a\n",
             lines + "Set-Location -LiteralPath '" + folder + "'\n          python -m unittest test_a\n",
+            lines + "cd /d skills\\demo\\scripts\n          python -m unittest ^\n            test_a\n",
+            steps + unit + "        working-directory: pack/" + folder + "\n",
             # other ways to write its path, and other programs that run it
             steps + "      - run: python skills\\demo\\scripts\\test_a.py\n",
             steps + unit + "        working-directory: .\\skills\\demo\\scripts\n",
@@ -365,6 +371,8 @@ class InputFormsTest(unittest.TestCase):
             # the step, the job or the file names the folder, but what it runs is the other test
             lines + "python3 -m compileall -q skills/demo\n          python3 skills/two/scripts/test_a.py\n",
             lines + "ls " + folder + "\n          python3 skills/two/scripts/test_a.py\n",
+            lines + "{ python3 skills/two/scripts/test_a.py; }\n",
+            lines + "cd skills/two/scripts\n          python3 -m unittest test_a\n          cd ../../demo/scripts\n",
             matrix + "    steps:\n      - run: shellcheck ${{ matrix.dir }}/*.sh\n" + unit + "        working-directory: skills/two/scripts\n",
             "env: {DIR: " + folder + "}\n" + lines + "cd skills/two/scripts\n          python3 -m unittest test_a | tee $LOG\n"
             "          python3 -m unittest test_a > $LOG\n")
@@ -377,6 +385,23 @@ class InputFormsTest(unittest.TestCase):
                         self.assertEqual(out, "OK: 2 skills valid.\n")
                     else:
                         self.assertIn(folder + "/test_a.py: not run by any workflow", out)
+        # tests/test_b.py is no skills/two/tests/test_b.py that was checked out somewhere else.
+        for rel in ("tests/test_b.py", "skills/two/tests/test_b.py"):
+            self.write(rel, "")
+        self.write(".github/workflows/other.yml", runs[2] + "      - run: python3 skills/two/tests/test_b.py\n")
+        for reader, pyyaml in self.readers.items():
+            with self.subTest(reader=reader):
+                self.assertEqual(self.verdict(pyyaml=pyyaml).count("not run by any workflow"), 1)
+
+    def test_pester_file_named_by_a_variable(self):
+        self.write("skills/demo/scripts/a.Tests.ps1", "")
+        for values, wanted in (("matrix: {suite: [skills/demo/scripts/a.Tests.ps1]}", "OK: 1 skills valid.\n"),
+                               ("matrix: {suite: [b.Tests.ps1]}", "a.Tests.ps1: not run by any workflow")):
+            self.write(".github/workflows/ci.yml", "jobs:\n  a:\n    strategy: {" + values + "}\n    steps:\n"
+                       "      - run: Invoke-Pester ${{ matrix.suite }}\n")
+            for reader, pyyaml in self.readers.items():
+                with self.subTest(values=values, reader=reader):
+                    self.assertIn(wanted, self.verdict(pyyaml=pyyaml))
 
     def test_dollar_and_digit_in_the_body(self):
         # Claude Code puts the words typed after /demo there.

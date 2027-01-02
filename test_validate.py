@@ -187,6 +187,9 @@ class ValidateTest(unittest.TestCase):
         for step in ("  a:\n    steps:\n      - run: python3 -m unittest test_watch_issue\n        working-directory: %s\n" % folder,
                      "  a:\n    steps:\n      - run: python3 -m unittest test_watch_issue\n        working-directory: %s/\n" % folder,
                      "  a:\n    steps:\n      - run: python3 %s/test_watch_issue.py\n" % folder,
+                     # by the rest of its path, from a folder above
+                     "  a:\n    steps:\n      - run: python3 scripts/test_watch_issue.py\n        working-directory: skills/pc-health-sweep\n",
+                     "  a:\n    steps:\n      - run: cd skills/pc-health-sweep/ && python3 scripts/test_watch_issue.py\n",
                      "  a:\n    defaults:\n      run:\n        working-directory: %s\n    steps:\n      - run: python3 -m unittest test_watch_issue\n" % folder):
             with self.subTest(step=step):
                 self.write(WORKFLOW, (before.rstrip("\n") + "\n" + step).encode("utf-8"))
@@ -202,7 +205,11 @@ class ValidateTest(unittest.TestCase):
                      "jobs:\n  a:\n    strategy:\n      matrix:\n        dir: [%s]\n    steps:\n      - run: cd \"$DIR\" && python3 -m unittest test_watch_issue\n"
                      "        env: {DIR: \"${{ matrix.dir }}\"}\n" % folder,
                      "jobs:\n  a:\n    env: {DIR: \"${{ matrix.dir }}\"}\n    strategy:\n      matrix:\n        dir: [%s]\n    steps:\n"
-                     "      - run: python3 -m unittest test_watch_issue\n        working-directory: ${{ env.DIR }}\n" % folder):
+                     "      - run: python3 -m unittest test_watch_issue\n        working-directory: ${{ env.DIR }}\n" % folder,
+                     # a folder from env alone: the workflow's, the job's or the step's
+                     "env: {DIR: %s}\njobs:\n  a:\n    steps:\n      - run: python3 -m unittest test_watch_issue\n        working-directory: ${{ env.DIR }}\n" % folder,
+                     "jobs:\n  a:\n    env: {DIR: %s}\n    steps:\n      - run: python3 -m unittest test_watch_issue\n        working-directory: ${{ env.DIR }}\n" % folder,
+                     "jobs:\n  a:\n    steps:\n      - run: cd \"$DIR\" && python3 -m unittest test_watch_issue\n        env: {DIR: %s}\n" % folder):
             with self.subTest(text=text):
                 self.write(other, text.encode("utf-8"))
                 self.assertPasses()
@@ -211,6 +218,9 @@ class ValidateTest(unittest.TestCase):
                      "on: push\njobs:\n  a:\n    steps:\n      - run: |\n          cd %s\n          # python3 -m unittest test_watch_issue\n" % folder,
                      # another job's folder
                      "on: push\njobs:\n  a:\n    defaults:\n      run:\n        working-directory: %s\n    steps:\n      - run: ls\n" % folder,
+                     # the rest of its path, but from another skill; an env folder that the step does not use
+                     "on: push\njobs:\n  a:\n    steps:\n      - run: python3 scripts/test_watch_issue.py\n        working-directory: skills/gh-comment-watch\n",
+                     "on: push\njobs:\n  a:\n    env: {DIR: %s}\n    steps:\n      - run: python3 -m unittest test_watch_issue\n        working-directory: skills/gh-comment-watch/scripts\n" % folder,
                      # a matrix folder that another step uses
                      "on: push\njobs:\n  a:\n    strategy:\n      matrix:\n        dir: [%s]\n    steps:\n      - run: shellcheck ${{ matrix.dir }}/*.sh\n"
                      "      - run: python3 -m unittest test_watch_issue\n        working-directory: skills/gh-comment-watch/scripts\n" % folder):
@@ -251,6 +261,14 @@ class ValidateTest(unittest.TestCase):
         self.assertPasses()
         self.edit(WORKFLOW, step[:-1], "# " + step[:-1])
         self.assertFails("test_sens_calc.py: not run by any workflow")
+        # In quotes, a # starts no comment.
+        for line, runs in (('echo "step # 4"; python3 %s', True), ("echo 'step # 4'; python3 %s", True),
+                           ('echo "step 4"  # python3 %s', False), ("echo it\\'s 4  # it's python3 %s", False)):
+            self.write(os.path.join(".github", "workflows", "other.yml"),
+                       ("jobs:\n  a:\n    steps:\n      - run: |\n          " + line % "skills/mouse-dpi/scripts/test_sens_calc.py" + "\n").encode())
+            for pyyaml in (True, False):
+                with self.subTest(line=line, pyyaml=pyyaml):
+                    self.assertEqual(lint(self.root, pyyaml)[0], 0 if runs else 1)
 
     def test_scripts_outside_skills_are_checked(self):
         rel = os.path.join("tests", "powershell", "helper.ps1")
@@ -460,6 +478,13 @@ class InputFormsTest(unittest.TestCase):
             for reader, pyyaml in self.readers.items():
                 with self.subTest(fm=fm[:90], reader=reader):
                     self.assertIn(problem, self.verdict(fm, pyyaml=pyyaml))
+
+    def test_missing_frontmatter(self):
+        for text in ("# Demo\n## Feedback\n", "---\nname: demo\ndescription: Watch.\n## Feedback\n", "\n---\nname: demo\ndescription: Watch.\n---\n## Feedback\n"):
+            self.write("skills/demo/SKILL.md", text)
+            for reader, pyyaml in self.readers.items():
+                with self.subTest(text=text, reader=reader):
+                    self.assertIn("SKILL.md: missing YAML frontmatter", lint(self.root, pyyaml)[1])
 
     def test_says_when_the_frontmatter_is_only_partly_checked(self):
         self.verdict()
@@ -754,7 +779,7 @@ class InputFormsTest(unittest.TestCase):
             with self.subTest(body=body):
                 self.assertEqual(self.verdict(body=body), "OK: 2 skills valid.\n")
         for body in ("Run scripts/gone.py.\n", "```\npwsh scripts/gone.ps1\n```\n", "Read `references/gone.md`.\n",
-                     "Use `scripts/probe.py`.\n", "Use `another`'s `scripts/probe.py`.\n",
+                     "Use `scripts/probe.py`.\n", "Use `another`'s `scripts/probe.py`.\n", "Use `other`'s `scripts/gone.py`.\n",
                      "Run ./scripts/gone.py.\n", "Run `python ${CLAUDE_SKILL_DIR}/scripts/gone.py`.\n"):
             with self.subTest(body=body):
                 self.assertIn("which is not in the skill", self.verdict(body=body))

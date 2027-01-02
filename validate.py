@@ -9,9 +9,9 @@ Errors, per skills/<name>/SKILL.md:
     `compatibility` at most 500 chars
   - the frontmatter description names no skill that is missing from this pack
   - body mentions of an unshipped skill carry "(not included in this pack)"
-  - relative links in every bundled .md resolve: inline links and "[label]: target" definitions (a
-    `#fragment` or `?query` is stripped, not skipped; fenced code and inline code on one line are
-    ignored, where it is certain that they are code)
+  - relative links in every bundled .md resolve: inline links, and "[label]: target" definitions on a
+    line of their own outside lists and quotes (a `#fragment` or `?query` is stripped, not skipped;
+    fenced code and inline code on one line are ignored, where it is certain that they are code)
   - a `scripts/...`, `references/...` (etc.) file path the SKILL.md names exists in the skill
     (or in the pack skill named just before it)
   - the body has no bare `$` before a digit: after "/skill-name a b", Claude Code puts "a" where it says $0
@@ -926,11 +926,16 @@ for key, owners in sorted(eval_claims.items()):
 
 # A test file nobody runs protects nothing. Some step of a workflow under .github/workflows/ must run
 # every test_*.py (Python unittest) and every *.test.js (node --test): one line of its commands names
-# the program and the file, by its path or from inside its folder, since two skills may have test files
-# of the same name. A *.Tests.ps1 (Pester) counts as run when a step names it, or names a .ps1 runner in
-# its folder or a folder above it (Pester finds tests under the path it is given, subfolders included).
+# the program and the file, by its path from the root or from the folder the step is in (but no path with
+# ../ in it), since two skills may have test files of the same name. A *.Tests.ps1 (Pester) counts as run when a step names it, or names
+# a .ps1 runner in its folder or a folder above it (Pester finds tests under the path it is given, subfolders included).
 RUNS_TESTS = re.compile(r"(?<![\w.-])(?:python[\d.]*|py|pytest|unittest|node)(?![\w/-])", re.I)
-SHELL_COMMENT = re.compile(r"(?m)(?:^|(?<=[ \t]))#.*$")
+# Or, in group 1, what may hold a # or a quote and starts no comment: a quoted string, or a character behind a \.
+SHELL_COMMENT = re.compile(r"""(?m)(\\.|"(?:\\.|[^"\\\n])*"|'[^'\n]*')|(?:^|(?<=[ \t]))#.*$""")
+
+
+def uncomment(text):
+    return SHELL_COMMENT.sub(lambda m: m.group(1) or "", text)
 
 
 def at(node, *keys):
@@ -948,7 +953,7 @@ if os.path.isdir(wf_dir):
             continue
         text = read(f".github/workflows/{f}") or ""
         if yaml is None:  # only an estimate: a list item with a command in it, started in any folder the file names
-            text = SHELL_COMMENT.sub("", text)
+            text = uncomment(text)
             for item in re.split(r"(?m)^\s*- ", text):
                 if "run:" in item:  # its title runs nothing, and its lines are one unless a | keeps them apart
                     item = re.sub(r"(?m)^\s*name:.*", "", item)
@@ -964,21 +969,27 @@ if os.path.isdir(wf_dir):
             for step in at(job, "steps") if isinstance(at(job, "steps"), list) else []:
                 folder = (at(step, "working-directory") or at(job, "defaults", "run", "working-directory")
                           or at(workflow, "defaults", "run", "working-directory"))
-                commands = SHELL_COMMENT.sub("", str(at(step, "run") or ""))
-                # A folder can come from the matrix, also by way of env. A \ or ` at a line's end joins two lines.
+                commands = uncomment(str(at(step, "run") or ""))
+                # A folder can come from env, or from the matrix, also by way of env. A \ or ` at a line's end joins two lines.
+                env = [at(level, "env") for level in (workflow, job, step)] if "$" in f"{folder} {commands}" else ""
                 matrix = at(job, "strategy", "matrix") if "matrix" in f"{folder} {step} {at(job, 'env')}" else ""
-                steps.append((f"{folder or ''} {matrix or ''}", re.sub(r"[\\`]\n", " ", commands)))
+                steps.append((f"{folder or ''} {env} {matrix or ''}", re.sub(r"[\\`]\n", " ", commands)))
     all_commands = "\n".join(commands for _, commands in steps)
 
     def named(word, text=all_commands):
         return re.search(r"(?<![\w-])" + re.escape(word) + r"(?![\w/-])", text) is not None
 
     def run_by_a_step(rel, *words):
-        folder = os.path.dirname(rel)
+        # A step may name it by its path, in its folder by its name, and in a folder above by the rest of its path.
+        parts = rel.split("/")
+        names = {"/".join(parts[:n]): ["/".join(parts[n:])] for n in range(1, len(parts) - 1)}
+        names["/".join(parts[:-1])] = words
         for start, commands in steps:
-            inside = not folder or any(named(d, start + "\n" + commands) for d in (folder, folder + "/"))
-            for line in filter(RUNS_TESTS.search, commands.split("\n")):
-                if named(rel, line) or inside and any(named(w, line) for w in words):
+            lines = [line for line in commands.split("\n") if RUNS_TESTS.search(line)]
+            where = start + "\n" + commands
+            for folder, known_as in names.items() if lines else ():
+                inside = not folder or named(folder, where) or named(folder + "/", where)
+                if any(named(w, line) for line in lines for w in (rel, *(known_as if inside else ()))):
                     return True
         return False
 

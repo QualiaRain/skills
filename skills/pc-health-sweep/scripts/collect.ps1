@@ -45,13 +45,13 @@ function Read-RedactionConfig([string]$Path) {
     return $cfg
 }
 # Called once the rules exist, so the config path (it sits in the profile) is printed redacted. The
-# counts show a folder that did not arrive, and NOT FOUND one that did, but with a name that hides nothing.
+# counts show a folder that did not arrive, and NOT FOUND one whose name may hide nothing.
 function Write-RedactionBanner([string]$Path, $Config, [string[]]$RedactDirs, [hashtable]$Rules) {
     $shown = Redact $Path $Rules
     $extra = ''
     if ($RedactDirs) { $extra += " + $(@($RedactDirs).Count) folder(s) from -RedactDirs" }
     if ($Config) { $extra += " + $(@($Config.fenced_dirs | Where-Object { $_ }).Count) folder(s) and $(@($Config.fenced_drives | Where-Object { $_ }).Count) drive(s) from $shown" }
-    if ($Rules.NotFound) { $extra += ". NOT FOUND: $($Rules.NotFound) of these folders. If its drive is connected, its name on disk is another one, and that is not hidden: copy it from Explorer." }
+    if ($Rules.NotFound) { $extra += ". NOT FOUND: $($Rules.NotFound) of these folders. Compare the name with Explorer: one that is written differently hides nothing. Ignore this if the folder is gone, its drive is not connected or this account may not open it." }
     if ($extra) { Write-Host "Redaction: built-in (profile path, user, host, domain)$extra" }
     else { Write-Host "Redaction: built-in only (profile path, user, host, domain). Add private folders with -RedactDirs or a config file at $shown." }
 }
@@ -144,9 +144,14 @@ function New-RedactionRules {
     $tail = '(?:->|[^\t\r\n "<>|])*(?: (?:->|[^\t\r\n "<>|])+)*'
     # A URL can have %5C or %2F for a slash, and a name can start right behind such a character.
     $slash = '(?:[\\/]|%5C|%2F)'
-    # What makes a name part of a longer word. Not the letters of Japanese and Chinese, which have no spaces.
-    $wordLetter = '[A-Za-z0-9\u00c0-\u024f\u1e00-\u1eff]'
+    # What makes a name part of a longer word. Not the letters of Japanese and Chinese, which have no spaces. Nor what is
+    # left of a quote, a dash or a no-break space whose UTF-8 was read in another code page: Windows shows the curly
+    # apostrophe in the name of an iPhone's hotspot as three characters, and the first is an accented a.
+    $remains = '[\u00e2\u0101]\u20ac|[\u00d4\u0393]\u00c7'
+    $wordLetter = "(?:(?<!$remains|\u252c)(?!$remains|[\u00c2\u0100][\u00a0-\u00bf])[A-Za-z0-9\u00c0-\u024f\u1e00-\u1eff])"
     $start = "(?:(?<!$wordLetter)|(?<=%[0-9a-f]{2}))"
+    # What can come after a path: also typographic quotes, and the punctuation of Chinese and Japanese, which takes no space.
+    $pathEnd = '[\s"''<>|:;,)\]}?*\u00ab\u00bb\u2018-\u201f\u2026\u2039\u203a\u3001\u3002\u3008-\u3011\uff01\uff08\uff09\uff0c\uff1a\uff1b\uff1f]'
     $patterns = New-Object System.Collections.Generic.List[string]
     # Bare folder names are DERIVED from the same config, never hard-coded here: a second copy of the
     # fenced list living in a script is exactly the drift this redaction exists to prevent.
@@ -164,7 +169,7 @@ function New-RedactionRules {
         if ($d -eq "$UserProfile".Replace('\', '/')) { $leaf = '(?:' + $leaf + '|%USERNAME%|\$\{?env:USERNAME\}?)' }  # the whole profile
         # Nor is the 2025 of 12/31/2025 such a folder. Numbers that go on as a path are no date: Backup 2024/2025/x.
         $notInDate = if ($d -match '/\d{1,4}$') { '(?<!(?<![\w\\/])(?:\d+/){1,2}(?=\d+(?:/\d+)?(?![-\w\\/]|\.\w)))' }
-        $leafNames.Add('(?i)(?<=' + $slash + '|->)' + $notInDate + $leaf + '(?:' + $slash + $tail + '|(?=\.?(?:[\s"''<>|:;,)\]}]|$)))')
+        $leafNames.Add('(?i)(?<=' + $slash + '|->)' + $notInDate + $leaf + '(?:' + $slash + $tail + '|(?=\.{0,3}(?:' + $pathEnd + '|$)))')
     }
     # Built-in layer: applied after the fenced paths (which may sit under the profile), longest value first.
     $profilePattern = if ($UserProfile) { '(?i)' + (@(Get-PathPart $UserProfile) -join ($slash + '+')) + "(?!$wordLetter)" }
@@ -189,9 +194,9 @@ function New-RedactionRules {
         $excludedLetters += $letter
         # X:\, also behind a switch as in -oX:\, X%3A/ in a URL, X$\ in \\host\X$\, and /x/, /mnt/x/ or /cygdrive/x/ in
         # Git Bash, WSL and Cygwin.
-        $drivePattern = '(?i)(?:' + $start + 'X(?:[:$]|%3A)|(?<![A-Za-z0-9])/X(?=/)|(?<=[\s"''][-/][A-Za-z])X:|/(?:mnt|cygdrive)/X(?=/))'
+        $drivePattern = '(?i)(?:' + $start + 'X(?:[:$]|%3A)|(?<!' + $wordLetter + ')/X(?=/)|(?<=[\s"''][-/][A-Za-z])X:|/(?:mnt|cygdrive)/X(?=/))'
         $patterns.Add($drivePattern.Replace('X', (Get-NamePattern $letter)) + $slash + $tail)
-        $patterns.Add('(?i)(?<![A-Za-z0-9])' + (Get-NamePattern $letter) + ':(?![A-Za-z0-9])')
+        $patterns.Add("(?i)(?<!$wordLetter)" + (Get-NamePattern $letter) + ':(?![A-Za-z0-9])')
         foreach ($p in Get-VariablePattern $drv) { $patterns.Add('(?i)' + $p + $tail) }
     }
     return @{ Patterns = $patterns; UserProfile = $profilePattern; LeafNames = $leafNames; Builtin = $builtin; ExcludedLetters = $excludedLetters; NotFound = $notFound }
@@ -209,7 +214,7 @@ function Redact([string]$text, [hashtable]$Rules = $redaction) {
 # Of the programs nvidia-smi lists, only the file name may stay, because the folder may not be recognised. The table
 # cuts a long path from the left: ...vate\Acme plan\render.exe. And an accented letter may arrive as another one:
 # NVIDIA documents these names as ANSI text, while PowerShell reads the code page of the console.
-function Hide-CutPath([string]$Line) { $Line -creplace '(?:\.\.\.|[A-Za-z]:\\).*\\', '...\' }
+function Hide-CutPath([string]$Line) { $Line -creplace '(?:\.\.\.|[A-Za-z]:\\|\\\\).*\\', '...\' }
 function Trunc([string]$s, [int]$n) {
     if (-not $s) { return '' }
     $s = Redact $s   # before the cut, or a name cut in half no longer matches; before line ends are collapsed
@@ -220,7 +225,8 @@ function Trunc([string]$s, [int]$n) {
 # -match does not take I for i on a Turkish system.
 function Test-Match([string]$Text, [string]$Pattern) { [regex]::IsMatch($Text, $Pattern, 'IgnoreCase, CultureInvariant') }
 # The culture of this system, but with one way to write dates and numbers: 01/02/2027 is two days, and Thai and Saudi
-# systems count years by other calendars. It keeps its name, by which Windows PowerShell finds the texts of events.
+# systems count years by other calendars. All else stays, because there are reports of Get-WinEvent returning events
+# without their text under a culture that is not the one of the system.
 function Get-PlainCulture {
     $invariant = [Globalization.CultureInfo]::InvariantCulture
     $culture = [Globalization.CultureInfo]::CurrentCulture.Clone()
@@ -393,9 +399,12 @@ Section '04_events_application_errors' {
         $s = $_.Group | Sort-Object TimeCreated -Descending | Select-Object -First 1
         "  {0,5}  {1}  | last {2:yyyy-MM-dd HH:mm} | {3}" -f $_.Count, $_.Name, $s.TimeCreated, (Trunc $s.Message 240)
     }
-    "Faulting apps (Application Error 1000 / Application Hang 1002, 30d):"
+    "Faulting apps (Application Error 1000, 1005 / Application Hang 1002, 30d):"
     Get-WinEvent -FilterHashtable @{LogName = 'Application'; ProviderName = 'Application Error', 'Application Hang'; StartTime = $since30 } -EA SilentlyContinue | ForEach-Object {
-        if ($_.Id -in 1000, 1002) { $_.Properties[0].Value } else { 'unknown' }  # the message is in the language of the system
+        # From the data, because the message is in the language of the system. 1005 names the file it could not read first.
+        $at = @{ 1000 = 0; 1002 = 0; 1005 = 1 }[[int]$_.Id]
+        $app = if ($null -ne $at) { $_.Properties[$at].Value }
+        if ($app) { $app } else { 'unknown' }
     } | Group-Object | Sort-Object Count -Descending | Select-Object -First 25 | ForEach-Object { "  {0,4}  {1}" -f $_.Count, $_.Name }
     "Most recent 50 (newest first):"
     $ev | Sort-Object TimeCreated -Descending | Select-Object -First 50 | ForEach-Object { "  {0:yyyy-MM-dd HH:mm:ss}  L{1} {2,-40} {3,6}  {4}" -f $_.TimeCreated, $_.Level, $_.ProviderName, $_.Id, (Trunc $_.Message 220) }

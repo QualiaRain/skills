@@ -92,9 +92,11 @@ the output folder as given):
 
   These get past it: a share, junction or symbolic link with another name - list it too; a relative path that
   starts with the folder (`Private\x.py`); and, for a fenced drive, a message that names only its volume
-  (`\Device\HarddiskVolume5\...`) or no drive - list the private folders on that drive as well. If the
-  `Redaction:` line on the console says `NOT FOUND`, a folder has another name on disk than the one given, or its
-  drive is not connected. A wrong name hides nothing, so settle that and sweep again before you share the output.
+  (`\Device\HarddiskVolume5\...`) or no drive - list the private folders on that drive as well.
+
+  If the `Redaction:` line on the console says `NOT FOUND`, compare that folder's name with Explorer. One that is
+  written differently hides nothing: correct it and sweep again before you share the output. Ignore it for a
+  folder that is gone, that this account may not open, or whose drive is not connected. Shares are not checked.
 - **Fail closed:** if the config file exists but is unreadable, malformed, has neither key, or has another
   key with "fenc" in its name (`fenced_dir`, `fence_drives`), or if a folder is no full path (`tax`, `D:tax`,
   `D:/tax/*`, `%X%` when that is not set), the script refuses to run rather than write unredacted output.

@@ -949,7 +949,10 @@ if os.path.isdir(wf_dir):
         text = read(f".github/workflows/{f}") or ""
         if yaml is None:  # only an estimate: a list item with a command in it, started in any folder the file names
             text = SHELL_COMMENT.sub("", text)
-            steps += [(text, " ".join(item.split())) for item in re.split(r"(?m)^\s*- ", text) if "run:" in item]
+            for item in re.split(r"(?m)^\s*- ", text):
+                if "run:" in item:  # its title runs nothing, and after > its lines are one
+                    item = re.sub(r"(?m)^\s*name:.*", "", item)
+                    steps.append((text, " ".join(item.split()) if re.search(r"run: *>", item) else re.sub(r"[\\`]\n", " ", item)))
             continue
         try:
             workflow = yaml.safe_load(text)
@@ -963,7 +966,8 @@ if os.path.isdir(wf_dir):
                           or at(workflow, "defaults", "run", "working-directory"))
                 commands = SHELL_COMMENT.sub("", str(at(step, "run") or ""))
                 # A folder can come from the matrix. A \ or ` at a line's end joins two lines.
-                steps.append((f"{folder or ''} {at(job, 'strategy', 'matrix') or ''}", re.sub(r"[\\`]\n", " ", commands)))
+                matrix = at(job, "strategy", "matrix") if "matrix" in f"{folder} {commands}" else ""
+                steps.append((f"{folder or ''} {matrix or ''}", re.sub(r"[\\`]\n", " ", commands)))
     all_commands = "\n".join(commands for _, commands in steps)
 
     def named(word, text=all_commands):

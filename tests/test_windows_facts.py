@@ -76,19 +76,21 @@ class GitBash(FactCase):
             test -e C:/Windows/win.ini && echo builtin
             ls C:/Windows/win.ini"""), ["True", "True", "False", "False", "True", "builtin", "C:/Windows/win.ini"])
 
-    def test_argument_that_starts_with_a_slash_is_taken_for_a_path(self):
+    def test_argument_with_a_slash_in_front_is_taken_for_a_path(self):
         self.write("argv.py", "import json, sys\nprint(json.dumps(sys.argv[1:]))\n")
-        converted, doubled, asked, *reg = self.bash("""
-            "$PY" argv.py /PID /F /v /repos/o/r
+        converted, code, doubled, asked, *reg = self.bash("""
+            "$PY" argv.py /PID /F /v /repos/o/r --out=/c/x path=/docs
+            "$PY" argv.py 'p="/c/x"' 'open("/c/x")' '{"p":"/c/x"}'
             "$PY" argv.py //PID //F //v repos/o/r
-            MSYS_NO_PATHCONV=1 "$PY" argv.py /PID /F /v /repos/o/r
+            MSYS_NO_PATHCONV=1 "$PY" argv.py /PID /F /v /repos/o/r path=/docs
             key='HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion'
             reg query "$key" /v ProductName > /dev/null 2>&1; echo rc=$?
             reg query "$key" //v ProductName > /dev/null 2>&1; echo rc=$?""")
         git = os.path.dirname(os.path.dirname(os.path.dirname(BASH))).replace("\\", "/")
-        self.assertEqual(json.loads(converted), [git + "/PID", "F:/", "V:/", git + "/repos/o/r"])
+        self.assertEqual(json.loads(converted), [git + "/PID", "F:/", "V:/", git + "/repos/o/r", "--out=C:/x", "path=" + git + "/docs"])
+        self.assertEqual(json.loads(code), ['p="C:/x"', 'open("/c/x")', '{"p":"/c/x"}'])
         self.assertEqual(json.loads(doubled), ["/PID", "/F", "/v", "repos/o/r"])
-        self.assertEqual(json.loads(asked), ["/PID", "/F", "/v", "/repos/o/r"])
+        self.assertEqual(json.loads(asked), ["/PID", "/F", "/v", "/repos/o/r", "path=/docs"])
         self.assertEqual(reg, ["rc=1", "rc=0"])
 
     def test_grep_i_with_several_patterns(self):  # GNU grep 3.0 aborted here, with exit code 134

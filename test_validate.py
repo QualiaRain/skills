@@ -205,7 +205,10 @@ class ValidateTest(unittest.TestCase):
                      "on: push\njobs:\n  a:\n    steps:\n      - run: ruff check %s/test_watch_issue.py\n" % folder,
                      "on: push\njobs:\n  a:\n    steps:\n      - run: |\n          cd %s\n          # python3 -m unittest test_watch_issue\n" % folder,
                      # another job's folder
-                     "on: push\njobs:\n  a:\n    defaults:\n      run:\n        working-directory: %s\n    steps:\n      - run: ls\n" % folder):
+                     "on: push\njobs:\n  a:\n    defaults:\n      run:\n        working-directory: %s\n    steps:\n      - run: ls\n" % folder,
+                     # a matrix folder that another step uses
+                     "on: push\njobs:\n  a:\n    strategy:\n      matrix:\n        dir: [%s]\n    steps:\n      - run: shellcheck ${{ matrix.dir }}/*.sh\n"
+                     "      - run: python3 -m unittest test_watch_issue\n        working-directory: skills/gh-comment-watch/scripts\n" % folder):
             with self.subTest(text=text):
                 self.write(other, text.encode("utf-8"))
                 self.assertFails("skills/pc-health-sweep/scripts/test_watch_issue.py: not run by any workflow")
@@ -714,6 +717,13 @@ class InputFormsTest(unittest.TestCase):
                     with self.subTest(step=step, pyyaml=pyyaml, name=name):
                         self.write(".github/workflows/ci.yml", "on: push\njobs:\n  a:\n    steps:\n      - run: " + step % name)
                         self.assertIn(wanted, self.verdict(pyyaml=pyyaml))
+        # Two commands stay two: the one that names the file does not run it. Nor does the step's title.
+        for step in ("name: skip test_a for now\n        run: python3 -m unittest test_b\n        working-directory: skills/demo/scripts\n",
+                     "run: |\n          cd skills/demo/scripts\n          ls test_a.py\n          python3 -m unittest test_b\n"):
+            for pyyaml in (True, False):
+                with self.subTest(step=step, pyyaml=pyyaml):
+                    self.write(".github/workflows/ci.yml", "on: push\njobs:\n  a:\n    steps:\n      - " + step)
+                    self.assertIn("test_a.py: not run by any workflow", self.verdict(pyyaml=pyyaml))
 
     def test_messages_use_forward_slashes_on_windows(self):
         self.write("skills/demo/references/r.md", "[x](no.md)")

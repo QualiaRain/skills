@@ -1,8 +1,8 @@
 # Pester 5 tests for skills/pc-health-sweep/scripts/collect.ps1: the redaction layer, the config
 # fail-closed path, and Section's redact-before-write. The script is dot-sourced, which stops at its
-# guard with only the functions defined: no sweep runs, no CIM, event log or registry call is made.
-# Only the 'started with -File' block runs the script itself, with two sections that read a few folders
-# and registry keys. All names below are made up.
+# guard with only the functions defined. Two blocks run the script itself, which only reads: 'started with
+# -File' (two sections) and 'a full sweep of this machine' (all of them, about 45 seconds). All names below
+# are made up.
 
 BeforeAll {
     $script:collect = (Resolve-Path (Join-Path $PSScriptRoot '..\..\skills\pc-health-sweep\scripts\collect.ps1')).Path
@@ -193,6 +193,7 @@ Describe 'Redact: built-in layer (profile path, user, host, domain)' {
         $r = New-TestRules -UserName 'al' -ComputerName 'BOX1' -UserDomain 'BOX1'
         $out = Redact 'also all; al; C:\Users\al\Desktop' $r
         $out | Should -Be 'also all; al; %USERPROFILE%\Desktop'
+        Redact '\Device\HarddiskVolume3\Users\al\x.exe' $r | Should -Be '%USERPROFILE%\x.exe'
     }
 
     It 'returns null and empty input unchanged' {
@@ -225,11 +226,31 @@ Describe 'Redact: fenced folders (-RedactDirs and fenced_dirs)' {
         $fso = New-Object -ComObject Scripting.FileSystemObject
         $parent, $leaf = (Split-Path $dir | ForEach-Object { $fso.GetFolder($_).ShortPath }), $fso.GetFolder($dir).ShortName
         "$parent\$leaf" | Should -Match '~\d\\\S+~\d$' -Because 'the test needs a volume with 8.3 names'
-        $r = New-TestRules -RedactDirs $dir
-        foreach ($p in "$parent\$leaf", "$parent\old letters", (Join-Path (Split-Path $dir) $leaf), $dir) {
-            Redact "$p\bank statement.pdf" $r | Should -Be '[FENCED]' -Because $p
+        foreach ($fence in $dir, "$parent\$leaf") {
+            $r = New-TestRules -RedactDirs $fence
+            foreach ($p in "$parent\$leaf", "$parent\old letters", (Join-Path (Split-Path $dir) $leaf), $dir) {
+                Redact "$p\bank statement.pdf" $r | Should -Be '[FENCED]' -Because "$fence is fenced and $p is that folder"
+            }
+            Redact "$parent\other.pdf" $r | Should -Be "$parent\other.pdf"
         }
-        Redact "$parent\other.pdf" $r | Should -Be "$parent\other.pdf"
+    }
+
+    It 'finds a fenced folder that is written without its drive letter: <Line>' -ForEach @(
+        @{ Line = 'The name of the file is "\Clients\Acme\plan.docx".'; Want = 'The name of the file is "[FENCED]".' } # NTFS events
+        @{ Line = '[PROCESS] \Device\HarddiskVolume5\Clients\Acme\plan.exe'; Want = '[PROCESS] [FENCED]' }          # powercfg /requests
+        @{ Line = '\\?\Volume{1b2c-3d}\Clients\Acme\x.db'; Want = '\\?[FENCED]' }
+        @{ Line = 'wsl.exe -e "/mnt/d/Clients/Acme/run.sh"'; Want = 'wsl.exe -e "[FENCED]"' }
+        @{ Line = 'bash "/d/Clients/Acme/run.sh"'; Want = 'bash "[FENCED]"' }
+        @{ Line = '"\\nas\d$\Clients\Acme\x.pdf"'; Want = '"\\nas\[FENCED]"' }
+        # A folder of that name on another drive keeps the rest of its path.
+        @{ Line = 'C:\Clients\x.exe'; Want = 'C:\[FENCED-NAME]\x.exe' }
+    ) {
+        Redact $Line (New-TestRules -RedactDirs 'D:/Clients') | Should -Be $Want
+    }
+
+    It 'does not take \Device for a fenced D:\Dev' {
+        $line = '[PROCESS] \Device\HarddiskVolume3\Windows\x.exe'
+        Redact $line (New-TestRules -RedactDirs 'D:/Dev') | Should -Be $line
     }
 
     It 'does not reach into the next line, or touch an unfenced path with spaces' {
@@ -290,6 +311,15 @@ Describe 'New-RedactionRules: fenced_drives normalisation' {
         Redact 'volume X: is full' $r | Should -Be 'volume [FENCED] is full'
         # The normalisation exists so a bare X cannot redact every standalone letter X.
         Redact 'X marks the box' $r | Should -Be 'X marks the box'
+    }
+
+    It 'finds a path on a fenced drive in each way to write the drive: <Line>' -ForEach @(
+        @{ Line = 'file:_X:\Tax Returns\2025.pdf'; Want = 'file:_[FENCED]' } # Defender
+        @{ Line = '"/mnt/x/Tax Returns/run.sh" ok'; Want = '"[FENCED]" ok' }
+        @{ Line = '"\\nas\x$\Tax Returns\2025.pdf"'; Want = '"\\nas\[FENCED]"' }
+        @{ Line = 'index:/foo https://host/x/y'; Want = 'index:/foo https://host/x/y' }
+    ) {
+        Redact $Line (New-TestRules -Config ([pscustomobject]@{ fenced_drives = @('X:') })) | Should -Be $Want
     }
 
     It 'throws on an entry that is not a drive letter: <Entry>' -ForEach @(

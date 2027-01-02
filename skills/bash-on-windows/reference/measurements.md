@@ -107,5 +107,6 @@ reaches MSYS grep at all now depends on the command. The `-E` alternation is saf
   success.
 - **MSYS paths to native programs (2026-08-21).** A hook under test, given a `/c/Users/...`
   transcript path in its JSON input, correctly took its "file missing" branch and printed nothing,
-  which looked like a broken hook. Re-measured 2027-01-02: as a plain argument the same form arrives
-  as `C:/Users/...`; inside JSON or a `python -c` string it arrives unchanged.
+  which looked like a broken hook. Re-measured 2027-01-02: at the start of an argument, or right after
+  a `=` in one (`--out=/c/x`, `p="/c/x"`), the same form arrives as `C:/...`; inside JSON or
+  `open("/c/x")` it arrives unchanged.

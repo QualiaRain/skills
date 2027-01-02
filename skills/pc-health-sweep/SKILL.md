@@ -81,17 +81,18 @@ The collector redacts every section file before writing it (the last console lin
   {"fenced_dirs": ["C:/path/one", "D:/Private"], "fenced_drives": ["X:"]}
   ```
 
-  Matching paths become `[FENCED]`, also when the drive is written `/mnt/d`, `D$` or
-  `\Device\HarddiskVolume5`, is left out, or is behind a variable (`%OneDrive%\Tax`). In any other path
-  a fenced folder's bare name becomes `[FENCED-NAME]` and the rest stays, so list a share or a copy of
-  the folder too. A fenced drive is also excluded from volume queries, but a message that names only the
-  volume, or no drive, gets past it: list the private folders on that drive as well. Names contain
-  spaces, so an unquoted fenced path takes the text after it too, up to a double space. Write folders
-  with `/`, and drives as `"X:"`; a bare `"X"` is treated the same.
+  Matching paths become `[FENCED]`. Any other path is cut at a folder with the name of a fenced one:
+  `/mnt/d/Private/x.pdf` becomes `/mnt/d/[FENCED-NAME]`, and so do `%OneDrive%\Private\x.pdf` and a backup
+  in `E:\Old\Private`. A share or link with another name has to be listed too. A fenced drive is also
+  excluded from volume queries, but a message that names only its volume (`\Device\HarddiskVolume5\...`)
+  or no drive gets past it: list the private folders on that drive as well. Names contain spaces, so an
+  unquoted fenced path takes the text after it too, up to a double space. Write folders with `/`, and
+  drives as `"X:"`; a bare `"X"` is treated the same.
 - **Fail closed:** if the config file exists but is unreadable, malformed, has neither key, or has another
-  key with "fenc" in its name (`fenced_dir`, `fence_drives`), the script refuses to run rather than write
-  unredacted output. If the file is absent, it runs with the baseline only and says so - tell the owner,
-  and ask whether any folder should be added before you share the output.
+  key with "fenc" in its name (`fenced_dir`, `fence_drives`), or if a folder is no full path (`D:tax`,
+  `D:/tax/*`), the script refuses to run rather than write unredacted output. If the file is absent, it
+  runs with the baseline only and says so - tell the owner, and ask whether any folder should be added
+  before you share the output.
 
 ## Scope rules, non-negotiable
 

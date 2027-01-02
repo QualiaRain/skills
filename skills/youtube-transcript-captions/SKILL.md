@@ -14,7 +14,7 @@ Captions beat local transcription for YouTube sources: a ~75 KB download vs. a m
 1. If you only have a title/description, find the video ID and VERIFY it's the right one (channel + duration), don't trust the first hit:
 
 ```
-yt-dlp "ytsearch5:SEARCH TERMS" --print "%(id)s | %(title)s | %(channel)s | %(duration)s | %(view_count)s" --no-download
+yt-dlp --encoding utf-8 "ytsearch5:SEARCH TERMS" --print "%(id)s | %(title)s | %(channel)s | %(duration)s | %(view_count)s" --no-download
 ```
 
 2. Download captions only (into the session scratchpad; `OUTNAME` is any base name you pick):
@@ -37,7 +37,7 @@ python3 "/path/to/youtube-transcript-captions/scripts/vtt_to_text.py" "OUTNAME.e
 
    It writes `OUTNAME.en.txt` beside the `.vtt`, without the markup and the line repeats of rolling auto-captions, and prints the word count, the minutes, the overall rate and, for auto-captions, a second rate from the word-level timestamps.
 
-4. Sanity-check the overall rate. **Do NOT treat a high rate as a bug.** Real ranges: 120–170 wpm unedited speech, 200–270 wpm for jump-cut tutorial/YouTube content (every pause removed in the edit). Under ~110 → captions are partial, or the video has long stretches without speech. The minutes run to the last caption, so if they stop well short of the video's length, the captions are partial whatever the rate.
+4. Sanity-check the overall rate. **Do NOT treat a high rate as a bug.** Real ranges: 120–170 wpm unedited speech, 200–270 wpm for jump-cut tutorial/YouTube content (every pause removed in the edit). Under ~110 → captions are partial, or the video has long stretches without speech. The minutes run to the last caption, so if they stop well short of the video's length, the captions are partial whatever the rate. Japanese, Chinese, Thai and other text without spaces between words gets a character count and no rate: judge it by the minutes, and look for repeated lines.
 
    The word-level rate counts each spoken word once, so duplicated text cannot inflate it. Overall rate up to about 1.3x the word-level rate = the speech is genuinely fast and the text is clean; near 2x = the text is duplicated. Manual captions carry no word-level timestamps: over ~280 wpm there, compare with the auto-caption file (`OUTNAME.en-orig.vtt`).
 

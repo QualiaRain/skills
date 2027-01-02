@@ -9,6 +9,8 @@ import sys
 
 STAMP = r"(?:(\d+):)?(\d\d):(\d\d\.\d\d\d)"
 TIMING = re.compile(STAMP + r"\s+-->\s+" + STAMP)
+# Written without spaces between words: Thai, Lao, Tibetan, Burmese, Khmer, Japanese, Chinese.
+UNSPACED = re.compile("[\u0e00-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\U00020000-\U0003ffff]")
 
 
 def seconds(h, m, s):
@@ -51,6 +53,9 @@ def main():
         sys.exit("no cues with text in this file")
     with open(sys.argv[1][:-4] + ".txt", "w", encoding="utf-8") as f:
         f.write(text)
+    if len(UNSPACED.findall(text)) > len(text) / 2:
+        print("%d characters, %.1f min (no spaces between words, so no rate in words)" % (len(text), end / 60))
+        return
     words = len(text.split())
     print("%d words, %.1f min, %.0f wpm overall" % (words, end / 60, words * 60 / end))
     gaps = [b - a for a, b in zip(starts, starts[1:]) if b - a <= 2.0]  # over 2 s is a cut, not a pause

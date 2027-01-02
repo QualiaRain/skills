@@ -221,6 +221,27 @@ Describe 'tools/build-pack.ps1' {
         $global:UvCalls | Should -Be 0
     }
 
+    It 'also copies and scans a hidden file, and one with [ ] in its name' {
+        $f = New-PackFixture 'odd-files' ''
+        $personal = 'copied from C:\Users\alice\games'
+        Set-Content -LiteralPath (Join-Path $f.Src 'games [old].md') $personal
+        Set-Content -LiteralPath (Join-Path $f.Src 'notes.md') $personal
+        (Get-Item (Join-Path $f.Src 'notes.md')).Attributes = 'Hidden'
+        $out = & $f.Script -Source $f.Src | Out-String
+        $LASTEXITCODE | Should -Be 1
+        $out | Should -Match ([regex]::Escape('games [old].md:1'))
+        $out | Should -Match ([regex]::Escape('notes.md:1'))
+    }
+
+    It 'does not scan the .git file of a linked worktree, which is hidden and holds a path of this machine' {
+        $f = New-PackFixture 'worktree' ''
+        Set-Content (Join-Path $f.Repo '.git') 'gitdir: C:/Users/alice/clone/.git/worktrees/pack'
+        (Get-Item (Join-Path $f.Repo '.git') -Force).Attributes = 'Hidden'
+        $out = & $f.Script -Source $f.Src | Out-String
+        $LASTEXITCODE | Should -Be 0
+        $out | Should -Match 'SCRUB GATE PASS'
+    }
+
     It 'scans a repo that itself sits below a folder named tools' {
         $f = New-PackFixture 'tools\dirty' '# see C:\Users\someone\notes.txt'
         $out = & $f.Script -Source $f.Src | Out-String

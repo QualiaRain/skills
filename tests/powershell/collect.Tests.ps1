@@ -41,8 +41,15 @@ Describe 'Expand-ListArg (pwsh -File passes a,b as one string)' {
         Expand-ListArg '~/Private,\\srv\share' -Paths | Should -Be @('~/Private', '\\srv\share')
     }
 
+    It 'splits in front of a variable too: <Second>' -ForEach @(
+        @{ Second = '%OneDrive%/Taxes' }, @{ Second = '$env:OneDrive/Taxes' }  # the last one is refused later, which needs the split
+    ) {
+        Expand-ListArg "D:/Private,$Second" -Paths | Should -Be @('D:/Private', $Second)
+        Expand-ListArg "'D:/Private', '$Second'" -Paths | Should -Be @('D:/Private', $Second)
+    }
+
     It 'keeps a folder whose name contains a comma as one folder' {
-        Expand-ListArg 'D:/Clients/Smith, Jones and Co' -Paths | Should -Be 'D:/Clients/Smith, Jones and Co'
+        foreach ($name in 'D:/Clients/Smith, Jones and Co', 'D:/Clients/Smith, 50% Co') { Expand-ListArg $name -Paths | Should -Be $name }
     }
 }
 
@@ -98,8 +105,8 @@ Describe 'collect.ps1: a full sweep of this machine' {
         $index = @(Get-Content -LiteralPath (Join-Path $dir '_index.txt'))
         Write-Host ($index -join "`n")  # what each section costs, for the CI log
         $index.Count | Should -Be $sectionNames.Count
-        # The section files too, for the reason.
-        Select-String -Path (Join-Path $dir '*.txt') -Pattern 'SECTION ERROR' | ForEach-Object { $_.Line } | Should -BeNullOrEmpty
+        # No section stopped, and no command in one failed outright.
+        Select-String -Path (Join-Path $dir '*.txt') -Pattern '^ERROR: |SECTION ERROR' | ForEach-Object { $_.Line } | Should -BeNullOrEmpty
         $private = @($env:USERNAME, $env:COMPUTERNAME, 'C:\Program Files' | ForEach-Object { [regex]::Escape($_) }) + 'C:\\PROGRA~1', 'C:\\Users\\[^\\\r\n]*~\d'
         foreach ($f in Get-ChildItem -LiteralPath $dir) {
             $t = Get-Content -LiteralPath $f.FullName -Raw
@@ -148,6 +155,41 @@ Describe 'collect.ps1 section bodies (parsed, not run)' {
         $smi = @($commands | Where-Object { $_.GetCommandName() -eq 'nvidia-smi' })
         $smi.Count | Should -BeGreaterThan 0
         @($smi | ForEach-Object { $_.CommandElements } | Where-Object { $_ -is [System.Management.Automation.Language.ArrayLiteralAst] -and $_.Extent.Text -match ',\s' }) | Should -BeNullOrEmpty
+    }
+
+    It 'passes the process table of plain nvidia-smi through Hide-CutPath' {
+        $plain = @($commands | Where-Object { $_.GetCommandName() -eq 'nvidia-smi' -and $_.CommandElements.Count -eq 1 })
+        $plain.Count | Should -Be 1
+        $plain[0].Parent.Extent.Text | Should -Match 'Hide-CutPath'
+    }
+
+    It 'leaves the rows of a fenced folder or drive out of <Command>, because their other columns can name it' -ForEach @(
+        @{ Command = 'Get-SmbShare'; Kept = 'Music', 'IPC$'; Gone = 'Taxes|returns|X\$'; Rows = @(
+                @{ Name = 'Taxes'; Path = 'D:\Taxes'; Description = 'returns' }, @{ Name = 'X$'; Path = 'X:\'; Description = 'Default share' }
+                @{ Name = 'Music'; Path = 'D:\Music'; Description = '' }, @{ Name = 'IPC$'; Path = ''; Description = 'Remote IPC' }) }
+        @{ Command = 'Get-SmbMapping'; Kept = 'M:', '\\nas\music'; Gone = 'X:|divorce'; Rows = @(
+                @{ LocalPath = 'X:'; RemotePath = '\\nas\divorce'; Status = 'OK' }, @{ LocalPath = 'M:'; RemotePath = '\\nas\music'; Status = 'OK' }) }
+    ) {
+        function Get-SmbShare { [CmdletBinding()] param() $Rows | ForEach-Object { [pscustomobject]$_ } }
+        function Get-SmbMapping { [CmdletBinding()] param() $Rows | ForEach-Object { [pscustomobject]$_ } }
+        # The script's own line, run with those.
+        $line = @($commands | Where-Object { $_.GetCommandName() -eq $Command })
+        $line.Count | Should -Be 1
+        $redaction = New-TestRules -RedactDirs 'D:/Taxes' -Config ([pscustomobject]@{ fenced_drives = @('X:') })
+        $out = & ([scriptblock]::Create($line[0].Parent.Extent.Text)) | Out-String -Width 500
+        foreach ($k in $Kept) { $out | Should -Match ([regex]::Escape($k)) }
+        $out | Should -Not -Match $Gone
+    }
+}
+
+Describe 'Hide-CutPath' {
+    It 'keeps the file name of a path that nvidia-smi cut from the left, where no folder can be recognised any more' {
+        Hide-CutPath '|    0   N/A  N/A           14284    C+G   ...vate\Acme plan\render.exe          N/A      |' |
+            Should -Be '|    0   N/A  N/A           14284    C+G   ...\render.exe          N/A      |'
+    }
+
+    It 'leaves other lines alone' {
+        foreach ($l in '|   0  NVIDIA GeForce RTX 4090 ...  WDDM  |', '|  C+G   C:\Windows\explorer.exe   N/A |', '') { Hide-CutPath $l | Should -Be $l }
     }
 }
 
@@ -249,9 +291,33 @@ Describe 'Redact: fenced folders (-RedactDirs and fenced_dirs)' {
         @{ Line = '"%HOMEDRIVE%%HOMEPATH%\Clients\Acme\sync.vbs"'; Want = '"%HOMEDRIVE%%HOMEPATH%\[FENCED-NAME]"' }
         @{ Line = '& "C:\Users\$env:USERNAME\Clients\Acme\sync.ps1"'; Want = '& "C:\Users\$env:USERNAME\[FENCED-NAME]"' }
         @{ Line = 'E:\Backup\Clients\Acme plan.pdf   12 KB'; Want = 'E:\Backup\[FENCED-NAME]   12 KB' }
-        @{ Line = 'C:\ClientsApp\x.exe "C:\My Clients\y.exe"'; Want = 'C:\ClientsApp\x.exe "C:\My Clients\y.exe"' }
+        @{ Line = 'docker run -v /mnt/d/Clients:/data img'; Want = 'docker run -v /mnt/d/[FENCED-NAME]:/data img' }
+        @{ Line = 'E:\old\Clients;C:\lib (E:\old\Clients), E:\old\Clients.'; Want = 'E:\old\[FENCED-NAME];C:\lib (E:\old\[FENCED-NAME]), E:\old\[FENCED-NAME].' }
+        @{ Line = 'file:_E:\Backup\Clients.zip->Clients/2025/x.exe'; Want = 'file:_E:\Backup\Clients.zip->[FENCED-NAME]' }   # Defender, a file in an archive
+        @{ Line = 'C:\ClientsApp\x.exe "C:\My Clients\y.exe" E:\Clients.bak\z'; Want = 'C:\ClientsApp\x.exe "C:\My Clients\y.exe" E:\Clients.bak\z' }
     ) {
         Redact $Line (New-TestRules -RedactDirs 'D:/Clients') | Should -Be $Want
+    }
+
+    It 'also takes a folder next to it whose name only starts the same, in case the name was listed one letter short' {
+        Redact 'D:\Clients\x.pdf' (New-TestRules -RedactDirs 'D:/Client') | Should -Be '[FENCED]'
+    }
+
+    It 'finds a name with a space or an apostrophe in the forms a command line gives them: <Line>' -ForEach @(
+        @{ Line = 'chrome.exe --app=file:///D:/Tax%20Returns/index.html'; Want = 'chrome.exe --app=file:///[FENCED]' }
+        @{ Line = 'bash -c "/mnt/d/Tax\ Returns/run.sh"'; Want = 'bash -c "/mnt/d/[FENCED-NAME]"' }
+        @{ Line = 'powershell -c "& ''D:\O''''Neil\sync.ps1''"'; Want = 'powershell -c "& ''[FENCED]"' }
+        @{ Line = '"/mnt/d/Tax  Returns/run.sh" D:\ONeil\x'; Want = '"/mnt/d/Tax  Returns/run.sh" D:\ONeil\x' }
+    ) {
+        Redact $Line (New-TestRules -RedactDirs 'D:/Tax Returns', "D:/O'Neil") | Should -Be $Want
+    }
+
+    It 'leaves dates alone when a fenced folder is called like a year or a month: <Line>' -ForEach @(
+        @{ Line = 'LastBoot: 12/31/2025 10:00:00, 01/12/2026 10:00:00'; Want = 'LastBoot: 12/31/2025 10:00:00, 01/12/2026 10:00:00' }
+        @{ Line = '"\Device\HarddiskVolume5\2025\x.pdf"'; Want = '"\Device\HarddiskVolume5\[FENCED-NAME]"' }
+        @{ Line = '"E:\v1\2025\x.pdf" "/mnt/d/2024/2025/x.pdf"'; Want = '"E:\v1\[FENCED-NAME]" "/mnt/d/2024/[FENCED-NAME]"' }
+    ) {
+        Redact $Line (New-TestRules -RedactDirs 'D:/Taxes/2025', 'D:/Taxes/2025/12') | Should -Be $Want
     }
 
     It 'does so for a short name too' {
@@ -262,6 +328,12 @@ Describe 'Redact: fenced folders (-RedactDirs and fenced_dirs)' {
 
     It 'keeps the paths in the profile when a fenced folder has the name of the user' {
         Redact 'C:\Users\jdoe\AppData\x.log E:\old\jdoe\x.log' (New-TestRules -RedactDirs 'D:/jdoe') | Should -Be '%USERPROFILE%\AppData\x.log E:\old\[FENCED-NAME]'
+    }
+
+    It 'finds the whole profile, when that is fenced, by the variable with the user name' {
+        $line = '"C:\Users\%USERNAME%\Tax 2025\a.vbs" "C:\Users\${env:USERNAME}\b.vbs"'
+        Redact $line (New-TestRules -RedactDirs 'C:/Users/jdoe') | Should -Be '"C:\Users\[FENCED-NAME]" "C:\Users\[FENCED-NAME]"'
+        Redact $line (New-TestRules -RedactDirs 'D:/jdoe') | Should -Be $line
     }
 
     It 'finds a variable that stands for a fenced folder, or for a place in it, as tasks and startup entries keep it' {
@@ -282,7 +354,7 @@ Describe 'Redact: fenced folders (-RedactDirs and fenced_dirs)' {
     }
 
     It 'treats the drive root <Root> as a fenced drive, and does not shred words that end in its letter' -ForEach @(
-        @{ Root = 'D:/' }, @{ Root = 'D:' }, @{ Root = 'd:\' }
+        @{ Root = 'D:/' }, @{ Root = 'D:' }, @{ Root = 'd:\' }, @{ Root = 'D' }
     ) {
         $r = New-TestRules -RedactDirs $Root
         Redact 'ProcessId: 4120 Enabled: True D:\Media\film.mkv' $r | Should -Be 'ProcessId: 4120 Enabled: True [FENCED]'
@@ -291,7 +363,9 @@ Describe 'Redact: fenced folders (-RedactDirs and fenced_dirs)' {
 
     It 'refuses a folder that can never match: <Json>' -ForEach @(
         @{ Json = '{"fenced_dirs": ["D:\taxes\returns"]}' }, @{ Json = '{"fenced_dirs": ["D:\backup\finance"]}' }, @{ Json = '{"fenced_dirs": [{"path": "D:/taxes"}]}' },
-        @{ Json = '{"fenced_dirs": ["D:/taxes/*"]}' }, @{ Json = '{"fenced_dirs": ["D:taxes"]}' }, @{ Json = '{"fenced_dirs": ["~taxes"]}' }
+        @{ Json = '{"fenced_dirs": ["D:/taxes/*"]}' }, @{ Json = '{"fenced_dirs": ["D:taxes"]}' }, @{ Json = '{"fenced_dirs": ["~taxes"]}' },
+        @{ Json = '{"fenced_dirs": ["taxes"]}' }, @{ Json = '{"fenced_dirs": ["%NOT_SET_HERE%"]}' }, @{ Json = '{"fenced_dirs": ["$env:OneDrive"]}' },
+        @{ Json = '{"fenced_dirs": [":OneDrive"]}' }, @{ Json = '{"fenced_dirs": ["/"]}' }  # what bash makes of "$env:OneDrive"; no folder at all
     ) {
         { New-TestRules -Config ($Json | ConvertFrom-Json) } | Should -Throw '*refusing to run*'
     }
@@ -305,6 +379,14 @@ Describe 'Redact: fenced folders (-RedactDirs and fenced_dirs)' {
     It 'accepts backslashes on the command line and spaces in a folder name' {
         Redact 'open D:\taxes\returns\2025.pdf' (New-TestRules -RedactDirs 'D:\taxes\returns') | Should -Be 'open [FENCED]'
         Redact 'open D:\My Clients\Acme\x.pdf' (New-TestRules -RedactDirs 'D:/My Clients/Acme') | Should -Be 'open [FENCED]'
+        Redact 'open \\srv\share\Tax\x.pdf' (New-TestRules -RedactDirs '\\srv\share\Tax') | Should -Be 'open \\[FENCED]'
+        Redact 'open /mnt/d/Tax/x.pdf' (New-TestRules -RedactDirs '/mnt/d/Tax') | Should -Be 'open /[FENCED]'
+    }
+
+    It 'takes <Fence> for the folder Windows makes of it' -ForEach @(
+        @{ Fence = 'D:/Clients/Acme Inc.' }, @{ Fence = 'D:/Work/../Clients//Acme Inc/' }
+    ) {
+        Redact 'open D:\Clients\Acme Inc\x.pdf' (New-TestRules -RedactDirs $Fence) | Should -Be 'open [FENCED]'
     }
 
     It 'replaces the fenced leaf name in path context only' {
@@ -349,7 +431,8 @@ Describe 'New-RedactionRules: fenced_drives normalisation' {
         @{ Line = '--folder-uri "vscode-remote://wsl+ubuntu/mnt/x/Tax Returns"'; Want = '--folder-uri "vscode-remote://wsl+ubuntu[FENCED]"' }
         @{ Line = 'bash "/x/Tax Returns/run.sh"'; Want = 'bash "[FENCED]"' }
         @{ Line = '"\\nas\x$\Tax Returns\2025.pdf"'; Want = '"\\nas\[FENCED]"' }
-        @{ Line = 'index:/foo https://host/x/y'; Want = 'index:/foo https://host/x/y' }
+        @{ Line = '7z.exe x E:\a.zip "-oX:\Tax Returns\out"'; Want = '7z.exe x E:\a.zip "-o[FENCED]"' }
+        @{ Line = 'index:/foo https://host/x/y bash /d/x/foo'; Want = 'index:/foo https://host/x/y bash /d/x/foo' }
     ) {
         Redact $Line (New-TestRules -Config ([pscustomobject]@{ fenced_drives = @('X:') })) | Should -Be $Want
     }

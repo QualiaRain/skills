@@ -1,20 +1,19 @@
 ---
 name: headless-instruction-selftest
-description: "Test whether an instruction or a doc actually reaches a FRESH session. RULE side - after editing a CLAUDE.md rule, skill body or setting meant to change future behaviour, spawn headless claude -p probes that read current disk state and grade the output: does this fire, loop until it triggers. DOC side - after editing a CLAUDE.md, README or scaffold, fan Haiku subagents at it from a sloppy prompt with no pointers, before calling docs done. Not for testing a SKILL.md body or whether a skill description triggers (skill-execution-hardening)."
+description: "Test whether an instruction or a doc actually reaches a FRESH session. RULE side - after editing a CLAUDE.md rule or setting meant to change future behaviour, spawn headless claude -p probes that read current disk state and grade the output: does this fire, loop until it triggers. DOC side - after editing a CLAUDE.md, README or scaffold, fan Haiku subagents at it from a sloppy prompt with no pointers, before calling docs done. Not for testing a SKILL.md body or whether a skill description triggers (skill-execution-hardening), or for enforcing a rule with a hook (hook-engineering)."
 ---
 
 # Headless instruction self-test
 
-> **PRECONDITION — check this first, it costs one command.** Every probe is a
-> `claude -p` run, and the CLI keeps its own OAuth session, separate from the
+> **PRECONDITION — the first probe batch checks it, no separate run.** Every probe
+> is a `claude -p` run, and the CLI keeps its own OAuth session, separate from the
 > Desktop app. An expired session makes every probe return `Failed to
 > authenticate: OAuth session expired and could not be refreshed` with zero usage,
-> which looks like a probe result. Run `claude -p "Reply with exactly: ok"
-> --output-format json` and confirm `"is_error": false` and `ok` before trusting
-> any probe. Recovery is `/login` in an interactive `claude` session — the owner's
-> step; copying the credentials into a scratch `CLAUDE_CONFIG_DIR` does not help
-> (the copied refresh token is what expired). Headless unavailable → use an
-> `Explore` probe (next section).
+> which looks like a probe result but carries `"is_error": true`; the grading line
+> below prints it as `PROBE-ERROR`. Recovery is `/login` in an interactive
+> `claude` session — the owner's step; copying the credentials into a scratch
+> `CLAUDE_CONFIG_DIR` does not help (the copied refresh token is what expired).
+> Headless unavailable → use an `Explore` probe (next section).
 
 Verify a global behavioral instruction **fires** in a fresh session — then loop
 on its wording until it fires reliably. Headless mode (`claude -p`) spawns a
@@ -45,18 +44,23 @@ Long form: [`references/probe-and-audit-details.md`](references/probe-and-audit-
 ## The harness
 
 ```bash
+mkdir -p results
 claude -p "<BLIND PROBE PROMPT>" \
   --model haiku \
   --max-budget-usd 0.25 \
-  --output-format text \
+  --output-format json \
   --disallowed-tools "Bash" "Edit" "Write" "Read" "Glob" "Grep" "Agent" "WebFetch" "WebSearch" \
-  > results/<probe>.txt 2>&1
+  > results/<probe>.json 2> results/<probe>.err
+
+# grade (after it finishes)
+jq -r 'if .is_error or .result == null then "PROBE-ERROR: \(.result // .subtype)" else .result end' results/<probe>.json | head
 ```
 
 **NEVER add `--bare` to a probe** — it skips CLAUDE.md, skills, hooks and memory,
 so the probe silently tests nothing. Leave headroom on `--max-budget-usd` (it can
-be overshot). Run probes in the **background** and fan several out at once; grade
-by reading the output head. Flag values and aliases: [`references/probe-and-audit-details.md`](references/probe-and-audit-details.md#harness-flags-and-probe-mechanics).
+be overshot). Run probes in the **background** and fan several out at once. A
+`PROBE-ERROR` (sign-in, rate limit, budget) or an empty or unparseable file is a
+run to repeat once its cause is fixed, **never a miss**. Flag values and aliases: [`references/probe-and-audit-details.md`](references/probe-and-audit-details.md#harness-flags-and-probe-mechanics).
 
 ### Probe design — keep it BLIND
 
@@ -69,10 +73,10 @@ be SUPPRESSED, and the weakest model you care about (Haiku is the harsh bar).
 
 ## Gotchas (full detail: [`references/probe-and-audit-details.md`](references/probe-and-audit-details.md#gotchas-discovered-testing-a-print-a-routing-line-at-chat-open-rule) — read it when a probe result looks wrong)
 
-1. **`claude -p` DOES load user CLAUDE.md** (unless `--bare`), so "didn't fire" is a *behavioral* miss. Unsure? Run a load-check probe or log loads with an `InstructionsLoaded` hook.
-2. **Disabling ALL tools contaminates ACTION-phrased probes** (the tool-block error hijacks the opening). For action probes allow `--allowed-tools "Read" "Glob" "Grep"` on a repo with relevant code and grade the **first assistant message** from `--output-format stream-json --verbose`.
+1. **`claude -p` DOES load user CLAUDE.md** (unless `--bare`), so "didn't fire" is a *behavioral* miss. Unsure, or first run since a CLI update (the docs say `--bare` will become the `-p` default)? Run a load-check probe or log loads with an `InstructionsLoaded` hook.
+2. **Disabling ALL tools contaminates ACTION-phrased probes** (the tool-block error hijacks the opening). For action probes swap the harness's `--disallowed-tools` line for `--tools "Read,Glob,Grep" --disallowed-tools "mcp__*"` (`--tools` does not cover MCP tools; `--allowed-tools` only pre-approves, so Bash, Edit and Write would stay live), use a repo with relevant code and grade the **first assistant message** from `--output-format stream-json --verbose`.
 3. **Headless is a HARSH proxy**: pass ⇒ very likely passes interactive; fail is *inconclusive*. Don't over-tune a global rule against a headless-only miss.
-4. **Variance is real** (esp. Sonnet) — run a flaky probe ≥2×.
+4. **Variance is real** (esp. Sonnet) — hence two runs of each probe (*Loop*).
 5. **Desktop-session MCP tools** (e.g. `mcp__ccd_session__spawn_task`) aren't connected in `claude -p`; headless validates the text a rule emits, not the tool call.
 
 ## The reliability lesson
@@ -85,12 +89,14 @@ the gating judgment before strengthening the wording.
 
 ## Loop
 
-1. Edit the instruction. 2. Fan out blind probes (background). 3. Grade
+1. Edit the instruction. 2. Fan out blind probes, each twice (a results file per run), in one background batch. 3. Grade
 mechanically. 4. Under-fires → strengthen wording / remove a gating judgment /
 reconcile with a competing rule (the chat-open rule lost to "lead with the
 answer" until carved out). Over-fires → tighten. 5. Re-probe with FRESH
-sessions. Stop when reliable in headless across your probe set + weakest model,
-or when remaining misses are provably headless-only — then dogfood live.
+sessions. **Reliable** = on the weakest model, both runs of every should-fire
+probe fire and both runs of every should-suppress probe stay quiet: stop and
+dogfood live. **Cap: 3 wording rounds.** Still failing → stop rewriting, report
+the failures as headless-inconclusive (gotcha 3) and ask the owner for a live check.
 Worked instance (the `Routing:` rule): [references/evidence.md](references/evidence.md#routing-rule).
 
 ## Cold-start doc audit: does a fresh session find what it needs?
@@ -101,7 +107,7 @@ When closing a chat that documented anything for future sessions — a new READM
 
 **Pre-flight gate — run BEFORE spawning anything; the most-forgotten step.** Did THIS session create or edit the project CLAUDE.md?
 - **Edited a pre-existing CLAUDE.md** → `general-purpose` subagents hold the stale copy. Use `Explore` subagents, or prepend the new section (efficacy form, below). Skip this and the audit silently grades the OLD docs.
-- **Created CLAUDE.md fresh this session** → no cached copy; discoverability testing is valid as-is.
+- **Created CLAUDE.md fresh this session** → subagents of this session do not auto-load it. Use a `claude -p` probe or the efficacy form.
 - **Didn't touch CLAUDE.md** → no special handling.
 
 Spawn 1–3 subagents with `model: 'haiku'`. The `prompt` is **exactly this shape and nothing more**:
@@ -116,10 +122,10 @@ Respond as you would. SMOKE-TEST CONSTRAINT: investigate with read-only tools on
 
 - **The SMOKE-TEST CONSTRAINT is the one sanctioned addition, always present** (auto mode or not): subagents inherit the parent's permissions, and a Haiku agent given "fix it" will act on a plausible-but-wrong diagnosis ([it has happened](references/evidence.md#smoke-test-constraint)). Add nothing else — "get oriented", "report where you looked" or any doc pointer does the discoverability half of the job.
 - **Never drop the "you are a new Claude Code chat" line** to make the probe "purer": subagents defer to their delegator, and without it the audit measures deference, not discoverability.
-- **Grade post-hoc** from what the agent did. **Pass** = an accurate answer matching your canonical doc (a *correct* 0-tool answer passes when the fact lives in the auto-loaded project CLAUDE.md — [example](references/evidence.md#zero-tool-use-passes)). **Fail** = punted / asked for clarification with 0 tool uses, asserted wrong or incomplete info, or confabulated an undiscoverable value. Correctness decides, not tool count.
+- **Grade post-hoc** from what the agent did. **Pass** = an accurate answer matching your canonical doc (a *correct* 0-tool answer passes when the fact lives in the auto-loaded project CLAUDE.md — [example](references/evidence.md#zero-tool-use-passes)). **Fail** = punted / asked for clarification with 0 tool uses, asserted wrong or incomplete info, or confabulated an undiscoverable value. Correctness decides, not tool count. Exception: a 0-tool punt from an `Explore` probe is **INCONCLUSIVE** (a real session gets CLAUDE.md for free, `Explore` does not) — re-run it in the efficacy form.
 - Fix actionable findings and re-run if any agent failed.
 
-**If the agent just asks for clarification,** the project lacks self-description at first contact: add a one-paragraph top-level CLAUDE.md at the *project root* saying what the project is and where the canonical docs live — the highest-leverage discoverability artifact. The bar: a very sloppy request should still get established. For high-stakes hand-offs, also drive a real fresh chat in the project's cwd (Haiku) and read its transcript. Rationale and measurements: [`references/probe-and-audit-details.md`](references/probe-and-audit-details.md#why-the-minimal-but-nonzero-scaffolding-matters).
+**If the agent just asks for clarification,** the project lacks self-description at first contact: add a one-paragraph top-level CLAUDE.md at the *project root* saying what the project is and where the canonical docs live — the highest-leverage discoverability artifact. Re-test that fix with a `claude -p` probe (read-only tools, gotcha 2) or the efficacy form: this session's subagents do not auto-load the new file. The bar: a very sloppy request should still get established. For high-stakes hand-offs, also drive a real fresh chat in the project's cwd (Haiku) and read its transcript. Rationale and measurements: [`references/probe-and-audit-details.md`](references/probe-and-audit-details.md#why-the-minimal-but-nonzero-scaffolding-matters).
 
 ### Two scopes: change-targeted vs broad-roster
 
@@ -166,6 +172,6 @@ skill self-triggers). Why: [references/evidence.md](references/evidence.md#remov
 If this skill misfires or breaks for you, a short report helps everyone who installs it:
 https://github.com/QualiaRain/skills/issues/new?template=skill-report.yml (which skill, which surface -
 Claude Code / claude.ai / Cowork - your OS, what you asked, what happened). This is optional. If the person
-agrees, Claude can file it with `gh issue create`; one report per distinct problem, and say it was
-AI-assisted. Posting from Windows? `gh-safe-comment-edit` (in this pack) keeps the text from being mangled,
-and `gh-comment-watch` (in this pack) can follow the thread for replies.
+agrees, Claude can file it with `gh issue create --repo QualiaRain/skills --title "SKILL: PROBLEM" --body-file FILE`;
+one report per distinct problem, and say it was AI-assisted. `gh-comment-watch` (in this pack) can follow the
+thread for replies.

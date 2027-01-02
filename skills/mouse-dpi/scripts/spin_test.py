@@ -12,7 +12,7 @@ CONSENT-GATED. This moves the mouse on someone else's machine, so:
   * never while a live match is on - injected input mid-match is indistinguishable
     from cheating, and a mis-aimed spin can get someone killed in game.
   * NEVER at all against a game with a kernel-level anti-cheat driver - Vanguard
-    (Valorant), EAC, BattlEye, Javelin. Those watch for synthetic input and can
+    (Valorant), EAC, BattlEye, Javelin, Denuvo. Those watch for synthetic input and can
     flag it in a practice range or an offline mode just as readily as in a match,
     and the account is what is at risk. Use the hand-distance test on those
     instead (SKILL.md step 7).
@@ -22,7 +22,7 @@ Usage
 -----
   python spin_test.py --game source --sens 1.5 --dry-run     # safe preview
   python spin_test.py --game source --sens 1.5 --yes         # injects
-  python spin_test.py --k 0.000682 --sens 50 --dry-run       # measured constant
+  python spin_test.py --k 0.0141 --sens 1.5 --dry-run        # measured constant
   python spin_test.py --counts 2667 --yes                    # raw count
   python spin_test.py --counts 2667 --delay 8 --step 20 --interval-ms 2 --yes
   python spin_test.py --list                                 # known formulas
@@ -38,10 +38,10 @@ reader see exactly the counts sent. Counts go out in small steps at a short
 interval so a per-frame delta clamp, if the game has one, is not tripped.
 
 Caveat worth saying out loud before believing a null result: a game with mouse
-smoothing or negative acceleration (ARC Raiders, for one) will NOT land back on
-the landmark even with a correct constant, because its response depends on how
-fast the counts arrive. On those, vary --step/--interval-ms and watch the answer
-move; if it moves, the game is smoothing and no single cm/360 exists.
+smoothing or negative acceleration will NOT land back on the landmark even with a
+correct constant, because its response depends on how fast the counts arrive. On
+those, vary --step/--interval-ms and watch the answer move; if it moves, the game
+is smoothing and no single cm/360 exists.
 
 Smoke test (safe, injects nothing, exits non-zero if the plan cannot be built):
   python spin_test.py --game source --sens 1.5 --dry-run
@@ -51,6 +51,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import math
 import os
 import sys
 import time
@@ -60,7 +61,7 @@ from ctypes import wintypes
 # step with. Importing beats a second copy that silently drifts.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
-    from sens_calc import FORMULAS, range_text, resolve_game  # noqa: E402
+    from sens_calc import FORMULAS, NO_SPIN, range_text, resolve_game  # noqa: E402
 except ImportError as exc:  # pragma: no cover
     raise SystemExit(
         f"error: cannot import sens_calc.py from this script's directory: {exc}\n"
@@ -181,6 +182,9 @@ def main() -> int:
 
     if args.step < 1:
         ap.error("--step must be at least 1")
+    for flag, value in (("--interval-ms", args.interval_ms), ("--delay", args.delay)):
+        if not (math.isfinite(value) and value >= 0):
+            ap.error(f"{flag} must be zero or more")
     if args.game and args.k is not None:
         ap.error("pick one of --game / --k")
     # --counts is the raw override; a formula alongside it would be computed and
@@ -189,6 +193,13 @@ def main() -> int:
     if args.counts is not None and (args.game or args.k is not None):
         ap.error("--counts already says how far to turn; drop --game / --k, or "
                  "drop --counts and let the formula derive it")
+
+    # Before any plan is shown, and for --dry-run too: a plan reads as runnable.
+    anticheat = NO_SPIN.get(resolve_game(args.game)) if args.game else None
+    if anticheat:
+        print(f"VERDICT: refusing - {resolve_game(args.game)} runs {anticheat}, a "
+              "kernel-level anti-cheat; use the hand-distance test (SKILL.md step 7)")
+        return 2
 
     dpc_label = None
     if args.counts is None:
@@ -217,7 +228,7 @@ def main() -> int:
 
     if args.dry_run:
         print("anti-cheat  never against kernel anti-cheat: Vanguard, EAC, "
-              "BattlEye, Javelin; hand-distance test there")
+              "BattlEye, Javelin, Denuvo; hand-distance test there")
         print("VERDICT: dry run - plan built, nothing injected")
         return 0
 
@@ -226,7 +237,7 @@ def main() -> int:
         print("  said go in the current conversation, and only once they have")
         print("  clicked into the game window. Never during a live match, and")
         print("  never at all against a game with kernel-level anti-cheat")
-        print("  (Vanguard, EAC, BattlEye, Javelin) - injected input can be")
+        print("  (Vanguard, EAC, BattlEye, Javelin, Denuvo) - injected input can be")
         print("  flagged even in a practice range. Use the hand-distance test.")
         print("VERDICT: refusing to inject without --yes")
         return 2

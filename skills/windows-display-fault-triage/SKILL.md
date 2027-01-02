@@ -25,7 +25,10 @@ black, the driver resets (Display 4101 / nvlddmkm), the machine crashes, or the 
 really about the picture, run `pc-health-sweep` (in this pack) instead; it owns event-log and
 stability diagnosis.
 
-Script paths below are relative to this skill's folder (`cd` there first). Windows only. Steps 1-4 are read-only and unelevated. Writes, all reversible:
+Script paths below are relative to this skill's folder (`cd` there first). Windows only. Steps 1-4 are
+read-only, unelevated and independent, so they can run in one batch; read the results in layer order.
+The gamma ramp (step 2), colour format and range (step 3) and step 5 cover the PRIMARY display only: if
+another screen looks wrong, clean results there rule nothing out for it. Writes, all reversible:
 `set_hz.ps1` (step 5) changes the live display mode until the next sign-in; `nvapi_color.ps1
 -FixRange` is the only persistent write; `display_history.ps1` writes `dxdiag.txt` into the
 `-OutDir` you give it. `nvapi_color.ps1` needs PowerShell 7 (`pwsh`), not 5.1.
@@ -47,7 +50,7 @@ Script paths below are relative to this skill's folder (`cd` there first). Windo
    earlier chat had assigned to every slot a week before was the whole fault, and every probe below
    was clean. No NVIDIA GPU: skip this step.
 
-1. **Wire format, HDR, DPI** - `pwsh -File scripts/display_color.ps1`
+1. **Wire format, HDR, DPI** - `pwsh -NoProfile -File scripts/display_color.ps1`
    Gives per active path: monitor, output tech, refresh, colour encoding, bits per channel, HDR
    on/off, SDR white level, DPI current vs Windows-recommended.
    `YCbCr 4:2:0` or `4:2:2`, or 8 bpc where 10 is expected at 4K high refresh, means the link ran
@@ -56,10 +59,10 @@ Script paths below are relative to this skill's folder (`cd` there first). Windo
    DisplayPort version or DSC setting before touching anything else.
    DPI current far from recommended explains "scaling looks weird" on its own.
 
-2. **Is anything actually bending the colours** - `pwsh -File scripts/gamma_icc_probe.ps1`
+2. **Is anything actually bending the colours** - `pwsh -NoProfile -File scripts/gamma_icc_probe.ps1`
    Reports the live GPU gamma ramp against identity, the Windows calibration toggle, and every
    candidate ICC profile parsed for its `vcgt` tag.
-   Max deviation `0` means nothing is loading a calibration curve, full stop. Non-zero means the
+   Max deviation `0` means nothing is loading a calibration curve on the primary display. Non-zero means the
    Calibration Loader or a colour tool is live and is a real suspect.
    An ICC profile with **no vcgt tag cannot touch the desktop through Windows** - the loader has
    nothing to load, and only colour-managed apps read the matrix. It CAN still touch the desktop
@@ -69,23 +72,23 @@ Script paths below are relative to this skill's folder (`cd` there first). Windo
    harmless, and it was in fact the cause via NVIDIA Enhanced mode. A "ruled out" needs every
    consumer of the artifact listed, not one.
 
-3. **NVIDIA driver output state** - `pwsh -File scripts/nvapi_color.ps1` (NVIDIA GPUs only; skip otherwise)
+3. **NVIDIA driver output state** - `pwsh -NoProfile -File scripts/nvapi_color.ps1` (NVIDIA GPUs only; skip otherwise)
    Look for `dynamicRange = LIMITED` (crushed blacks, grey-looking whites - the classic "washed
    out"), a non-RGB `format`, or a digital vibrance `currentLevel` above 0 (oversaturation).
    `-FixRange` acts only when the range is Limited, and then it writes more than the range: it sets
-   **Full range, RGB output format, colorimetry 0 and selection policy USER** (bpc unchanged). On a
+   **Full range, RGB output format and colorimetry 0**, plus selection policy USER on struct v4+. On a
    TV or display deliberately running YCbCr, that changes the output format too. It is the only
    persistent write in this skill, so tell the owner exactly that before running it, and get a go.
-   Struct-version probing is deliberate - driver 616.56 rejects v3 and accepts v2/size 12. The
-   script tries 12/2, 12/3, 16/4, 16/5 first, then a few other size/version pairs; do not hard-code one.
+   Struct-version probing is deliberate: the script tries v2, v3, v4, v5, v1 and decodes by the one
+   the driver takes. Driver 616.56 takes v2, which has no bpc or policy field (shown as `n/a`).
 
-4. **OS-level rendering and colour tampering** - `pwsh -File scripts/display_text_color.ps1`
+4. **OS-level rendering and colour tampering** - `pwsh -NoProfile -File scripts/display_text_color.ps1`
    ClearType on/off and subpixel orientation (RGB vs BGR - wrong here IS colour fringing on text),
    the per-display ClearType tuner, colour filters, high contrast, a Magnifier left running (looks
    exactly like "pixelation"), night light, NVIDIA per-display registry values, NVCP profile
    database write times, monitor vendor tooling, and any running gamma-bending process.
 
-5. **Refresh-rate A/B** - `pwsh -File scripts/set_hz.ps1 -Hz 120`, look, then set it back.
+5. **Refresh-rate A/B** - `pwsh -NoProfile -File scripts/set_hz.ps1 -Hz 120`, look, then set it back.
    The script prints the `Current:` mode and a `Restore with:` line before changing anything; run
    that line afterwards (the script does not remember the old rate for you). Use rates the monitor
    supports: the script prints `CDS_TEST ... -> 0 (0 = ok)` and a `Now: ... Hz` line when it worked;
@@ -99,7 +102,7 @@ Script paths below are relative to this skill's folder (`cd` there first). Windo
    factory reset in the OSD, then the same picture from another source (console, laptop, phone).
    A fault that survives a factory reset and follows the panel to another source is the monitor.
 
-Optional, when dates matter: `pwsh -File scripts/display_history.ps1 -OutDir <scratch>` adds ICC
+Optional, when dates matter: `pwsh -NoProfile -File scripts/display_history.ps1 -OutDir <scratch>` adds ICC
 associations, the Calibration Loader task state, per-monitor DPI overrides, GPU driver events,
 recent driver installs and the dxdiag Display Devices block. Slower (dxdiag up to 90 s), so use
 `-SkipDxdiag` unless you need it.
@@ -112,7 +115,7 @@ recent driver installs and the dxdiag Display Devices block. Slower (dxdiag up t
 | encoding RGB 4:4:4, bpc as expected, HDR as expected | - | wire format, HDR mismatch |
 | DPI current != recommended | scaling complaint explained | colour complaint |
 | gamma max deviation > 0 | Calibration Loader or a colour tool is live | - |
-| gamma deviation 0 | - | the Windows Calibration Loader and colour tools; NOT NVIDIA Enhanced mode |
+| gamma deviation 0 (primary display) | - | the Windows Calibration Loader and colour tools; NOT NVIDIA Enhanced mode |
 | ICC bound but vcgt absent | desktop-wide transform if NVIDIA Color accuracy mode is Enhanced; else colour-managed apps only | the Windows loader |
 | reference mode changes the picture | the associated ICC profile | everything below |
 | dynamicRange LIMITED | washed out / crushed blacks explained | - |
@@ -144,6 +147,6 @@ ruled out, and the one thing they do next.
 If this skill misfires or breaks for you, a short report helps everyone who installs it:
 https://github.com/QualiaRain/skills/issues/new?template=skill-report.yml (which skill, which surface -
 Claude Code / claude.ai / Cowork - your OS, what you asked, what happened). This is optional. If the person
-agrees, Claude can file it with `gh issue create`; one report per distinct problem, and say it was
-AI-assisted. Posting from Windows? `gh-safe-comment-edit` (in this pack) keeps the text from being mangled,
-and `gh-comment-watch` (in this pack) can follow the thread for replies.
+agrees, Claude can file it with `gh issue create --repo QualiaRain/skills --title "SKILL: PROBLEM" --body-file FILE`;
+one report per distinct problem, and say it was AI-assisted. `gh-comment-watch` (in this pack) can follow the
+thread for replies.

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Copies each skill folder under ./skills/ into ~/.claude/skills/. Idempotent: existing folders are skipped (FORCE=1 to replace them).
 # Personal state files a skill writes into its own folder (mouse-dpi's baseline.md) are kept across FORCE=1.
+# A replaced folder is moved to .installing/replaced-<time>/, not deleted: it may hold rows that were added to
+# a file the pack ships (games.md), or be a skill of your own that only shares the name.
 set -euo pipefail
 src="$(cd "$(dirname "$0")" && pwd)/skills"
 dst="$HOME/.claude/skills"
@@ -10,22 +12,29 @@ work="$dst/.installing"
 preserve=(baseline.md)
 stamp="$(date -u +%Y%m%d%H%M%S)-$$"  # UTC: local time jumps back when summer time ends, and the newest must sort last
 mkdir -p "$dst"
-n=0; skipped=(); stage=""
-removing=0
-# On failure, drop an unfinished stage, unless the old folder was already being deleted: then the
-# stage holds the only complete copy (with baseline.md), so keep it and say where it is.
+if [ "$src" -ef "$dst" ]; then echo "$dst is the skills folder of this clone, so there is nothing to install."; exit 0; fi
+replaced="$work/replaced-$stamp"
+n=0; skipped=(); stage=""; doing=""
+# On failure, drop the unfinished stage; the installed folder is still in place, or is put back.
 on_exit() {
+  if [ -n "$doing" ]; then echo "install: $doing was not replaced. Fix the problem, then run the same command again." >&2; fi
   if [ -n "$stage" ]; then
-    if [ "$removing" = 1 ]; then echo "install: could not replace $target; the new copy (with your baseline.md, if you had one) is in $stage. Fix the problem, then run the same command again." >&2
-    else echo "install: $name was not replaced. Fix the problem, then run the same command again." >&2; rm -rf "$stage"; fi
+    if { [ -e "$replaced/$name" ] || [ -L "$replaced/$name" ]; } && [ ! -e "$target" ]; then
+      mv "$replaced/$name" "$target" || echo "install: the copy you had is in $replaced/$name" >&2
+    fi
+    rm -rf "$stage"
   fi
+  rmdir "$replaced" 2>/dev/null || true
+  if [ -d "$replaced" ]; then echo "The folders this run replaced are in $replaced (delete it once you have copied over anything you added to them)" >&2; fi
   rmdir "$work" 2>/dev/null || true  # only if nothing is left in it
 }
 trap on_exit EXIT
 for d in "$src"/*/; do
   name="$(basename "$d")"
   target="$dst/$name"
-  if [ -e "$target" ] && [ "${FORCE:-0}" != "1" ]; then skipped+=("$name"); continue; fi
+  # -L: a link whose target is away for now (an unmounted drive) is an installed skill too.
+  if { [ -e "$target" ] || [ -L "$target" ]; } && [ "${FORCE:-0}" != "1" ]; then skipped+=("$name"); continue; fi
+  doing="$name"
   # Build the new copy first and swap it in only once it is complete, so a failed copy (disk full,
   # permissions) leaves the installed skill and its baseline.md untouched.
   mkdir -p "$work"
@@ -49,9 +58,8 @@ for d in "$src"/*/; do
     mv "$stage/$k.part" "$stage/$k"
     if [ "$from" != "$target/$k" ]; then echo "$name: $k was missing, so it was taken from an earlier unfinished install" >&2; fi
   done
-  removing=1
-  rm -rf "$target"
-  mv "$stage" "$target"; stage=""; removing=0
+  if [ -e "$target" ] || [ -L "$target" ]; then mkdir -p "$replaced"; mv "$target" "$replaced/$name"; fi
+  mv "$stage" "$target"; stage=""; doing=""
   n=$((n+1))
   # Everything worth keeping is in place. Rename the leftovers so they are not searched again:
   # otherwise a baseline.md you delete later would come back on the next FORCE=1.

@@ -5,14 +5,14 @@
 #   pwsh -NoProfile -File tests/powershell/run-pester.ps1
 #
 # Windows PowerShell 5.1 also ships the inbox Pester 3.4, whose syntax these tests do not use, so the
-# import below insists on 5.x.
+# import below insists on 5.x. Pester 6 has breaking changes.
 $ErrorActionPreference = 'Stop'
-if (-not (Get-Module -ListAvailable Pester | Where-Object { $_.Version -ge [version]'5.3.0' })) {
+if (-not (Get-Module -ListAvailable Pester | Where-Object { $_.Version -ge [version]'5.3.0' -and $_.Version -lt [version]'6.0.0' })) {
     Write-Host 'Pester 5.3+ not found; installing it for the current user.'
     if ($PSVersionTable.PSVersion.Major -lt 6) { Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -Scope CurrentUser | Out-Null }
-    Install-Module Pester -MinimumVersion 5.3.0 -Scope CurrentUser -Force -SkipPublisherCheck
+    Install-Module Pester -MinimumVersion 5.3.0 -MaximumVersion 5.99.99 -Scope CurrentUser -Force -SkipPublisherCheck
 }
-Import-Module Pester -MinimumVersion 5.3.0 -Force
+Import-Module Pester -MinimumVersion 5.3.0 -MaximumVersion 5.99.99 -Force
 Write-Host ("PowerShell {0} ({1}), Pester {2}" -f $PSVersionTable.PSVersion, $PSVersionTable.PSEdition, (Get-Module Pester).Version)
 
 $cfg = New-PesterConfiguration

@@ -62,18 +62,27 @@ For **each** step below:
 2. **Wait for a TYPED go.** The owner types "go" / a question / a redirect. **Do not
    use AskUserQuestion or multiple-choice buttons here**: before an irreversible
    public step, a typed reply is harder to give by accident than a click.
-3. **Run only that step, then report** what happened before moving on.
+3. **Run only that step, then report** what happened, and record it in any notes the owner
+   keeps, before moving on.
 4. **Nothing is pushed, opened, or posted without an explicit go** — and the public
    PR-open gets its own separate PAUSE (step 6 below). Silence is not consent.
    A go covers **only the step it answered**: a go on step 5 does not cover step 6,
    a go on PR #1 does not cover the rest, and a go given before a halt does not
    survive the halt. "Looks good" on a preview is feedback, not a go — ask.
 5. **The outward steps** are exactly: push to the fork (step 5), open PR #1
-   (step 6-7), open the remaining PRs (step 7b), and any comment or body edit on
-   the upstream repo afterwards. Each one needs its own fresh go.
+   (step 6-7), open the remaining PRs (step 7b), and afterwards any push to a branch
+   with an open PR and any comment or body edit on the upstream repo. Each one needs
+   its own fresh go, except replies on a thread the owner opted into auto-replies
+   (`gh-comment-watch`, in this pack).
 
 Keep each explanation scannable (front-loaded, tight). If the owner has been away a
 while, open with a one-line recap of where the sequence is.
+
+**On a resume, first find out what already happened.** For each branch run
+`gh pr list --repo <upstream> --head <branch> --state all --json number,state,url,headRepositoryOwner`
+and count only PRs whose head owner is the fork owner (`--head` matches the branch name
+in anyone's fork). Leave a branch with an **open** PR out of the rebase and push, unless
+the owner asks to update that PR. Show a closed or merged match to the owner and ask.
 
 ---
 
@@ -86,7 +95,7 @@ which — don't blur them to move faster, and don't overstate the escape hatch.
 |---|---|---|
 | Fetch / rebase / re-gate | Yes — local only | nothing leaves the machine |
 | Generate PR body files | Yes — local scratch | nothing leaves the machine |
-| Push branches to **the fork** | Yes — branches delete cleanly off the fork; maintainer never notified | the owner's own fork |
+| Push branches to **the fork** | Yes, while no PR is open from the branch — branches delete cleanly off the fork; maintainer never notified. Once a PR is open, a push to its branch changes the public PR | the owner's own fork |
 | **Open a PR** | **NO** — a PR can be **closed** but **not deleted**; it stays a visible closed record and the notification already fired. Deleting the fork is messy and not a clean undo — never sell it as one. | the maintainer's repo (public) |
 
 Reframe the worst case truthfully: the worst outcome of an opened PR is **a closed
@@ -101,14 +110,23 @@ never pressure.
 
 Generalize the mechanics to the repo at hand. Gate each step per §1.
 
-- **Step 1 — Freshness re-check (fetch).** `git -C <clone> fetch origin`. Read-only.
-  Report whether the upstream default branch (e.g. `origin/main` or `origin/dev`) moved.
+- **Step 1 — Freshness re-check (fetch).** Run `git -C <clone> remote -v`:
+  `<upstream-remote>` is the remote whose URL is the maintainer's repo (usually `upstream`
+  when `origin` is the owner's fork, `origin` when the maintainer's repo was cloned
+  directly). Then `git -C <clone> fetch <upstream-remote>`. Read-only. Report whether
+  `<upstream-remote>/<default-branch>` moved.
 - **Step 2 — Rebase + re-gate.** Rebase every candidate branch onto the *current*
-  upstream branch in a **temp worktree** (never switch the working checkout), then
+  `<upstream-remote>/<default-branch>` in **one temp worktree per branch** (never switch
+  the working checkout; the rebases can run at the same time), then
   run the pre-submit gate on each — the project's or the owner's check script if one
   exists, otherwise the lint/test commands from CONTRIBUTING — until all pass.
   Rebase first: re-plant on the newest base *before* any review or push, so each PR
-  shows only its own change. Halt on any conflict or gate failure and report that branch.
+  shows only its own change. Gates may run at the same time if they share no port,
+  database or cache; re-run alone any that fails only beside the others before counting it
+  as a failure. Halt on any conflict or gate failure and report that branch. Once a
+  branch passes (or the owner gives up on a failed one), run `git -C <clone> worktree
+  remove "<path>"`; deleting the folder by hand leaves the branch locked. If git refuses
+  over leftover files, check they are only gate output, then add `--force`.
 - **Step 3 — Generate body files.** Write each PR's body **verbatim** from the
   drafted source into a scratch dir (e.g. `.cache/pr-bodies/<N>-<branch>.md`): the
   disclosure paragraph if there is one + `### Issue` + `### Fix` (+ `### Testing`
@@ -122,14 +140,15 @@ Generalize the mechanics to the repo at hand. Gate each step per §1.
   Let the owner read all of them and request edits *before* anything is pushed. (See §4.)
 - **Step 5 — Push branches to the fork.** `git -C <clone> push <fork-remote>
   <branch>` per branch (NOT the upstream remote). If a pre-push hook exists it fires
-  per branch; halt and report if any trips. Reversible; maintainer not notified.
+  per branch; halt and report if any trips. Reversible; maintainer not notified (while
+  no PR is open from the branch).
 - **Step 6 — PAUSE for an explicit PR-open go.** This is the irreversible gate.
   State plainly that the next action opens real PRs the maintainer will see and that
   can't be deleted. Wait for a fresh, explicit go for *this* step — a prior "go" on
   the push does not carry over.
 - **Step 7 — Open PR #1 alone, then verify.** Open the highest-impact PR only:
   `gh pr create --repo <upstream> --base <default-branch> --head
-  <fork-owner>:<branch> --title "<title>" --body-file <absolute-file>`. Always pass
+  <fork-owner>:<branch> --title "<title>" --body-file "<absolute-file>"`. Always pass
   all of `--repo`, `--base`, `--head`: without `--head`, gh works from the current
   branch and may offer to push or fork for you, which is an outward step nobody
   approved. Then `gh pr view <url>` to confirm it rendered (title, body, any
@@ -145,8 +164,12 @@ Generalize the mechanics to the repo at hand. Gate each step per §1.
   step's outcome and the final PR URLs, so an interrupted run can resume from it.
 
 **Stop conditions (halt and report, never push through):** a gate or hook failure;
-a branch that won't cleanly rebase; PR #1 rendering wrong; any `gh pr create` that
-errors or times out; or the owner asking to stop.
+a branch that won't cleanly rebase; a rejected push; PR #1 rendering wrong; any
+`gh pr create` that errors or times out; or the owner asking to stop.
+
+**A rejected push** usually means the branch was pushed before and then rebased. Do not
+follow git's `git pull` hint (it merges the old commits back in). On the owner's go,
+push that branch with `--force-with-lease`, never bare `--force`.
 
 **A failed or timed-out `gh pr create` may still have opened the PR.** Before any
 retry, check `gh pr list --repo <upstream> --head <branch> --state all` (or the
@@ -190,23 +213,17 @@ branches leave the machine; invite edits explicitly.
 
 ## 5. Validation
 
-The trigger description was probed with `skill-execution-hardening`'s
-`scripts/trigger_probe.py` (in this pack; skill-creator's own trigger eval mis-measures
-on Windows). Result: **precision 10/10** — ten tricky near-misses (draft a body, a
-maintainer reply, a bug hunt, commit+push to the default branch, a plain rebase, an
-internal-repo PR, running the gate by itself, pushing to a second install, summarizing
-notes, a push to the fork's own default branch) all stayed silent. Recall under-reads
-on headless Opus — models tend to act on the request rather than load a skill in a
-one-shot probe — so treat recall numbers from headless probes with caution. Eval set:
-`evals/trigger-evals.json`. Two near-misses were added later and are not in the
-measured run: editing an already-open PR's body, and fixing a mangled upstream
-comment (both belong to `gh-safe-comment-edit`).
+An earlier wording of the trigger description scored **precision 10/10** on ten near-misses
+with `skill-execution-hardening`'s `scripts/trigger_probe.py` (in this pack); the current
+wording and the two near-misses added since are not re-measured. Recall under-reads in
+headless probes, where models tend to act on the request rather than load a skill. Eval
+set: `evals/trigger-evals.json`.
 
 ## Feedback (optional)
 
 If this skill misfires or breaks for you, a short report helps everyone who installs it:
 https://github.com/QualiaRain/skills/issues/new?template=skill-report.yml (which skill, which surface -
 Claude Code / claude.ai / Cowork - your OS, what you asked, what happened). This is optional. If the person
-agrees, Claude can file it with `gh issue create`; one report per distinct problem, and say it was
-AI-assisted. Posting from Windows? `gh-safe-comment-edit` (in this pack) keeps the text from being mangled,
-and `gh-comment-watch` (in this pack) can follow the thread for replies.
+agrees, Claude can file it with `gh issue create --repo QualiaRain/skills --title "SKILL: PROBLEM" --body-file FILE`;
+one report per distinct problem, and say it was AI-assisted. `gh-comment-watch` (in this pack) can follow the
+thread for replies.

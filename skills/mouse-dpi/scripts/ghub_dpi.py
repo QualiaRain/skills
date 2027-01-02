@@ -24,7 +24,7 @@ Read all of it as SOFTWARE INTENT, never as ground truth. The mouse stores its
 own onboard DPI. If `lghub_agent` is not running (this script tells you), the
 mouse is on whatever was last pushed to it, which can be a different number.
 Ground truth is the HID++ read:
-    uv run --with hidapi python scripts/logi_dpi.py read
+    uv run --no-project --with hidapi python scripts/logi_dpi.py read
 
 Read-only: the DB is opened with SQLite's `mode=ro`, retried with
 `mode=ro&immutable=1` when a live agent holds a write lock, and if both fail it
@@ -61,6 +61,9 @@ import subprocess
 import sys
 
 SENS_SLOT_HINT = "mouse_sensitivity"
+# Printed for the reader to run, so it must work from whatever folder they are in.
+READ_CMD = 'uv run --no-project --with hidapi python "{}" read'.format(
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "logi_dpi.py"))
 
 
 def default_db_path() -> str | None:
@@ -76,7 +79,7 @@ def fail(db_path: str, why: str) -> None:
     print(f"settings.db  {db_path}")
     print(f"  {why}")
     print("  This source is software intent anyway. For the actual DPI:")
-    print("    uv run --with hidapi python scripts/logi_dpi.py read")
+    print(f"    {READ_CMD}")
     print(f"VERDICT: FAIL - G HUB settings.db is unusable ({why})")
     raise SystemExit(1)
 
@@ -118,7 +121,7 @@ def load_blob(db_path: str) -> tuple[dict, str]:
                   "may not point at a SQLite database. Close G HUB and retry, "
                   "or pass a copy with --db.")
             print("  This source is software intent anyway. For the actual DPI:")
-            print("    uv run --with hidapi python scripts/logi_dpi.py read")
+            print(f"    {READ_CMD}")
             print("VERDICT: FAIL - cannot open G HUB settings.db read-only "
                   f"({second})")
             raise SystemExit(1) from second
@@ -226,11 +229,14 @@ def resolve_preset(card: dict, by_id: dict) -> tuple[dict | None, int | None, st
 
 def agent_running():
     try:
+        # errors: its headings are in the console's code page, which Python may not be able to decode.
         r = subprocess.run(["tasklist", "/FI", "IMAGENAME eq lghub_agent.exe"],
-                           capture_output=True, text=True, timeout=20)
+                           capture_output=True, text=True, errors="replace", timeout=20)
     except Exception:
         return None
-    return "lghub_agent.exe" in (r.stdout or "")
+    if "lghub_agent.exe" in (r.stdout or ""):
+        return True
+    return None if r.returncode != 0 else False
 
 
 def fmt_rate(rate) -> str:
@@ -273,7 +279,22 @@ def print_card(c: dict, active_index=None) -> None:
         print(f"  active index {active} is not in the table - treat as unknown")
 
 
+def active_step(c: dict) -> dict | None:
+    active = c["activeDpiIndex"]
+    if active is None:
+        active = c["defaultIndex"]
+    return next((s for s in c["steps"] if str(s["index"]) == str(active)), None)
+
+
+def step_dpi(step: dict):
+    return step["dpiX"] if step["dpiX"] is not None else step["dpi"]
+
+
 def main(argv=None) -> int:
+    # Preset names and the user's folder can hold characters an ANSI pipe lacks.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
     p = argparse.ArgumentParser(
         prog="ghub_dpi.py",
         description=__doc__.splitlines()[0],
@@ -294,9 +315,9 @@ def main(argv=None) -> int:
         return 2
     if not os.path.exists(db):
         print("  Not an error unless this is a Logitech rig with G HUB installed.")
-        print("  This source is software intent anyway. For the actual DPI use:")
-        print("    uv run --with hidapi python scripts/logi_dpi.py read   (Logitech)")
-        print("    the mouse vendor's own software                        (others)")
+        print("  This source is software intent anyway. For the actual DPI of a Logitech mouse:")
+        print(f"    {READ_CMD}")
+        print("  For any other brand, use the mouse vendor's own software,")
         print("  and confirm either of those with scripts/rawinput_dpi_test.py.")
         print(f"VERDICT: SKIP - no G HUB settings.db at {db}")
         return 2
@@ -347,7 +368,7 @@ def main(argv=None) -> int:
         if assigned:
             result["verdict"] = (
                 f"{len(assigned)} assigned DPI card(s) - INTENT ONLY. Confirm with: "
-                "uv run --with hidapi python scripts/logi_dpi.py read")
+                + READ_CMD)
         else:  # same outcome, and exit code, as the human-readable path
             result["verdict"] = "FAIL - G HUB is installed but no DPI card is assigned"
         print(json.dumps(result, indent=2))
@@ -385,15 +406,13 @@ def main(argv=None) -> int:
         print(f"\n({result['other_card_count']} other DPI cards not shown; --all to see them)")
 
     # One-line verdict, so a caller does not have to parse the block above.
-    first = assigned[0]
-    active = first["activeDpiIndex"]
-    if active is None:
-        active = first["defaultIndex"]
-    step = next((s for s in first["steps"] if str(s["index"]) == str(active)), None)
+    steps = [active_step(c) for c in assigned]
+    dpis = list(dict.fromkeys(step_dpi(s) if s else "unknown" for s in steps))
+    step = steps[0]
     if step is None:
         claim = "active step not in the table"
     else:
-        claim = f"{step['dpiX'] if step['dpiX'] is not None else step['dpi']} DPI"
+        claim = f"{step_dpi(step)} DPI"
         if step["label_mismatch"]:
             claim += f" (X/Y; the stale `dpi` label says {step['dpi']})"
     if running is None:  # tasklist failed: say so, do not guess either way
@@ -402,7 +421,12 @@ def main(argv=None) -> int:
         trust = "agent running, so this is probably live"
     else:
         trust = "agent NOT running, so the mouse may be elsewhere"
-    print("\nConfirm with: uv run --with hidapi python scripts/logi_dpi.py read")
+    print(f"\nConfirm with: {READ_CMD}")
+    if len(dpis) > 1:
+        print(f"VERDICT: G HUB holds {len(assigned)} assigned DPI cards "
+              f"({' / '.join(map(str, dpis))} DPI) and this file does not say which "
+              "one is active. INTENT ONLY.")
+        return 0
     print(f"VERDICT: G HUB intends {claim} - {trust}. INTENT ONLY.")
     return 0
 

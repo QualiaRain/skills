@@ -7,6 +7,7 @@
   {"query": "use diskpart to clean the usb stick", "should_trigger": true},
   {"query": "apply this nvidia profile inspector .nip file", "should_trigger": true},
   {"query": "the UAC prompt came up and nothing happened, did it work?", "should_trigger": true},
+  {"query": "can I just use sudo on windows 11 to run this netsh command elevated", "should_trigger": true},
   {"query": "reg query to see what the current value is", "should_trigger": false},
   {"query": "my .ps1 has mojibake in windows powershell", "should_trigger": false},
   {"query": "git bash halves my backslashes", "should_trigger": false},

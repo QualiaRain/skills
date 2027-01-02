@@ -70,7 +70,7 @@ when installed as a Claude Code skill): `cd` there first, or prefix the path.
 ```
 pwsh -NoProfile -File scripts/smoke.ps1                 # does it work here?
 pwsh -NoProfile -File scripts/windows_pointer_check.ps1 # is Windows 1:1?
-uv run --with hidapi python scripts/logi_dpi.py read    # real DPI (Logitech)
+uv run --no-project --with hidapi python scripts/logi_dpi.py read    # real DPI (Logitech)
 python scripts/sens_calc.py --dpi 800 --game source --target-cm360 30
 ```
 
@@ -93,7 +93,7 @@ and each shows you the before and after:
 
 Do not run any of the three during a live match. **Never run `spin_test.py` at all
 against a game with kernel-level anti-cheat** - Vanguard (Valorant), EAC,
-BattlEye, Javelin - because injected input can be flagged even in a practice range
+BattlEye, Javelin, Denuvo - because injected input can be flagged even in a practice range
 or an offline mode; use the hand-distance test on those. Everything else here only
 reads.
 

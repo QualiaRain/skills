@@ -74,6 +74,16 @@ class ConsentGateTests(unittest.TestCase):
         self.assertEqual(r.last, "VERDICT: refusing to inject without --yes")
         r.user32.SendInput.assert_not_called()
 
+    def test_kernel_anticheat_game_is_refused_even_with_yes(self):
+        for game in ("valorant", "val", "arcraiders", "arc", "ARC Raiders"):
+            for flag in ("--yes", "--dry-run"):
+                with self.subTest(game=game, flag=flag):
+                    r = Run(["--game", game, "--sens", "0.3", "--delay", "0", flag])
+                    self.assertEqual(r.rc, 2)
+                    self.assertTrue(r.last.startswith("VERDICT: refusing"), r.last)
+                    self.assertNotIn("plan ", r.out)
+                    r.user32.SendInput.assert_not_called()
+
     def test_list_injects_nothing(self):
         r = Run(["--list"])
         self.assertEqual(r.rc, 0)
@@ -142,6 +152,18 @@ class ArgumentTests(unittest.TestCase):
 
     def test_step_must_be_positive(self):
         self.assertArgError(["--counts", "10", "--step", "0", "--yes"], "--step must be")
+
+    def test_bad_pause_rejected_before_injecting(self):
+        for flag in ("--interval-ms", "--delay"):
+            for value in ("-5", "nan", "inf"):
+                for mode in ("--yes", "--dry-run"):
+                    with self.subTest(flag=flag, value=value, mode=mode):
+                        self.assertArgError(["--counts", "100", f"{flag}={value}", mode], flag)
+
+    def test_zero_pause_is_legal(self):
+        r = Run(["--counts", "100", "--delay", "0", "--interval-ms", "0", "--yes"])
+        self.assertEqual(r.rc, 0)
+        self.assertEqual(r.dxs, [20] * 5)
 
     def test_zero_counts_rejected(self):
         self.assertArgError(["--counts", "0", "--yes"], "non-zero")

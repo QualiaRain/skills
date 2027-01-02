@@ -33,10 +33,11 @@ The ladder's **monotonicity assumption** — *if a cheaper model reliably passes
 
 The waves are **dependent** (each gated on the previous wave's results) and the savings
 come entirely from **per-stage model routing** — both are exactly what a `Workflow`
-script gives you and a flat subagent fan-out does not. One launch, deterministic,
-byte-identical prompts per model, later waves computed from earlier results inside the
-script. See the `workflow-cost-discipline` skill for why a workflow (not parallel
-agents) is the right tool when per-stage model routing is the whole point.
+script gives you and a flat subagent fan-out does not. One script, deterministic,
+byte-identical prompts per model, launched twice: the cheapest tier alone, then, after you
+have read its pass counts, the remaining tiers on its misses only. See the
+`workflow-cost-discipline` skill for why a workflow (not parallel agents) is the right tool
+when per-stage model routing is the whole point.
 
 **Run the trials sequentially with early-exit — don't batch K up front.** The
 reliability bar is K/K, so a model only stays in the running while it keeps passing.
@@ -49,29 +50,29 @@ answer is known" logic recursively, at the trial level. It trades wall-clock par
 for token cost — the right trade when the goal is the cheapest possible run, and "more
 trials survived without a fail" is exactly what earns the higher confidence.
 
-Sketch of the control flow (`solve`, `judge`, `allTasks`, `K` are yours to define):
+Sketch of the control flow (`solve`, `judge`, `allTasks`, `K` are yours to define; return `verdict` and `passes`):
 
 ```js
-const LADDER = ['haiku', 'sonnet', 'opus']        // cheap → expensive
-const verdict = {}
-for (const task of allTasks) {
+const LADDER = args?.tiers ?? ['haiku']           // launch 1: cheapest alone; launch 2: ['sonnet', 'opus'] on its misses
+const verdict = {}, passes = {}                   // passes[id][model] = passed trials / K
+await parallel(allTasks.map(task => async () => { // independent tasks run concurrently: same calls, same cost
+  passes[task.id] = {}
   let assigned = null
   for (const model of LADDER) {                   // try each tier, cheapest first
-    let reliable = true
-    for (let k = 0; k < K; k++) {                  // sequential trials, early-exit
+    let n = 0
+    for (; n < K; n++) {                          // sequential trials, early-exit
       const candidate = await solve(task, model)
-      const ok = await judge(task, candidate)      // strong-model judge, one trial
-      if (!ok) { reliable = false; break }         // first fail → skip rest, escalate
+      const v = candidate && await judge(task, candidate)     // strong-model judge: true/false or {solves, reason}
+      if (v == null) throw new Error('ungraded')  // a dead agent() returns null: not a failed trial
+      if (v !== true && v.solves !== true) break  // first fail → skip rest, escalate
     }
-    if (reliable) { assigned = model; break }      // K/K survived → cheapest-sufficient, DONE
+    passes[task.id][model] = `${n}/${K}`          // 2/3 = borderline, 0/3 = clean fail
+    if (n === K) { assigned = model; break }      // K/K survived → cheapest-sufficient, DONE
   }
-  verdict[task.id] = assigned ?? 'none-reliable'   // defeated every tier
-}
+  verdict[task.id] = assigned ?? 'none-reliable'  // defeated every tier in this launch
+}))
+for (const t of allTasks) verdict[t.id] ??= 'ungraded'   // its thunk threw: rerun it, don't guess
 ```
-
-(Tasks are independent, so the outer `for (task of allTasks)` can still be a
-`parallel(...)` for wall-clock if you have budget — the per-task *inner* loop stays
-sequential, because that's where the early-exit savings live.)
 
 ## Keep the judge cheap — it's the dominant cost
 
@@ -115,8 +116,8 @@ than no eval.
 3. **Split solver-view vs. grader-view fixtures** so there's no answer leakage.
 4. **Set K and the reliability bar** (default K=3, pass on K/K).
 5. **Write the cascade workflow** with per-wave `model` routing and a strong-model judge.
-6. **Run once, save the cost-vs-reliability table** (per task: cheapest sufficient model,
-   pass counts at each tier tried).
+6. **Run the cheapest tier, look, run the rest on its misses; save the cost-vs-reliability
+   table** (per task: cheapest sufficient model, pass counts at each tier tried).
 7. **Report the verdict and its caveats** — the per-task cheapest-sufficient model, the
    monotonicity caveat, and the task-bar scope limit.
 

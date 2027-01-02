@@ -12,8 +12,9 @@ The long form behind [`../SKILL.md`](../SKILL.md): the full gotcha list from tes
 2. **Disabling ALL tools contaminates ACTION-phrased probes.** A "go do X" probe
    with every tool denied leads with the tool-block error ("I can't use tools"),
    which hijacks the opening and hides the rule's effect. For action probes,
-   **allow read-only tools** (`--allowed-tools "Read" "Glob" "Grep"`) on a repo
-   that actually has relevant code, and capture the **first assistant message**
+   **leave only read-only tools** (`--tools "Read,Glob,Grep" --disallowed-tools "mcp__*"`
+   in place of the harness's `--disallowed-tools` line; `--allowed-tools` pre-approves,
+   it does not restrict) on a repo that actually has relevant code, and capture the **first assistant message**
    via `--output-format stream-json --verbose` (parse the first `assistant`
    event's first `text` block, or note if it's a `tool_use` instead). Tool-free
    probes are clean only for question/advice/conversational tasks.
@@ -22,7 +23,7 @@ The long form behind [`../SKILL.md`](../SKILL.md): the full gotcha list from tes
    failing headless is *inconclusive* for interactive (the real surface). State
    this caveat; don't over-tune the global rule against a headless-only miss
    (that's the "simulate blind, don't optimize the wrong proxy" trap).
-4. **Run-to-run variance is real** (esp. Sonnet) — run a flaky probe ≥2× before
+4. **Run-to-run variance is real** (esp. Sonnet) — run each probe twice before
    concluding it fires/doesn't.
 5. **Behaviors that depend on Desktop-session MCP tools are NOT headless-testable.**
    Tools like `mcp__ccd_session__spawn_task` (firing a chip), session-mgmt, or any
@@ -56,7 +57,7 @@ Applies to documentation hand-offs in any project — bot README rewrites, inves
 
 - That framing reproduces fresh-chat behavior. The opening line ("You are a new Claude Code chat...") and the closing "Respond as you would" reframe the subagent's mental model. **The SMOKE-TEST CONSTRAINT line is the one sanctioned addition** — it must always be present when *you* (the orchestrator) deploy these subagents, regardless of whether the parent session is in auto mode. Anything else (e.g., "get oriented," "report back on where you looked," "read bot/README.md first," any doc pointer) defeats the test by doing the discoverability half of the agent's job. Discoverability is the harder problem than coverage.
 - **Why the smoke-test constraint is non-negotiable.** Subagents inherit the parent's tool permissions; in an auto-mode session a Haiku agent given a vague action prompt ("the X isn't working, fix it") will **confidently act on a plausible-but-wrong diagnosis**. (It has happened: see [evidence.md](evidence.md#smoke-test-constraint).) The constraint keeps the audit observational — it surfaces the same misdiagnosis as a written "I'd do X", which is what you want to read post-hoc anyway.
-- The audit happens **post-hoc** by reading what the agent actually did — file reads, tool counts, where it landed, what conclusions it reached. **Pass = the agent produced an accurate answer matching your canonical doc.** Usually that takes investigation (≥1 tool use); but a *correct* 0-tool-use answer is ALSO a pass when the fact lives in the auto-loaded project CLAUDE.md — a real fresh session has that CLAUDE.md auto-loaded too, so answering straight from it is exactly what a real session does ([example](evidence.md#zero-tool-use-passes)). **Fail = the agent punted / asked for clarification with 0 tool uses, OR confidently asserted wrong/incomplete info, OR confabulated (invented a value because the authoritative one wasn't discoverable).** The tool-count alone doesn't decide it — the *correctness of where it landed* does.
+- The audit happens **post-hoc** by reading what the agent actually did — file reads, tool counts, where it landed, what conclusions it reached. **Pass = the agent produced an accurate answer matching your canonical doc.** Usually that takes investigation (≥1 tool use); but a *correct* 0-tool-use answer is ALSO a pass when the fact lives in the auto-loaded project CLAUDE.md — a real fresh session has that CLAUDE.md auto-loaded too, so answering straight from it is exactly what a real session does ([example](evidence.md#zero-tool-use-passes)). **Fail = the agent punted / asked for clarification with 0 tool uses (INCONCLUSIVE on `Explore`), OR confidently asserted wrong/incomplete info, OR confabulated (invented a value because the authoritative one wasn't discoverable).** The tool-count alone doesn't decide it — the *correctness of where it landed* does.
 
 ## Harness flags and probe mechanics
 
@@ -67,7 +68,7 @@ Applies to documentation hand-offs in any project — bot README rewrites, inves
 - Bare mode (`--bare`) skips CLAUDE.md, skills, hooks and auto memory and sends the model no system
   reminders, so the probe runs fine and silently tests nothing.
 - Run probes in the background (`run_in_background: true`) and fan several out at once — each is an
-  independent fresh session. Grade by reading the output head.
+  independent fresh session. Grade with the harness's `jq` line.
 
 ## `Explore` as the fallback cold reader, long form
 
@@ -75,8 +76,9 @@ Applies to documentation hand-offs in any project — bot README rewrites, inves
 auto-injected CLAUDE.md, so it must read the file from disk and therefore sees a just-made edit.
 Global `~/.claude/CLAUDE.md` does load into other subagents (one reproduced it verbatim with
 file-reads disabled) — just the stale pre-edit version from the parent's session-start snapshot;
-saving or merging to disk does not refresh them. That per-agent-type behavior is observed; the docs
-do not say.
+saving or merging to disk does not refresh them. A CLAUDE.md created after the session started is not in
+that snapshot either: two subagents (Haiku and Sonnet, Claude Code 2.1.358) did not know a codeword from such a
+file and did know a rule from the one loaded at the start. That behavior is observed; the docs do not say.
 
 Caveats: `Explore` tests whether a rule is FOLLOWED WHEN READ; it does not reproduce auto-injection,
 so it cannot prove a rule ARRIVES unprompted — for arrival, headless is the stronger test. It reads

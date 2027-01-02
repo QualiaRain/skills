@@ -10,8 +10,8 @@ about your version.
 Submit a **quoted** heredoc `<<'EOF'` (bash does no processing inside it) containing runs of 1-8
 backslashes, and dump the bytes with `od -c`. Recorded input carried 1,2,3,4,5,6,7,8 backslashes;
 bash's stdin received **1,1,2,2,3,3,4,4**. The same 1-8 probe through the PowerShell tool came through
-with all eight intact. Measured on Claude Code 2.1.x on Windows; upstream issue #11225 was closed
-not-planned. Re-run the probe after an update rather than trusting this table.
+with all eight intact. Measured on Claude Code 2.1.x on Windows before 2.1.340, whose changelog
+announces the change. Re-run the probe after an update rather than trusting this table.
 
 Layering example: `"a\\\\b"` in the command field -> the tool halves it to `a\\b` -> bash's
 double-quote rules -> `a\b`.
@@ -67,7 +67,7 @@ nothing there". Case 1 cost a minute; case 2 is the one that ships a wrong concl
 record. Correct version:
 
 ```
-pat = "[" + chr(92) + "]n- (.*)"     # literal backslash, then 'n'
+pat = chr(92) + chr(92) + "n- (.*)"  # regex: escaped backslash, then 'n'
 hits = re.findall(pat, seg)
 ```
 
@@ -91,7 +91,8 @@ clean, and a `grep -i -e heredoc -e "Write tool"` check of this skill's own file
 absent that was present in seven places, nearly producing a duplicate edit. Both were caught only by
 reading the file directly.
 
-Not re-measured since. Newer Claude Code builds can answer some read-only Bash commands (such as
+Re-measured 2027-01-02 on GNU grep 3.12 (Git for Windows 2.56.1): the same forms with two patterns all
+work, rc=0 and the right counts. Newer Claude Code builds can answer some read-only Bash commands (such as
 `cat notes.txt | grep TODO`) inside Claude Code without starting the programs they name (see the
 tools reference: https://code.claude.com/docs/en/tools-reference), so whether a given `grep` call
 reaches MSYS grep at all now depends on the command. The `-E` alternation is safe either way.
@@ -101,9 +102,12 @@ reaches MSYS grep at all now depends on the command. The `-E` alternation is saf
 - **`nohup cmd &` (2026-08-21).** A 67-item render started as `nohup ... & echo started` died at item
   6 when the Bash tool's wrapper shell exited, and the tool reported exit 0.
 - **`\$var` at the end of a Windows path (2026-08-29).** A loop over
-  `"C:\Users\<you>\data\$d"` ran twice against the same literal `...\$d` path; both iterations failed
-  instantly, the loop's last command was an `echo`, and the background-task notification said
+  `"C:\Users\<you>\data\$d"` ran twice against the same literal `...\data$d` path; both iterations
+  failed instantly, the loop's last command was an `echo`, and the background-task notification said
   success.
 - **MSYS paths to native programs (2026-08-21).** A hook under test, given a `/c/Users/...`
-  transcript path, correctly took its "file missing" branch and printed nothing, which looked like a
-  broken hook.
+  transcript path in its JSON input, correctly took its "file missing" branch and printed nothing,
+  which looked like a broken hook. Re-measured 2027-01-02: the same form arrives as `C:/...` at the
+  start of an argument, after a `=` in one (`--out=/c/x`, `p="/c/x"`) and in `open("/c/x")`. It arrives
+  unchanged in `open('/c/x')`, after a space (`p = "/c/x"`, `import os; open("/c/x")`) and in JSON
+  (`{"p":"/c/x"}`).

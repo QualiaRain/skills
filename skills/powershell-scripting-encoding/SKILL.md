@@ -17,11 +17,11 @@ Claude Code has a native PowerShell tool (on by default on Windows for claude.ai
 - It runs `pwsh.exe` when PowerShell 7+ is installed and falls back to `powershell.exe` 5.1, so the 5.1 defaults below still apply on a machine without PowerShell 7.
 - When it runs on 5.1, `>` and `>>` **in the tool's own commands** write UTF-8. Do not carry that over to a `.ps1` file the owner, a scheduled task or an elevated window runs later: that is plain 5.1 with its own defaults, so pass `-Encoding` (or use .NET) in the script itself. Whether a script started with `-File` from inside the tool inherits the tool's behaviour is not documented here; don't rely on it either way.
 - It starts PowerShell with `-ExecutionPolicy Bypass` at process scope (Group Policy still applies; `CLAUDE_CODE_POWERSHELL_RESPECT_EXECUTION_POLICY=1` opts out). A child `powershell` you launch, such as an elevated one, does not get that, so pass `-ExecutionPolicy Bypass` to it yourself.
-- Claude Code's Edit and Write tools refuse to change a file that is not valid UTF-8 (and has no UTF-16 LE BOM). A `.ps1` saved as ANSI with non-ASCII bytes cannot be edited in place; re-save it as UTF-8 with a BOM first (below).
+- Claude Code's Edit and Write tools refuse to change a file that is not valid UTF-8 (and has no UTF-16 LE BOM). A `.ps1` saved as ANSI with non-ASCII bytes cannot be edited in place; re-save it as UTF-8 with a BOM first (the one-liner below, in its ANSI form).
 
 ## Writing a `.ps1` via the Write tool — stick to ASCII
 
-PS 5.1 reads a script file without a BOM as ANSI (the system code page, e.g. cp1252); only a BOM makes it read UTF-8 or UTF-16. An em-dash (`—`), smart quote (`"` `'`), or other non-ASCII character written without a BOM **mojibakes** when 5.1 executes the script. When authoring a `.ps1` with the Write tool, keep the content ASCII: use `-` not `—`, straight quotes not curly. (pwsh 7+ assumes UTF-8, so it's more forgiving — but ASCII is robust across both hosts. If a script genuinely needs non-ASCII text, save it as UTF-8 **with** a BOM; 5.1 honours the BOM. To add one to an existing UTF-8 file: `$p = (Resolve-Path x.ps1).Path; [IO.File]::WriteAllText($p, [IO.File]::ReadAllText($p), (New-Object Text.UTF8Encoding $true))`. Check what the Write tool produced before relying on it having a BOM.) Check: `python -c "print(open('x.ps1','rb').read().isascii())"` prints `True`.
+PS 5.1 reads a script file without a BOM as ANSI (the system code page, e.g. cp1252); only a BOM makes it read UTF-8 or UTF-16. An em-dash (`—`), smart quote (`“` `’`), or other non-ASCII character written without a BOM **mojibakes** when 5.1 executes the script. When authoring a `.ps1` with the Write tool, keep the content ASCII: use `-` not `—`, straight quotes not curly. (pwsh 7+ assumes UTF-8, so it's more forgiving — but ASCII is robust across both hosts. If a script genuinely needs non-ASCII text, save it as UTF-8 **with** a BOM; 5.1 honours the BOM. To add one to an existing UTF-8 file: `$p = (Resolve-Path x.ps1).Path; [IO.File]::WriteAllText($p, [IO.File]::ReadAllText($p), (New-Object Text.UTF8Encoding $true))`. For an ANSI file, read it with `ReadAllText($p, [Text.Encoding]::GetEncoding(0))` instead; the plain call assumes UTF-8 and turns every non-ASCII character into `U+FFFD`. Check what the Write tool produced before relying on it having a BOM.) Check: `python -c "print(open('x.ps1','rb').read().isascii())"` prints `True`.
 
 ## PowerShell output another tool parses — choose the encoding explicitly
 
@@ -48,21 +48,21 @@ Use a full path for `$path`: .NET resolves relative paths against the process di
 
 ## Chaining Bash → pwsh — single-quote the PS snippet
 
-`$_`, `$1`, `$?` are special in **both** bash and PowerShell. When you invoke a pwsh snippet from the Bash tool, single-quote it so bash doesn't expand `$_` (etc.) before pwsh ever sees it:
+`$_` and `$?` are special in **both** bash and PowerShell. When you invoke a pwsh snippet from the Bash tool, single-quote it so bash doesn't expand `$_` (etc.) before pwsh ever sees it:
 
 ```bash
-pwsh -c 'Get-ChildItem | ForEach-Object { $_.Name }'   # single quotes: $_ reaches pwsh intact
+pwsh -NoProfile -c 'Get-ChildItem | ForEach-Object { $_.Name }'   # single quotes: $_ reaches pwsh intact
 ```
 
 Double-quoting lets bash eat `$_` first, handing pwsh a broken snippet. (No `pwsh` installed? The same applies to `powershell -NoProfile -Command '...'`.)
 
-Single quotes do NOT protect backslashes from the Bash tool's backslash-halving (see `bash-on-windows`, in this pack). If the snippet has a Windows path or regex, use forward slashes (`C:/Users/...`) or write it to a `.ps1` with the Write tool and run `pwsh -File`.
+Before Claude Code 2.1.340, single quotes do NOT protect backslashes from the Bash tool's backslash-halving (see `bash-on-windows`, in this pack). If the snippet has a Windows path or regex, use forward slashes (`C:/Users/...`) or write it to a `.ps1` with the Write tool and run `pwsh -NoProfile -File`.
 
 ## Feedback (optional)
 
 If this skill misfires or breaks for you, a short report helps everyone who installs it:
 https://github.com/QualiaRain/skills/issues/new?template=skill-report.yml (which skill, which surface -
 Claude Code / claude.ai / Cowork - your OS, what you asked, what happened). This is optional. If the person
-agrees, Claude can file it with `gh issue create`; one report per distinct problem, and say it was
-AI-assisted. Posting from Windows? `gh-safe-comment-edit` (in this pack) keeps the text from being mangled,
-and `gh-comment-watch` (in this pack) can follow the thread for replies.
+agrees, Claude can file it with `gh issue create --repo QualiaRain/skills --title "SKILL: PROBLEM" --body-file FILE`;
+one report per distinct problem, and say it was AI-assisted. `gh-comment-watch` (in this pack) can follow the
+thread for replies.

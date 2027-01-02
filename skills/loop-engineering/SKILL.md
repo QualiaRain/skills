@@ -1,6 +1,6 @@
 ---
 name: loop-engineering
-description: "Run Claude in a self-verifying agentic loop via /goal and /loop - a measurable goal, a separate cheaper verifier (writer is not grader), a mechanical stop. Triggers - set this up as a loop, keep going until X, loop until this is met, leave it running while I'm away, Ralph loop, bare /goal or /loop. Also when done is subjective (video, writing, design) - how do I measure X, I can't define done, what's the success criterion. Not one-shot tasks."
+description: "Run Claude in a self-verifying agentic loop via /goal and /loop - a measurable goal, a separate cheaper verifier (writer is not grader), a mechanical stop. Triggers - set this up as a loop, keep going until X, loop until this is met, leave it running while I'm away, Ralph loop, asks about /goal or /loop. Also when done is subjective (video, writing, design) - how do I measure X, I can't define done, what's the success criterion. Not one-shot tasks."
 ---
 
 # Loop engineering — running Claude in a self-verifying loop
@@ -29,7 +29,7 @@ A loop earns its keep only when the work is **open-ended toward a checkable fini
 | Mechanism | Reach for it when | Must-know |
 |---|---|---|
 | **`/goal`** *(default)* | "Keep working until `<condition>` is true" in **one** workspace, attended-ish. | After each turn a small fast model (Haiku-class) checks the condition — built-in writer≠grader. It **reads only the transcript** (runs nothing), so the condition must name a check whose output Claude prints ("`npm test` exits 0"). **No token budget: put a turn cap in the condition**; evaluator tokens bill on top. Also ends if the evaluator judges the goal impossible. Stop: `/goal clear`; bare `/goal` shows turns, spend and last verdict. Needs a trusted workspace and hooks enabled. [Docs](https://code.claude.com/docs/en/goal) |
-| **`/loop`** | Recurring / scheduled / self-paced upkeep ("every 15m re-run X", "keep babysitting the PRs"). | `/loop 5m <prompt>` = fixed interval; `/loop <prompt>` = self-paced. `Esc` stops only a self-paced loop; cancel a fixed-interval one by asking Claude. Waiting on a build/log? The Monitor tool is often cheaper than polling. [Docs](https://code.claude.com/docs/en/scheduled-tasks) |
+| **`/loop`** | Recurring / scheduled / self-paced upkeep ("every 15m re-run X", "check the deploy every 10 minutes"). | `/loop 5m <prompt>` = fixed interval; `/loop <prompt>` = self-paced. `Esc` stops only a self-paced loop; cancel a fixed-interval one by asking Claude. Waiting on a build/log? The Monitor tool is often cheaper than polling. Waiting for replies or a merge on GitHub? `gh-comment-watch` (in this pack) wakes only on real activity. [Docs](https://code.claude.com/docs/en/scheduled-tasks) |
 | **Dynamic workflow** | Scripted generator→verifier at **scale** (dozens+ items, fan-out, agent→agent piping, a codified verify panel). | Pins a **different model per stage**. **Read `workflow-cost-discipline` BEFORE writing one** — don't silently fan out an all-Opus loop. |
 | **goalkeeper** *(3rd-party)* | Durable, **contract-driven** run-until-done with a written Definition of Done and a fresh judge subagent. | Review before installing; see the reference file. |
 
@@ -40,16 +40,16 @@ Never hand-roll a bash Ralph loop when `/goal` exists — you lose the verifier,
 Defer to `phase-gated-model-routing` + `workflow-cost-discipline` for model choice; the rule is:
 
 - **Fully-mechanical anchor → cheap model OK.** If "done" is a check a *script* could almost make (tests pass, lint clean, `tsc` green, exact match to a spec/reference), `/goal`'s built-in small evaluator is ideal — provided Claude prints the check's result. **Haiku is acceptable ONLY in this case.**
-- **Any judgment in the grade → Sonnet floor, NEVER Haiku.** Once grading means *reading and interpreting* (does this config make sense, is this finding real), Haiku false-flags correct work and burns rounds. Opus only for genuinely subtle correctness/design; one strong grader, not Opus-on-Opus.
+- **Any judgment in the grade → Sonnet floor, NEVER Haiku.** Once grading means *reading and interpreting* (does this config make sense), Haiku false-flags correct work and burns rounds. Opus only for genuinely subtle correctness/design, or for whether a finding is real when no answer key says so; one strong grader, not Opus-on-Opus.
 - **Custom grader:** a subagent pinned to a cheaper model via `.claude/agents/*.md` `model:` or the Agent tool's `model` param (details in the mechanisms reference).
 - **Verify the real thing, not a proxy.** Prefer an actual test/build/run (or computer-use on the real UI) over the worker asserting "looks done."
 
 ## Write a stop condition that can't run away
 
-Launch as `/goal <condition>`; the predicate must be mechanical AND bounded:
+`/goal <condition>` is typed by the owner; unless `goal` is in your own skill list, you cannot start it. Hand them the exact line before they leave, and don't say a goal is running until its verdicts show in the transcript. `/loop` is a skill you can start yourself. The predicate must be mechanical AND bounded:
 
 - ✅ `/goal all tests in tests/auth pass AND ruff check is clean, OR stop after 15 turns`
-- ✅ `/goal every file under src/legacy/ migrated AND tsc --noEmit passes, OR stop after 25 turns`
+- ✅ `/goal grep -rl old-sdk src/legacy | wc -l prints 0 AND tsc --noEmit exits 0, OR stop after 25 turns`
 - ❌ `the code is good` (unmeasurable — never terminates cleanly)
 
 Add a **no-progress guard** ("stop if the same error repeats N turns"). Cap turns/budget *first*, then trust the loop.
@@ -94,6 +94,6 @@ Worked example (video editing: a word-boundary proxy that went green while cuts 
 If this skill misfires or breaks for you, a short report helps everyone who installs it:
 https://github.com/QualiaRain/skills/issues/new?template=skill-report.yml (which skill, which surface -
 Claude Code / claude.ai / Cowork - your OS, what you asked, what happened). This is optional. If the person
-agrees, Claude can file it with `gh issue create`; one report per distinct problem, and say it was
-AI-assisted. Posting from Windows? `gh-safe-comment-edit` (in this pack) keeps the text from being mangled,
-and `gh-comment-watch` (in this pack) can follow the thread for replies.
+agrees, Claude can file it with `gh issue create --repo QualiaRain/skills --title "SKILL: PROBLEM" --body-file FILE`;
+one report per distinct problem, and say it was AI-assisted. `gh-comment-watch` (in this pack) can follow the
+thread for replies.

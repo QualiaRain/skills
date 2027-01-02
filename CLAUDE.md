@@ -24,4 +24,8 @@ A public, de-personalized pack of Claude Code skills. Rules for any agent editin
   - failure and retry paths: a second failed run, a half-written state file, a marker left behind after migration;
   - hand-rolled parsers (Markdown, YAML fallback, encodings): fences that end with their container, quote styles, anchors, BOM order (UTF-32 before UTF-16);
   - commands a script prints for the user to run: they must run as printed, paths quoted;
-  - composed regexes need parentheses around each part; on Windows, stopping an npm-shim CLI must kill the whole process tree.
+  - composed regexes need parentheses around each part; on Windows, stopping an npm-shim CLI must kill the whole process tree;
+  - a step that failed or never ran is reported as that, never as a pass, a "no" or an empty result;
+  - nothing deletes a folder before checking it is not also the source, and a user's old copy is moved aside, not deleted;
+  - PowerShell: `-File script.ps1 -List a,b` passes one string, and 5.1 lacks parameters that 7 has;
+  - a test that passes on the code before the fix proves nothing: run it there first.

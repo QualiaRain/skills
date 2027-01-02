@@ -1,5 +1,8 @@
 # Optional: a warning hook for the backslash-halving bug
 
+Only for Claude Code before 2.1.340, which ended the halving. On a newer version remove any hook that *doubles*
+backslashes: the changelog for 2.1.341 says such a hook can make `rm` delete the wrong files.
+
 Nothing in this pack installs a hook; by default the only defence is the rules in
 [../SKILL.md](../SKILL.md). If the bug keeps biting, a small `PreToolUse` hook is worth writing; see
 `hook-engineering` in this pack for how. What worked for the author:

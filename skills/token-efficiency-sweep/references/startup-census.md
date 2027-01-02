@@ -46,8 +46,8 @@ in `~/.claude/projects/<project-slug>/`, extended to print `names` if you need t
 
 Filter on `isInitial` - later records are mid-session re-injections of one skill,
 not a budget measurement. Startup context is snapshotted at session start, so
-**no settings edit is ever visible to the session that made it**; probe a session
-that opened *after* the change, or you are measuring the old state.
+**no edit to it is ever visible to the session that made it** (a hook edit is live at
+once); probe a session that opened *after* the change, or you are measuring the old state.
 
 **2. What the harness will accept.** The installed CLI binary has its JS bundle
 embedded and carries its own settings schema as literal strings. This outranks the
@@ -56,10 +56,10 @@ install (`which claude` / `where claude`; a native install is usually
 `~/.local/bin/claude`, an npm install has a `cli.js` instead — grep that):
 
 ```
-grep -a -o ".\{0,160\}skillOverrides.\{0,400\}" "$(which claude)" | head
+LC_ALL=C grep -a -o '.\{0,120\}"name-only".\{0,300\}' "$(which claude)" | head
 ```
 
-Verified this way on v2.1.233, and cross-checked against code.claude.com/docs/en/skills; re-run the grep on your version:
+Verified against the binary on v2.1.233, and cross-checked against code.claude.com/docs/en/skills; re-run the grep on your version (no output: go by the docs page):
 
 | key | effect |
 |---|---|
@@ -102,8 +102,9 @@ plus the total length of the `description:` fields across your installed
 import glob, os, re
 rows = []
 for f in glob.glob(os.path.expanduser("~/.claude/skills/*/SKILL.md")):
-    fm = open(f, encoding="utf-8").read().split("---")[1]
-    m = re.search(r"^description:(.*?)(?=^\S|\Z)", fm, re.S | re.M)
+    fm = re.match(r"\ufeff?---[ \t]*\n(.*?)^---[ \t]*$", open(f, encoding="utf-8").read(), re.S | re.M)
+    if not fm: continue                                      # no frontmatter
+    m = re.search(r"^description:(.*?)(?=^\S|\Z)", fm.group(1), re.S | re.M)
     if m: rows.append((len(m.group(1).strip()), f))
 print("total", sum(n for n, _ in rows))
 for n, f in sorted(rows, reverse=True)[:15]: print(n, f)

@@ -24,8 +24,10 @@ cm/360 = (360 * 2.54) / (dpi * deg_per_count)     =  914.4 / (dpi * deg_per_coun
 So the job is: get the real DPI, get the game's formula, pick a target cm/360,
 solve, apply, **verify**, converge. Work the steps in order - each invalidates the
 next if wrong, and skipping step 2 is the commonest way to produce confident
-arithmetic that does not match what the hand feels. **Every path below is relative
-to the skill folder** (`~/.claude/skills/mouse-dpi`): `cd` there, or prefix it.
+arithmetic that does not match what the hand feels. The lookups for steps 1-4 do not
+need each other, so send them in one turn: `logi_dpi.py read`, the pointer check,
+`games.md`, `baseline.md` - and never anything that takes `--yes`. **Every path below
+is relative to the skill folder** (`~/.claude/skills/mouse-dpi`): `cd` there, or prefix it.
 
 ## Fast route
 
@@ -52,7 +54,7 @@ Three sources, in descending order of authority. **If source 1 answers, stop; 2 
 for when 1 fails; 3 only when 1 and 2 both fail or disagree.**
 
 ```
-uv run --with hidapi python scripts/logi_dpi.py read                    # 1
+uv run --no-project --with hidapi python scripts/logi_dpi.py read       # 1
 python scripts/ghub_dpi.py                # 2  --all for prefabs, --json to pipe
 python scripts/rawinput_dpi_test.py --distance-cm 20 --seconds 8 --yes  # 3
 ```
@@ -64,7 +66,8 @@ output ends in a `VERDICT:` line - read that line first.
 1. **HID++ read - the answer (Logitech only).** Reads what the sensor is set to,
    plus DPI stages and report rate; no Logitech software needed. Not a Logitech
    mouse? It says so and exits non-zero: read the DPI from the vendor software,
-   treat it as intent, and confirm with 3.
+   treat it as intent, and confirm with 3. With a game running, a SKIP or FAIL can
+   be lost replies: run it again before moving to 2.
 2. **G HUB `settings.db` - intent only, and often wrong.** Read-only; **read the
    `lghub_agent` line before quoting any number from it** (see Landmines).
 3. **Raw-input distance test - last resort, needs `--yes`.** Measures the sensor
@@ -167,7 +170,7 @@ python scripts/spin_test.py --game source --sens 1.5 --yes       # injects input
 `--dry-run` prints the plan and injects nothing - always run that first and show it.
 The real run needs `--yes`, needs them clicked into the game, and needs their
 explicit go in the current chat. **Never against kernel anti-cheat: Vanguard,
-EAC, BattlEye, Javelin; hand-distance test there** - the dry run prints that same
+EAC, BattlEye, Javelin, Denuvo; hand-distance test there** - the dry run prints that same
 line above its VERDICT, so it is on screen before anyone reaches for `--yes`.
 
 **Hand-distance test (no tooling, works anywhere).** Tell them the computed cm/360,
@@ -248,6 +251,6 @@ machine. What each check covers: **`reference/scripts.md`**.
 If this skill misfires or breaks for you, a short report helps everyone who installs it:
 https://github.com/QualiaRain/skills/issues/new?template=skill-report.yml (which skill, which surface -
 Claude Code / claude.ai / Cowork - your OS, what you asked, what happened). This is optional. If the person
-agrees, Claude can file it with `gh issue create`; one report per distinct problem, and say it was
-AI-assisted. Posting from Windows? `gh-safe-comment-edit` (in this pack) keeps the text from being mangled,
-and `gh-comment-watch` (in this pack) can follow the thread for replies.
+agrees, Claude can file it with `gh issue create --repo QualiaRain/skills --title "SKILL: PROBLEM" --body-file FILE`;
+one report per distinct problem, and say it was AI-assisted. `gh-comment-watch` (in this pack) can follow the
+thread for replies.

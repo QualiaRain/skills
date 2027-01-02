@@ -37,23 +37,29 @@ execution loop. Keeping new skills ASCII-safe avoids it entirely.
 A thread-reader replacement (no `select`). For each query it spawns `claude -p <query>
 --output-format stream-json --verbose --include-partial-messages`, reads stdout on a **background
 thread**, and decides from the **first tool action** whether the skill triggered (an exact-name
-match: a probe for `hook` does not count a consult of `hook-engineering`), then **kills the process
+match: a probe for `hook` does not count a consult of `hook-engineering`, and a `Read` counts only
+inside the skill's folder), then **kills the process
 early** so a genuine trigger doesn't run the whole task. It tests the **real installed skill by
 name** (no synthetic command file, no moving the skill), so it measures exactly what the user
 experiences.
 
 **Neutral cwd is automatic.** Every probe (and its preflight) runs inside one fresh empty temp dir,
-so no project `CLAUDE.md` or project settings can change what is measured. Your user-level
-`~/.claude/CLAUDE.md`, settings and other installed skills still load, as in a real session. Launch
-it from anywhere.
+so the `CLAUDE.md` and settings of the project you are in cannot change what is measured. Your
+user-level `~/.claude/CLAUDE.md`, settings and other installed skills still load, as in a real session.
+So does a `CLAUDE.md` in a folder above the temp dir: one in your user folder on Windows, or one that
+somebody else put in `/tmp` on a shared machine. If there is one, set `TMPDIR` (on Windows too) to a
+folder that has none above it. Launch it from anywhere.
 
 ## Eval set and flags
 
 `eval.json` is a list of `{"query": "...", "should_trigger": true|false}` — generate it with
 skill-creator's Step-1 guidance (8-10 realistic should-trigger, 8-10 tricky near-miss should-NOT;
 make them substantive multi-step asks — trivial one-step queries don't trigger skills regardless of
-description). Output: a per-query `[PASS|FAIL] hits/runs fired=… expected=…` table to stdout plus a
-JSON summary. A query "fired" if it triggered in ≥ half the runs (majority of 3).
+description). Output: a per-query `[PASS|FAIL|VOID] hits/runs fired=… expected=…` table to stdout plus a
+JSON summary. A query "fired" if it triggered in ≥ half the runs (majority of 3). Exit status: 0 =
+measured (whatever the score), 1 = refused before any session starts (the message says why), 2 =
+`PREFLIGHT FAILED` or a wrong flag (argparse prints the usage), 3 = `RESULTS VOID` (a run failed; a
+query marked `VOID` has no verdict).
 
 Flags: `--eval-set` and `--skill-name` are required; `--runs` (default 3), `--workers` (default 6),
 `--model` (default: the CLI's default model), `--timeout` seconds per probe (default 70),
@@ -63,6 +69,8 @@ Flags: `--eval-set` and `--skill-name` are required; `--runs` (default 3), `--wo
 
 - An obvious trigger reads 0: wrong `--skill-name`, skill not installed, or model id wrong — fix
   before the full run.
+- `RESULTS VOID`: act on the printed first error. `rate_limit`: wait for the limit to reset, or lower
+  `--workers`.
 - With many skills installed, Claude Code drops the descriptions of the skills you invoke least to
   fit the listing budget (1% of the context window by default), so a rarely-used skill can read 0
   because its description was never shown: run `/doctor` or `claude --debug` to check for a listing

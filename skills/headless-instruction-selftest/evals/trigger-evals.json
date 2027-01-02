@@ -9,6 +9,7 @@
   {"query": "will a new chat actually obey the instruction I just wrote", "should_trigger": true},
   {"query": "measure whether my skill description triggers on the right prompts", "should_trigger": false},
   {"query": "run my skill on a weak model and see where it stumbles", "should_trigger": false},
+  {"query": "I changed a step in my skill body, check a fresh weak agent still follows it", "should_trigger": false},
   {"query": "write a CLAUDE.md for this repo", "should_trigger": false},
   {"query": "write a hook that blocks rm -rf", "should_trigger": false},
   {"query": "run the unit tests", "should_trigger": false},

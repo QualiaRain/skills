@@ -103,11 +103,34 @@ class MeasurementTests(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("VERDICT: FAIL - no mouse packets", out)
 
-    def test_only_vertical_motion_fails(self):
+    def test_stroke_is_measured_whatever_its_angle(self):
+        # the same 20 cm on a 1600 DPI mouse, held 20 degrees off the ruler, then
+        # slid away from the user
+        for x, y in ((11838, 4309), (220, 12596), (0, -12598)):
+            with self.subTest(x=x, y=y):
+                rc, out, _e, _ = run(["--distance-cm", "20", "--yes"],
+                                     {0x1: {"x": x, "y": y, "abs_x": 0, "packets": 900}})
+                self.assertEqual(rc, 0)
+                self.assertIn("implied DPI  1600", out)
+                self.assertIn("consistent with the stock step 1600", out)
+
+    def test_packets_without_movement_fail(self):
         rc, out, _e, _ = run(["--distance-cm", "20", "--yes"],
-                             {0x1: {"x": 0, "y": 900, "abs_x": 0, "packets": 20}})
+                             {0x1: {"x": 0, "y": 0, "abs_x": 0, "packets": 20}})
         self.assertEqual(rc, 1)
-        self.assertIn("no horizontal movement", out)
+        self.assertTrue(out.strip().splitlines()[-1].startswith("VERDICT: FAIL"))
+
+    def test_sink_is_armed_only_after_the_countdown(self):
+        order = []
+        with mock.patch.object(R, "make_window"), \
+                mock.patch.object(R, "register_raw_mouse",
+                                  side_effect=lambda *_a: order.append("arm")), \
+                mock.patch.object(R.time, "sleep", side_effect=lambda *_a: order.append("wait")), \
+                mock.patch.object(R, "collect", side_effect=lambda *_a: order.append("collect") or
+                                  {"per_device": {}, "absolute_seen": False}), \
+                contextlib.redirect_stdout(io.StringIO()):
+            R.main(["--distance-cm", "20", "--countdown", "2", "--yes"])
+        self.assertEqual(order, ["wait", "wait", "arm", "collect"])
 
     def test_absolute_packets_warned(self):
         _rc, out, _e, _ = run(["--distance-in", "1", "--yes"],

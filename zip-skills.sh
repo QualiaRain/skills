@@ -11,6 +11,9 @@ mkdir -p "$root/dist"
 for d in "$root"/skills/*/; do
   name="$(basename "$d")"
   rm -f "$root/dist/$name.zip"
-  (cd "$root/skills" && zip -qr "$root/dist/$name.zip" "$name" -x '*/__pycache__/*' '*/.pytest_cache/*' '*.pyc' '*/.DS_Store' '*/Thumbs.db' '*/baseline.md')
+  # -y packs a link as a link, not the file it leads to, which can be a private one outside the pack.
+  # zip still writes an archive when it cannot read a file, just without that file.
+  (cd "$root/skills" && zip -qry "$root/dist/$name.zip" "$name" -x '*/__pycache__/*' '*/.pytest_cache/*' '*.pyc' '*/.DS_Store' '*/Thumbs.db' '*/baseline.md') ||
+    { rm -f "$root/dist/$name.zip"; echo "zip-skills.sh: could not build dist/$name.zip" >&2; exit 1; }
   echo "built dist/$name.zip"
 done

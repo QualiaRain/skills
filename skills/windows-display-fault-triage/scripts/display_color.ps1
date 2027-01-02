@@ -43,9 +43,9 @@ $modes = New-Object 'DC2+MODE_INFO[]' $nm
 $rc = [DC2]::QueryDisplayConfig(2, [ref]$np, $paths, [ref]$nm, $modes, [IntPtr]::Zero)
 "QueryDisplayConfig rc=$rc paths=$np"
 # Correct DISPLAYCONFIG_OUTPUT_TECHNOLOGY values. HDMI is 5, DisplayPort external is 10.
-# INTERNAL (0x80000000) does not fit [int]: casting it threw and lost the Monitor line on laptops, so
-# the lookup below reads it by its own (Int64) key.
-$tech = @{ 0='HD15(VGA)'; 1='SVIDEO'; 2='COMPOSITE'; 3='COMPONENT'; 4='DVI'; 5='HDMI'; 6='LVDS'; 8='D_JPN'; 9='SDI'; 10='DISPLAYPORT_EXTERNAL'; 11='DISPLAYPORT_EMBEDDED'; 12='UDI_EXTERNAL'; 13='UDI_EMBEDDED'; 14='SDTVDONGLE'; 15='MIRACAST'; 16='INDIRECT_WIRED'; 17='INDIRECT_VIRTUAL'; 18='DISPLAYPORT_USB_TUNNEL'; 2147483648='INTERNAL' }
+# INTERNAL (0x80000000) and OTHER (-1, read here as 0xFFFFFFFF) do not fit [int]: casting threw and
+# lost the Monitor line on laptops, so the lookup below reads them by their own (Int64) keys.
+$tech = @{ 0='HD15(VGA)'; 1='SVIDEO'; 2='COMPOSITE'; 3='COMPONENT'; 4='DVI'; 5='HDMI'; 6='LVDS'; 8='D_JPN'; 9='SDI'; 10='DISPLAYPORT_EXTERNAL'; 11='DISPLAYPORT_EMBEDDED'; 12='UDI_EXTERNAL'; 13='UDI_EMBEDDED'; 14='SDTVDONGLE'; 15='MIRACAST'; 16='INDIRECT_WIRED'; 17='INDIRECT_VIRTUAL'; 18='DISPLAYPORT_USB_TUNNEL'; 2147483648='INTERNAL'; 4294967295='OTHER' }
 $enc = @{ 0='RGB (full 4:4:4)'; 1='YCbCr 4:4:4'; 2='YCbCr 4:2:2'; 3='YCbCr 4:2:0 (chroma subsampled)'; 4='INTENSITY' }
 $acm = @{ 0='SDR'; 1='WCG'; 2='HDR' }
 $dpiSteps = @(100,125,150,175,200,225,250,300,350,400,450,500)
@@ -55,7 +55,7 @@ for ($i = 0; $i -lt $np; $i++) {
     $tn = New-Object 'DC2+TARGET_DEVICE_NAME'
     $tn.header = New-Header 2 ([Runtime.InteropServices.Marshal]::SizeOf($tn)) $p.targetInfo.adapterId $p.targetInfo.id
     $rc = [DC2]::GetTargetName([ref]$tn)
-    "Monitor: '$($tn.monitorFriendlyDeviceName)'  connector instance=$($tn.connectorInstance)  output=$(if ($tn.outputTechnology -ge 2147483648) { $tech[2147483648] } else { $tech[[int]$tn.outputTechnology] }) ($($tn.outputTechnology))  path=$($tn.monitorDevicePath)  (rc=$rc)"
+    "Monitor: '$($tn.monitorFriendlyDeviceName)'  connector instance=$($tn.connectorInstance)  output=$(if ($tn.outputTechnology -ge 2147483648) { $tech[[int64]$tn.outputTechnology] } else { $tech[[int]$tn.outputTechnology] }) ($($tn.outputTechnology))  path=$($tn.monitorDevicePath)  (rc=$rc)"
     $rr = if ($p.targetInfo.refreshRate.Denominator) { [math]::Round($p.targetInfo.refreshRate.Numerator / $p.targetInfo.refreshRate.Denominator, 3) } else { 'n/a' }
     "Path refresh: $rr Hz   scaling=$($p.targetInfo.scaling)   pathStatusFlags=0x$('{0:X}' -f $p.targetInfo.statusFlags)"
     $ac = New-Object 'DC2+ADVANCED_COLOR_INFO'
@@ -88,7 +88,7 @@ Get-ChildItem $cls -EA SilentlyContinue | Where-Object { $_.PSChildName -match '
     $pp = Get-ItemProperty $_.PSPath -EA SilentlyContinue
     if ($pp.DriverDesc -match 'NVIDIA') {
         "  [$($_.PSChildName)] $($pp.DriverDesc)  DriverVersion=$($pp.DriverVersion)  DriverDate=$($pp.DriverDate)"
-        $pp.PSObject.Properties | Where-Object { $_.Name -match '(?i)color|dither|hdr|vibran|edid|dsc|hdmi|dp|scaling|rr|refresh' -and $_.Name -notmatch '^PS' } | ForEach-Object { "     {0} = {1}" -f $_.Name, (([string]($_.Value -join ',')).Substring(0, [Math]::Min(120, ([string]($_.Value -join ',')).Length))) }
+        $pp.PSObject.Properties | Where-Object { [regex]::IsMatch($_.Name, 'color|dither|hdr|vibran|edid|dsc|hdmi|dp|scaling|rr|refresh', 'IgnoreCase, CultureInvariant') -and $_.Name -notmatch '^PS' } | ForEach-Object { "     {0} = {1}" -f $_.Name, (([string]($_.Value -join ',')).Substring(0, [Math]::Min(120, ([string]($_.Value -join ',')).Length))) }
     }
 }
 "== Monitor EDID presence per DISPLAY enum key (all vendors) =="

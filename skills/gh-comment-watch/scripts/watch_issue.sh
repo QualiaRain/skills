@@ -59,7 +59,21 @@ ALIVE="$DIR/gcw-$slug.alive"
 ERR="$DIR/gcw-$slug.err"
 BASE="$DIR/gcw-$slug.base"
 STATE="$DIR/gcw-$slug.state"
-rm -f "$ALIVE" "$ERR"
+OLD="$DIR/gcw-$slug.baselined"   # the previous version's record that its baseline was taken
+# In a shared /tmp, another user can put these there first. Writing to a link would go to the file it points to, a pipe
+# would hang the script, and a ready-made seen-file would hide the comments it lists.
+for f in "$SEEN" "$ALIVE" "$ERR" "$BASE" "$STATE" "$OLD"; do
+  if [ -L "$f" ] || { [ -e "$f" ] && { [ ! -f "$f" ] || { [ -k "$DIR" ] && [ ! -O "$f" ]; }; }; }; then
+    echo "gh-comment-watch: $f is a link, not a regular file or not yours. Delete it, or set GCW_DIR to a folder of your own." >&2
+    exit 1
+  fi
+done
+rm -f "$ALIVE"
+# Without this file every gh call below would fail before gh even starts, and the watch would only look quiet.
+if ! { : > "$ERR"; } 2>/dev/null; then
+  echo "gh-comment-watch: cannot write in $DIR. Set GCW_DIR to a folder that can be written to." >&2
+  exit 1
+fi
 trap '' PIPE   # let a print that nobody can read fail instead of killing the script, so stop() can handle it
 # When a call fails, gh prints the error message where the answer would be, so only the exit status can be
 # trusted. (Taken for a login, that message would leave your own comments counted as new.) Try three times,
@@ -76,7 +90,6 @@ fi
 export ME
 # A baseline record only describes the seen-file it was written with. Without a seen-file (first
 # launch, or a reset) any record left over is stale: trusting it would replay the whole thread as NEW.
-OLD="$DIR/gcw-$slug.baselined"   # the previous version's record that its baseline was taken
 [ -f "$SEEN" ] || rm -f "$BASE" "$OLD" "$STATE"
 # Take over the old record once, then remove it so that it can't undo a later reset.
 if [ -f "$OLD" ]; then
@@ -119,12 +132,15 @@ stop(){
 # Until the channel is baselined, new keys are recorded silently. Fails at the first
 # item it can't print or record, and leaves that one unrecorded.
 emit_new(){
-  local pfx="$1" label="$2" chan="$3" id author body key quiet=0
+  local pfx="$1" label="$2" chan="$3" id author body key known quiet=0
   grep -qxF "$chan" "$BASE" 2>/dev/null || quiet=1
+  # Old items are checked against a copy, because starting grep for each of them on every poll is slow.
+  known=$'\n'"$(cat "$SEEN" 2>/dev/null)"$'\n'
   while IFS=$'\t' read -r id author body; do
-    id="$(printf '%s' "$id" | tr -d '\r\n ')"
+    id="${id//[$'\r\n ']/}"
     [ -z "$id" ] && continue
     key="$pfx$id"
+    case "$known" in *$'\n'"$key"$'\n'*) continue;; esac
     if ! grep -qxF "$key" "$SEEN" 2>/dev/null; then
       if [ "$quiet" = 0 ]; then
         printf 'NEW %s on %s#%s by %s (id %s): %s\n' "$label" "$GCW_REPO" "$GCW_NUMBER" "$author" "$id" "$body" || return 1
@@ -168,7 +184,7 @@ while true; do
   if [ "$is_pr" = 1 ]; then
     # 2) Inline review comments (line notes in the "Files changed" tab). Prefix rc:
     poll "repos/$GCW_REPO/pulls/$GCW_NUMBER/comments?per_page=100" \
-      '.[] | select((.user.login // "" | ascii_downcase) != (env.ME | ascii_downcase)) | "\(.id)\t\(.user.login)\t\(.path // "?"):\(.line // .original_line // 0) \((.body // "") | gsub("[\n\r]+"; " ") | .[0:300])"' \
+      '.[] | select((.user.login // "" | ascii_downcase) != (env.ME | ascii_downcase)) | "\(.id)\t\(.user.login)\t\((.path // "?") | gsub("[\n\r]+"; " ")):\(.line // .original_line // 0) \((.body // "") | gsub("[\n\r]+"; " ") | .[0:300])"' \
       "rc:" "REVIEW COMMENT" rc || ok=0
 
     # 3) Review submissions (APPROVED / CHANGES_REQUESTED / a review summary body).
@@ -191,5 +207,9 @@ while true; do
   # Heartbeat only after a fully successful poll (mtime checked by the backstop).
   [ "$ok" = 1 ] && : > "$ALIVE"
 
-  sleep "$INT"
+  # Going on after a failed sleep would poll GitHub without any pause.
+  if ! sleep "$INT"; then
+    echo "gh-comment-watch: cannot wait '$INT' seconds. Set GCW_INTERVAL to a whole number." | tee -a "$ERR" >&2
+    exit 1
+  fi
 done

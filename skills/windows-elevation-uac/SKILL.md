@@ -16,8 +16,8 @@ This skill owns the elevation step and verifying system changes. How to write th
 - A silent failure (System32 cwd, missing `cd /d` in a `.bat`, missing `-Wait`) looks identical to a denied UAC prompt. Do not conflate them.
 - Before retrying, write to a known log file from inside the elevated script and read that log — silent ≠ declined.
 - Never loop `-Verb RunAs` more than once without a log-based diagnosis. A re-prompt the user can't tie to the original work gets dismissed.
-- After two indistinguishable failures, stop and hand off: a `.ps1` for the user to right-click → Run as administrator, or a one-liner for an already-elevated shell.
-- Prefer `.ps1` with `#Requires -RunAsAdministrator` over `.bat` for elevated work. `cmd.exe`'s parser has landmines that have burned whole retry cycles: `::` comments inside parens silently fail (use `REM`), unescaped `(` / `)` in `echo` text breaks parsing, and `pause` blocks `-Verb RunAs -Wait`.
+- After two indistinguishable failures, stop and hand off a one-liner for a shell the user has opened as administrator: `powershell -NoProfile -ExecutionPolicy Bypass -File "C:\full\path\task.ps1"`.
+- Prefer `.ps1` with `#Requires -RunAsAdministrator` over `.bat` for elevated work. `cmd.exe`'s parser has landmines that have burned whole retry cycles: a `::` comment inside parens can stop the whole script with a syntax error (use `REM`), an unescaped `)` in `echo` text ends the block there, so the rest of it runs whatever the condition was (write `^)`), and `pause` blocks `-Verb RunAs -Wait`.
 - Remote sessions (the owner driving Claude from another device) cannot be detected from inside the transcript — treat any UAC prompt as potentially un-clickable.
 - **Bundle.** If multiple elevated operations are needed in a session, drive them from a SINGLE wrapper that does all the work under one UAC, instead of firing N prompts.
 
@@ -25,15 +25,18 @@ Minimal pattern (one UAC, log-based verification). `task.ps1`, ASCII only (see `
 
 ```powershell
 #Requires -RunAsAdministrator
+$ErrorActionPreference = 'Stop'
 Start-Transcript -Path "$PSScriptRoot\task.log" -Force
 # ... all elevated work here, absolute paths only ...
+# after each native tool (reg, bcdedit): if ($LASTEXITCODE -ne 0) { throw "exit $LASTEXITCODE" }
 Write-Output "TASK-DONE"
-Stop-Transcript
+# No Stop-Transcript: it can close the log while PowerShell still holds back a table; that and this marker are then lost.
 ```
 
 Launch and check (from the non-elevated shell, after the owner's "go"):
 
 ```powershell
+if (Test-Path .\task.log) { Remove-Item .\task.log -ErrorAction Stop }   # an old log would read as this run's
 Start-Process powershell -Verb RunAs -Wait -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',"`"$PWD\task.ps1`""
 Get-Content .\task.log
 ```
@@ -56,6 +59,6 @@ This does not apply to read-only queries (`reg query`, `Get-ItemProperty`) or ap
 If this skill misfires or breaks for you, a short report helps everyone who installs it:
 https://github.com/QualiaRain/skills/issues/new?template=skill-report.yml (which skill, which surface -
 Claude Code / claude.ai / Cowork - your OS, what you asked, what happened). This is optional. If the person
-agrees, Claude can file it with `gh issue create`; one report per distinct problem, and say it was
-AI-assisted. Posting from Windows? `gh-safe-comment-edit` (in this pack) keeps the text from being mangled,
-and `gh-comment-watch` (in this pack) can follow the thread for replies.
+agrees, Claude can file it with `gh issue create --repo QualiaRain/skills --title "SKILL: PROBLEM" --body-file FILE`;
+one report per distinct problem, and say it was AI-assisted. `gh-comment-watch` (in this pack) can follow the
+thread for replies.

@@ -1,11 +1,11 @@
 ---
 name: token-efficiency-sweep
-description: Measure and cut what a session or a scheduled routine re-bills on EVERY turn. Use whenever the ask is token efficiency, cost per turn, cutting spend, "why is this chat/routine so expensive", shrinking CLAUDE.md or the skill listing, or a routine costing too much - and append what you learned before the chat closes. Not for model choice (phase-gated-model-routing) or fan-out cost (workflow-cost-discipline).
+description: Measure and cut what a session or a scheduled routine re-bills on EVERY turn. Use whenever the ask is token efficiency, cost per turn, cutting spend, "why is this chat/routine so expensive", shrinking CLAUDE.md or the skill listing, or a routine costing too much - and append what you learned before the chat closes. Not for model choice (phase-gated-model-routing), fan-out cost (workflow-cost-discipline) or writing the hook that replaces a rule (hook-engineering).
 ---
 
 # Token-efficiency sweep
 
-This skill accumulates. Every session that uses it adds what it measured to the Findings ledger at the bottom, so the next session starts from a number instead of a guess. If you finish a sweep and write nothing back, the skill got worse, not better.
+This skill accumulates. Every session that uses it adds what it measured to the findings ledger (`references/findings-ledger.md`), so the next session starts from a number instead of a guess. If you finish a sweep and write nothing back, the skill got worse, not better.
 
 ## The one thing to understand first
 
@@ -26,7 +26,8 @@ Two levers: **shorter chats, and fewer standing instructions.** Shorter chats is
 Claude Code writes **several `.jsonl` records per API response** — one for the thinking block, one for text, one for each tool_use — and **every one of them carries the same `usage` object**. Summing usage per record triple-counts. This exact mistake once made a routine look 2.5x more expensive than it was ("12.0M read over 77 turns"; deduped, 4.7M over 30 calls).
 
 ```python
-# Real per-session cost. Run from ~/.claude/projects/<slug>/
+# Real cost per transcript. Each subagent is its own row (<session-id>/subagents/).
+# Run from ~/.claude/projects/<slug>/
 import json
 def measure(f):
     seen = {}
@@ -44,7 +45,7 @@ def measure(f):
     return calls, out, cc, read, read // max(calls, 1)
 
 import glob
-for f in sorted(glob.glob("*.jsonl")):
+for f in sorted(glob.glob("**/*.jsonl", recursive=True)):
     print(f, "calls=%d out=%d cache_create=%d read=%d read_per_call=%d" % measure(f))
 ```
 
@@ -56,19 +57,19 @@ The transcript records what the harness injected as `attachment` records (`skill
 
 **Count every startup component, not just the one you were pointed at** — `CLAUDE.md` files, the auto-memory `MEMORY.md` (on one setup the listing was 59% of startup and `MEMORY.md`, never looked at, was 17%), total `description:` chars across installed skills, and the SessionStart hook's injection (read it from the transcript; re-running the hook can block). In one sweep three of four premises in the brief were stale and all overstated the win.
 
-**Never accept a prior session's claim about how the harness behaves** — both ground-truth checks are free (one session shipped a "fix" for a bug that did not exist). **Settings never show in the session that made them** — startup context is snapshotted at session start, so probe a session opened *after* the change. To see what the harness will accept, grep the installed CLI binary for its own settings schema; it outranks the docs.
+**Never accept a prior session's claim about how the harness behaves** — both ground-truth checks are free (one session shipped a "fix" for a bug that did not exist). **A change to startup context (skill listing, `CLAUDE.md`, a `SessionStart` injection) never shows in the session that made it** — it is snapshotted at session start, so probe a session opened *after* the change. To see what the harness will accept, grep the installed CLI binary for its own settings schema; it outranks the docs.
 
 Parser snippets, the attachment table, the binary grep, the startup census commands, and the full `skillOverrides` key table: **[`references/startup-census.md`](references/startup-census.md)** — read it before measuring startup or changing a listing setting.
 
 ### Census an instruction file before editing it
 
-Split on `## ` headings and count characters. The fat is reliably somewhere you did not expect:
+Split on headings and count characters. The fat is reliably somewhere you did not expect:
 
 ```bash
-awk '/^#/{if(h!=""){printf "%6d  %s\n", c, h} h=$0; c=0} {c+=length($0)+1} END{printf "%6d  %s\n", c, h}' FILE
+awk -v h='(before first heading)' 'match($(0),/^ *(```+|~~~+)/){s=substr($(0),1,RLENGTH);gsub(/ /,"",s);f=f?(index(s,f)?"":f):s} !f&&/^#+ /{if(c)printf "%6d  %s\n", c, h; h=$(0); c=0} {c+=length($(0))+1} END{printf "%6d  %s\n", c, h}' FILE
 ```
 
-Long unwrapped lines make `wc -l` useless here (rendered prose is one line per paragraph on purpose), so count chars, and map a section's lines with `awk 'NR>=A && NR<=B {printf "%3d %5d %s\n", NR, length($0), substr($0,1,95)}'` before deciding what moves.
+Long unwrapped lines make `wc -l` useless here (rendered prose is one line per paragraph on purpose), so count chars, and map a section's lines with `awk -v A=10 -v B=40 'NR>=A && NR<=B {printf "%3d %5d %s\n", NR, length($(0)), substr($(0),1,95)}' FILE` before deciding what moves.
 
 ## The levers, cheapest first
 
@@ -77,7 +78,7 @@ Long unwrapped lines make `wc -l` useless here (rendered prose is one line per p
 **1. Cap the skill listing where descriptions do nothing (routines only).** Descriptions exist to make a skill *auto-trigger*. A scheduled routine follows a fixed SKILL.md and names the skill it wants, so every description is dead weight re-read on every call. Settings, scoped per directory in `.claude/settings.local.json` (full key table in `references/startup-census.md`):
 
 - `"skillListingBudgetFraction": 0.0005` — fraction of the context window (in characters) reserved for the listing; over budget, descriptions are dropped (lowest-priority skills first) to fit. Default 0.01.
-- `env.SLASH_COMMAND_TOOL_CHAR_BUDGET: "1000"` — the same budget as a hard char number, and it overrides the fraction. (A generous user-level value such as 100000 keeps interactive chats from silently losing descriptions; the budget is a ceiling, not a fill target — control cost through description content.)
+- `env.SLASH_COMMAND_TOOL_CHAR_BUDGET: "1000"` — the same budget as a hard char number, and it overrides the fraction, so where it is set at user level, a routine must set it too. (A generous user-level value such as 100000 keeps interactive chats from silently losing descriptions; the budget is a ceiling, not a fill target — control cost through description content.)
 - `"skillOverrides": {"<skill>": "name-only"}` — the surgical form: `on` | `name-only` | `user-invocable-only` | `off`. `name-only` lists the skill without its description, so `Skill(<name>)` still resolves. Use this instead of a budget in any **interactive** project: a tight budget silences skills you cannot choose (over budget, the harness silently degrades the lowest-priority skills to bare names, so they stop auto-triggering).
 
 **Names stay listed at any budget.** That is what makes this safe: nothing loses the ability to be invoked, only the ability to fire on its own. Before applying it anywhere, grep the routine's SKILL.md for skill names it calls, and confirm none of them depends on description-triggering.
@@ -130,6 +131,6 @@ Details for both: [`references/startup-census.md`](references/startup-census.md)
 If this skill misfires or breaks for you, a short report helps everyone who installs it:
 https://github.com/QualiaRain/skills/issues/new?template=skill-report.yml (which skill, which surface -
 Claude Code / claude.ai / Cowork - your OS, what you asked, what happened). This is optional. If the person
-agrees, Claude can file it with `gh issue create`; one report per distinct problem, and say it was
-AI-assisted. Posting from Windows? `gh-safe-comment-edit` (in this pack) keeps the text from being mangled,
-and `gh-comment-watch` (in this pack) can follow the thread for replies.
+agrees, Claude can file it with `gh issue create --repo QualiaRain/skills --title "SKILL: PROBLEM" --body-file FILE`;
+one report per distinct problem, and say it was AI-assisted. `gh-comment-watch` (in this pack) can follow the
+thread for replies.

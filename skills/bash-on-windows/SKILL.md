@@ -1,7 +1,7 @@
 ---
 name: bash-on-windows
 description: >-
-  Rules for Claude Code's Bash tool (Git Bash/MSYS2) on Windows, and when to use the PowerShell tool instead. The Bash tool has been measured to silently halve doubled backslashes, corrupting Windows paths, regex, escapes and sed/grep patterns. Read before ANY backslash or heredoc in a Bash command, a commit message with backticks, $ or multiple lines, capturing gh/git output in Python (cp1252 mojibake), passing /c/... paths to .exe programs, grep -i with several -e patterns, nohup or background loops, or choosing Bash vs PowerShell. Not for .ps1 file encoding or PowerShell output encodings (powershell-scripting-encoding), or elevated commands (windows-elevation-uac).
+  Rules for Claude Code's Bash tool (Git Bash/MSYS2) on Windows, and when to use the PowerShell tool instead. Before Claude Code 2.1.340 that tool silently halved doubled backslashes, corrupting Windows paths, regex, escapes and sed/grep patterns. Read before ANY backslash or heredoc in a Bash command, a commit message with backticks, $ or multiple lines, capturing gh/git output in Python (cp1252 mojibake), passing /c/... paths to .exe programs, grep -i with several -e patterns, nohup or background loops, or choosing Bash vs PowerShell. Not for .ps1 file encoding or PowerShell output encodings (powershell-scripting-encoding), or elevated commands (windows-elevation-uac).
 ---
 
 # Bash tool on Windows - sharp edges
@@ -32,9 +32,11 @@ use Bash, the traps below bite.
 
 ## The backslash-halving bug (the big one)
 
-Claude Code's Bash tool has been measured to **silently halve runs of backslashes** in the `command`
-field before the shell sees it. This is a Claude Code preprocessing bug, not shell behaviour
-(measured on 2.1.x; method and receipts in [reference/measurements.md](reference/measurements.md)).
+Before version 2.1.340, Claude Code's Bash tool on Windows **silently halved runs of backslashes** in the
+`command` field before the shell saw it. That was a Claude Code preprocessing bug, not shell behaviour
+(method and receipts in [reference/measurements.md](reference/measurements.md)). The
+[changelog](https://code.claude.com/docs/en/changelog) for 2.1.340 says Bash commands now treat backslashes as
+Git Bash does, so a command that was doubled up to survive the bug is now wrong.
 
 **Check whether your install has it** (one Bash tool call):
 
@@ -42,13 +44,14 @@ field before the shell sees it. This is a Claude Code preprocessing bug, not she
 printf '%s\n' 'a\\b'
 ```
 
-Output `a\b` = the bug is active, follow this section. Output `a\\b` = your version does not halve;
-the rest of this file still applies. Re-check after a Claude Code update.
+Output `a\b` = the bug is active, follow this section. Output `a\\b` = your version does not halve: skip to
+[the next section](#grep--i-with-multiple--e-can-abort-and-looks-like-zero-matches).
 
 ### The rule
 
 - **Every ADJACENT PAIR of backslashes collapses to one. N arrive as `ceil(N/2)`.** `2->1`, `3->2`,
-  `4->2`, `8->4`. Doubling up to `\\\\` does NOT protect you; four arrive as two.
+  `4->2`, `8->4`. So `\\\\` does get a pair through, but only before 2.1.340: on a newer version the
+  same command is wrong. Use the file route below.
 - **The next character is irrelevant.** `\\n`, `\\Users`, `\\1`, `\\]` all halve.
 - **It applies everywhere in the command**: `python -c` args, `echo`/`grep`/`sed` strings,
   PowerShell content piped through, heredoc bodies. It **fires inside `<<'EOF'` and single quotes**,
@@ -65,8 +68,9 @@ the rest of this file still applies. Re-check after a Claude Code update.
 `"\\Users"` becoming `\U` is a SyntaxError: the command fails and you re-orient. Don't block over
 those. The directive is for **silent wrong data**: `sed 's/\\n/X/g'` meant to match backslash-n
 becomes `s/\n/X/g` (matches a newline), and a backslash echoed into a file just vanishes, exit 0.
-**Before running any Bash command where a literal `\X` feeds sed/grep/awk, a non-raw string, or a
-file write: STOP and use the file route below.** A 0 exit here means nothing.
+**Before running any Bash command where a literal `\X` (a path, a JSON escape; not a lone regex escape
+such as `\.`) feeds sed/grep/awk, a non-raw string, or a file write: STOP and use the file route
+below.** A 0 exit here means nothing.
 
 Damage modes to recognise:
 
@@ -75,7 +79,7 @@ Damage modes to recognise:
   `\\bin` -> backspace. The corrupting characters are `a b f n r t v x u U N` and `0-7`; other letters
   survive, so the technique looks reliable because most paths happen to be fine.
 - **Dated paths.** `0-7` are in that set via octal: `logs\\2026-08-18` halves to `\2026...` and
-  Python reads `\202`. **A digit right after a backslash means the Write-tool route, no exceptions.**
+  Python reads `\202`. **In a path or a Python string, a digit right after a backslash means the Write-tool route.**
 - **Source code with escapes.** A patch adding `"...\n"` to a file halves to a real newline inside
   the literal and the file dies with `unterminated string literal` on a line you did not think you
   touched.
@@ -87,15 +91,17 @@ Damage modes to recognise:
 ### The fix
 
 1. **Write the script to a file with the Write tool, then run the file.** The Write path preserves
-   backslashes end to end. **Any payload containing a backslash AT ALL (escape, path, regex) goes in
-   a file, never a heredoc.** Short, backslash-free one-offs via `python -c` or `printf` are fine.
+   backslashes end to end. **Any script, string or pattern containing a backslash AT ALL (escape,
+   path, regex) goes in a file, never a heredoc.** Run as written: short, backslash-free one-offs via
+   `python -c` or `printf`, and a one-line command whose only backslashes are lone shell or regex
+   escapes (`find ... \;`, `grep 'foo\.bar'`).
 2. **When it must stay inline, put no literal backslash in the text at all** and build them at
    runtime. The tool only transforms backslash characters; `chr(92)` contains none.
 
    ```
    BS = chr(92)
    needle = "launchers" + BS + BS + "RENDER"     # two literal backslashes
-   pat    = "[" + BS + "]n- (.*)"                # regex: literal backslash, then n
+   pat    = BS + BS + "n- (.*)"                  # regex: escaped backslash, then n
    nl     = chr(10)                              # never "\n" in a pattern
    ```
 
@@ -107,16 +113,18 @@ Damage modes to recognise:
 **Don't** wrap with `bash -c`, double up to `\\\\X`, or assume `python -c` behaves like the same code
 run from a file on disk.
 
-**A long prose or markdown document goes in the Write tool even with ZERO backslashes.** Backticks,
-apostrophes and fenced code blocks break a heredoc on their own. If you are authoring a file's
-CONTENT, Write is the tool; Bash is for the file OPERATIONS around it (`ls`, `md5sum`, `git add`).
+**A long prose or markdown document goes in the Write tool even with ZERO backslashes.** One has
+broken even a quoted heredoc ("unexpected EOF while looking for matching quote"), and a body line
+equal to the terminator, such as a fenced heredoc example, ends any heredoc early: the rest is parsed
+as shell. If you are authoring a file's CONTENT, Write is the tool; Bash is for the file OPERATIONS
+around it (`ls`, `md5sum`, `git add`).
 
-## `grep -i` with multiple `-e` aborts, and looks like zero matches
+## `grep -i` with multiple `-e` can abort, and looks like zero matches
 
-Git for Windows' GNU grep (3.0 when measured; check `grep --version`) crashes with SIGABRT, `rc=134`
-and no output when `-i` is combined with **two or more `-e`** patterns. With the habitual
-`2>/dev/null`, the `Aborted` message is swallowed and the result reads exactly like an honest "no
-matches".
+GNU grep 3.0, which older Git for Windows versions ship, crashes with SIGABRT, `rc=134` and no output
+when `-i` is combined with **two or more `-e`** patterns; 3.12 does not (check `grep --version`). With
+the habitual `2>/dev/null`, the `Aborted` message is swallowed and the result reads exactly like an
+honest "no matches".
 
 - **Use `-E` with an alternation:** `grep -riE "foo|bar" .`
 - If you must keep `-e`, drop `2>/dev/null` and check the exit code: `134` means the search never ran.
@@ -137,28 +145,30 @@ recurs constantly in commit messages. **Never build multi-line or code-mentionin
 
 - **`git commit -F <file>`**, message written with the Write tool first. The default for anything
   longer than one plain sentence.
-- **A QUOTED heredoc** `<<'EOF'`. A bare `<<EOF` still substitutes.
+- **A QUOTED heredoc** `<<'EOF'` for a short message; if it fails to parse, use `-F`. A bare `<<EOF`
+  still substitutes.
 
 The same applies to any `bash -c "..."` wrapper; the rule is about the double quotes.
 
 **The inverse: a Windows path ending in `\$var` does NOT expand.** In double quotes `\$` is a literal
-dollar, so `for d in a b; do prog "C:\Users\<you>\data\$d"; done` hits the same nonexistent path
-twice, and the loop still exits 0 because a `for` loop reports its last command. Use forward slashes
-and a base variable (`base="C:/Users/<you>/data"; prog "$base/$d"`). When a loop's result matters,
-add `|| rc=1` per iteration plus `exit $rc`, then read the output rather than the exit code.
+dollar, so `for d in a b; do prog "C:\Users\<you>\data\$d"; echo "done $d"; done` hits the same
+nonexistent path twice, and the loop still exits 0 because a `for` loop reports its last command, the
+`echo`. Use forward slashes and a base variable (`base="C:/Users/<you>/data"; prog "$base/$d"`). When
+a loop's result matters, add `|| rc=1` per iteration plus `exit $rc`, then read the output rather
+than the exit code.
 
-### Literal control characters in tool-call arguments
+### Tabs and control characters in a Bash command
 
-A literal newline, tab, control character or raw backslash escape inside any tool-call string may be
-normalised, halved or dropped before the tool sees it. Write them as escapes (`\n`, `\t`, `\uXXXX`)
-and verify the result after writing.
+A raw tab or other control character pasted into a Bash command may be normalised or dropped before
+the shell sees it. Produce it at run time instead (`chr(9)` in Python, or `printf` with a lone `\t`
+in its format string) and check the bytes afterwards.
 
 ### Capturing gh/git output in Python: the cp1252 mojibake trap
 
 When Python captures `gh` or `git` output on Windows, never let it decode as the default cp1252: it
 silently mojibakes UTF-8 (an em dash becomes `â€"`). `subprocess.run(..., text=True)` with no
-`encoding=` is exactly this trap. Capture bytes and `.decode('utf-8')`, or pass `encoding='utf-8'` /
-set `PYTHONUTF8=1`. **Never post fetched content back after a misdecode**: for GitHub comments use
+`encoding=` is exactly this trap before Python 3.15, which made UTF-8 the default. Capture bytes and
+`.decode('utf-8')`, or pass `encoding='utf-8'` / set `PYTHONUTF8=1`. **Never post fetched content back after a misdecode**: for GitHub comments use
 `gh-safe-comment-edit` (in this pack), which also handles CRLF doubling and verifies the round trip.
 
 ### `nohup cmd &` backgrounds nothing, and reports success
@@ -170,11 +180,16 @@ by its exit status.
 
 ## Git Bash path interop
 
-- **Git Bash paths are `/c/Users/...` mounts.** Native `C:\` paths need translation as arguments.
-- **The reverse fails silently: a `/c/Users/...` path handed to a native `.exe` does not resolve.**
-  `python script.py /c/Users/...` sees a missing file, takes its "not found" branch and may exit 0
-  with no output, which looks like a broken program. **Write paths as `C:/Users/...`** (drive letter,
-  forward slashes): Git Bash builtins, MSYS coreutils and native programs all accept it.
+- **Write paths as `C:/Users/...`** (drive letter, forward slashes): Git Bash builtins, MSYS coreutils
+  and native programs all accept it. Git Bash translates its own form, `/c/Users/...`, for a native
+  `.exe` only in an environment variable or an argument, and by guessing: at its start and after `=`
+  (`--out=/c/x`), **but not in JSON, never in a config file or on stdin, and in code (`python -c`)
+  depending on its quotes and spaces**. Where it does not, the program sees a missing file, takes its
+  "not found" branch and may exit 0 with no output, which looks like a broken program.
+- **The same guess garbles an argument with any other `/` in those places.** `taskkill /PID 12 /F`
+  arrives as `C:/Program Files/Git/PID 12 F:/`; `reg query KEY /v NAME`, `gh api /repos/...` and
+  `-f path=/docs` break the same way. Double the slash of a switch (`//PID`, `//F`, `//v`), leave it
+  off in an API path (`gh api repos/...`), or put `MSYS_NO_PATHCONV=1` before the command.
 - **Windows-native queries** (CIM/WMI, registry, services, .NET) need `reg.exe` and text parsing from
   Bash. The PowerShell tool does them in-process with native paths and objects.
 
@@ -190,6 +205,6 @@ two config traps for a path-repair variant, are in
 If this skill misfires or breaks for you, a short report helps everyone who installs it:
 https://github.com/QualiaRain/skills/issues/new?template=skill-report.yml (which skill, which surface -
 Claude Code / claude.ai / Cowork - your OS, what you asked, what happened). This is optional. If the person
-agrees, Claude can file it with `gh issue create`; one report per distinct problem, and say it was
-AI-assisted. Posting from Windows? `gh-safe-comment-edit` (in this pack) keeps the text from being mangled,
-and `gh-comment-watch` (in this pack) can follow the thread for replies.
+agrees, Claude can file it with `gh issue create --repo QualiaRain/skills --title "SKILL: PROBLEM" --body-file FILE`;
+one report per distinct problem, and say it was AI-assisted. `gh-comment-watch` (in this pack) can follow the
+thread for replies.

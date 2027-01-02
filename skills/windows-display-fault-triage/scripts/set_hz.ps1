@@ -3,7 +3,7 @@
 # Use it as an A/B: if the fault disappears at a lower refresh, the link is the problem (cable, DSC,
 # DP/HDMI version negotiated) rather than the panel or the PC's colour stack.
 #
-# Usage: set_hz.ps1 -Hz 120        then re-run the probes        then set_hz.ps1 -Hz 240
+# Usage: set_hz.ps1 -Hz 120, then re-run the probes, then run the "Restore with:" line it printed
 #
 # FOOTGUN: PowerShell converts $null to "" when binding a .NET *string* parameter, so passing $null as
 # the device name makes EnumDisplaySettingsW return ok=False and ChangeDisplaySettingsExW return -5.
@@ -32,7 +32,12 @@ $dm.dmSize = [uint16][Runtime.InteropServices.Marshal]::SizeOf($dm)
 $ok = [DispMode]::EnumDisplaySettingsW([NullString]::Value, -1, [ref]$dm)
 "Current: ok=$ok $($dm.dmPelsWidth)x$($dm.dmPelsHeight) @ $($dm.dmDisplayFrequency) Hz, $($dm.dmBitsPerPel) bpp"
 if (-not $ok) { throw "EnumDisplaySettingsW failed; not changing anything." }
-"Restore with: & '$($PSCommandPath -replace "'", "''")' -Hz $($dm.dmDisplayFrequency)"
+# One line that runs as printed from PowerShell, cmd and Git Bash. Double quotes do that for any path
+# without $ or `, which PowerShell and bash would expand; such a path gets single quotes instead.
+$self = if ($PSCommandPath -match '[$`]') { "'$($PSCommandPath -replace "'", "''")'" } else { "`"$PSCommandPath`"" }
+$exe = if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh -NoProfile' } else { 'powershell -NoProfile -ExecutionPolicy Bypass' }
+$oldHz = $dm.dmDisplayFrequency
+"Restore with: $exe -File $self -Hz $oldHz"
 $dm.dmDisplayFrequency = [uint32]$Hz
 $dm.dmFields = [uint32](0x40000 -bor 0x80000 -bor 0x100000 -bor 0x400000)   # BITSPERPEL | PELSWIDTH | PELSHEIGHT | DISPLAYFREQUENCY
 $test = [DispMode]::ChangeDisplaySettingsExW([NullString]::Value, [ref]$dm, [IntPtr]::Zero, 2, [IntPtr]::Zero)   # CDS_TEST
@@ -44,4 +49,8 @@ if ($test -eq 0) {
     $dm2 = New-Object 'DispMode+DEVMODE'; $dm2.dmSize = $dm.dmSize
     [void][DispMode]::EnumDisplaySettingsW([NullString]::Value, -1, [ref]$dm2)
     "Now: $($dm2.dmPelsWidth)x$($dm2.dmPelsHeight) @ $($dm2.dmDisplayFrequency) Hz"
+    if ($rc -ne 0) { exit 1 }
+} else {
+    "NOT CHANGED: the display refused $Hz Hz at this resolution; it is still at $oldHz Hz."
+    exit 1
 }

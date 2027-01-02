@@ -153,6 +153,15 @@ FORMULAS = {
     ),
 }
 
+# Built-ins whose game runs a kernel-level anti-cheat driver: spin_test.py refuses
+# these, because injected input there puts the player's account at risk.
+NO_SPIN = {
+    "valorant": "Vanguard",
+    # "Uses Kernel Level Anti-Cheat: Denuvo" on https://store.steampowered.com/app/1808500 (read 2027-01-02;
+    # the developer's post of 2026-05-07 still named Easy Anti-Cheat, and a test of a new one)
+    "arcraiders": "Denuvo Anti-Cheat",
+}
+
 ALIASES = {
     "arc": "arcraiders",
     "arc-raiders": "arcraiders",
@@ -521,7 +530,23 @@ def main(argv=None) -> int:
 
     rc = 0
     if target is not None:
-        s = solve_setting(fn, a.dpi, target)
+        try:
+            s = solve_setting(fn, a.dpi, target)
+        except SystemExit:
+            # A curve that does not start at 0 (Minecraft) has a slowest turn. Past
+            # it there is no s to report, only the DPI that would get there.
+            slowest = fn(smin) if range_verified and smin is not None else 0.0
+            if slowest <= 0 or target <= 0:
+                raise
+            need_dpi = TURN_CM_NUMERATOR / (target * slowest)
+            if a.dpi <= need_dpi:
+                raise
+            print(f"VERDICT: OUT OF RANGE - {fmt(target, 2)} cm/360 at "
+                  f"{fmt(a.dpi, 0)} DPI is slower than this game's lowest setting "
+                  f"(s={fmt(smin)}). Change the DPI to about "
+                  f"{math.floor(need_dpi + 1e-6)}, or pick a target the slider can "
+                  "reach.")
+            return 3
         dpc = fn(s)
         got = cm360(a.dpi, dpc)
         print(
@@ -537,7 +562,9 @@ def main(argv=None) -> int:
                    f"{fmt(a.dpi, 0)} DPI")
         if out_of_range(s, smin, smax):
             edge = smax if (smax is not None and s > smax) else smin
+            # A whole number that works: nearest could land just outside the slider again.
             need_dpi = TURN_CM_NUMERATOR / (target * fn(edge))
+            need_dpi = math.ceil(need_dpi - 1e-6) if edge == smax else math.floor(need_dpi + 1e-6)
             if range_verified:
                 # Do not hand back a number the game will refuse. Say what DPI
                 # would put the target back inside the slider instead - that is
@@ -576,6 +603,7 @@ def range_text(smin, smax) -> str:
 
 
 def out_of_range(s, smin, smax) -> bool:
+    s = float(f"{s:.9g}")  # a solved setting can miss the end of the slider by a rounding error
     if smin is not None and s < smin:
         return True
     return smax is not None and s > smax

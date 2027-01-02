@@ -36,9 +36,9 @@ A semantic boundary ("you own `lines`, they own `control`") does NOT compose wit
 
 ## Custom agent defs and effort pins
 
-A custom agent's `effort:` frontmatter also pins effort. Claude Code now watches `~/.claude/agents/` and `.claude/agents/` and picks up a new or edited def within seconds, so a def written mid-session resolves on the next delegation. The old "def created mid-session is not found" failure was observed on mid-2026 builds; if a call still reports the `agentType` as not found, restart before relying on it.
+A custom agent's `effort:` frontmatter also pins effort. Claude Code now watches `~/.claude/agents/` and `.claude/agents/` and picks up a new or edited def within seconds, so a def written mid-session resolves on the next delegation. The old "def created mid-session is not found" failure was observed on mid-2026 builds; if a call still reports the `agentType` as not found, check that the file has both `name` and `description` (without them it is skipped with no visible error), then restart.
 
-For a hard write+network lockdown that still honors per-stage `opts.model`/`opts.effort`, use a custom minimal-tools type — e.g. create **`~/.claude/agents/readonly-worker.md`** (`tools: Read, Grep, Glob`, no model/effort pinned; not shipped with this pack) as your reusable default. Built-in `Explore` blocks Edit/Write/NotebookEdit but KEEPS Bash and MCP tools, so it is not a lockdown.
+For a hard write+network lockdown that still honors per-stage `opts.model`/`opts.effort`, use a custom minimal-tools type — e.g. create **`~/.claude/agents/readonly-worker.md`** (`name`, `description`, `tools: Read, Grep, Glob`, no model/effort pinned; not shipped with this pack) as your reusable default. Built-in `Explore` blocks Edit/Write/NotebookEdit but KEEPS Bash and MCP tools, so it is not a lockdown.
 
 ## Runtime caps and the size guideline (lookup)
 

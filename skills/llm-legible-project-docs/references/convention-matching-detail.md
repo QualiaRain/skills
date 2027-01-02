@@ -10,7 +10,7 @@ The framing: **forks belong in the kitchen drawer.** If a kitchen has the forks 
 
 2. **Surface deviation when you propose it.** If a deviation is genuinely justified (better fit for the use case, an existing project decision, performance), say so explicitly to the owner: *"This deviates from the conventional X. The conventional path would be Y; doing Z because [reason]. Note: this costs fast-inference legibility unless we add a stub at the conventional path."* Let the owner decide. Without this surfacing, the owner can't catch the divergence and the cost accumulates silently across the project's lifetime.
 
-3. **Surface deviation you notice in existing code.** When reading or extending code that already deviates from convention, flag it rather than silently working around it. Offer two paths: (a) align to convention (rename / move), (b) add a stub at the conventional path pointing at the real location. Either resolves the future-inference tax. Doing nothing perpetuates it.
+3. **Surface deviation you notice in existing code.** When reading or extending code that already deviates from convention, flag it rather than silently working around it. Offer two paths: (a) align to convention (rename / move), (b) add a stub at the conventional path pointing at the real location (for a config a tool auto-loads, a working forwarder, never a comment). Either resolves the future-inference tax. Doing nothing perpetuates it.
 
 4. **Naming carries a convention prior too.** "Trade harness" matches expectation; "Trade orchestrator-thingy" doesn't. "ledger" carries a clear schema prior; "deals-log" doesn't. When picking a name for a new module, file, function, or directory, pick from the ecosystem's standard vocabulary unless there's a reason. Novel names are debt.
 

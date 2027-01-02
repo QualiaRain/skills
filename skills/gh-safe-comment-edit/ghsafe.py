@@ -23,8 +23,8 @@ Invariants enforced on every write:
     `--allow-empty` / `--allow-mojibake` override
 
 Exit codes: 0 ok; 1 refused before writing, a usage error, or a gh call failed (the message
-says "the write WAS applied" when the failing call was the re-fetch after a write);
-2 written but the verify found a mismatch.
+says so when the text was, or may have been, written: "the write WAS applied", "most likely
+posted"); 2 written but the verify found a mismatch.
 
 CLI:
   python ghsafe.py get     --repo O/R --kind comment|review-comment|issue|pr --id N [--out F]
@@ -44,6 +44,7 @@ Run `python test_ghsafe.py` for the offline self-test of the pure invariants.
 """
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -156,8 +157,10 @@ def _check_body(body, allow_empty=False, allow_mojibake=False,
 
 def _gh(args, input_bytes=None):
     """Run `gh <args>`; return stdout BYTES. Raises GhError on non-zero with utf-8 stderr."""
+    # With either of these set, gh colours its JSON even into a pipe, and then it cannot be parsed.
+    env = {k: v for k, v in os.environ.items() if k not in ("CLICOLOR_FORCE", "GH_FORCE_TTY")}
     try:
-        r = subprocess.run(["gh"] + args, input=input_bytes, capture_output=True)
+        r = subprocess.run(["gh"] + args, input=input_bytes, capture_output=True, env=env)
     except FileNotFoundError:
         raise GhError("gh not found on PATH - install GitHub CLI and run `gh auth login`")
     if r.returncode != 0:
@@ -248,8 +251,11 @@ def post_comment(repo, issue_number, body, verify=True, allow_mojibake=False):
     payload = json.dumps({"body": clean}).encode("utf-8")
     raw = _gh(["api", "-X", "POST", "repos/%s/issues/%s/comments" % (repo, issue_number),
                "--input", "-"], input_bytes=payload)
-    obj = json.loads(raw.decode("utf-8"))
-    cid = obj["id"]
+    try:
+        cid = json.loads(raw.decode("utf-8"))["id"]
+    except (ValueError, KeyError, TypeError) as e:
+        raise GhError("gh reported success, so the comment was most likely posted, but the answer could not be "
+                      "read (%s: %s); look at the thread before any retry" % (type(e).__name__, e))
     if verify:
         try:
             _verify(repo, "comment", cid, clean)

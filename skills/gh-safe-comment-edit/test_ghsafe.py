@@ -475,6 +475,39 @@ try:
 finally:
     ghsafe.subprocess.run = real_run
 
+
+# --- gh colours its JSON even into a pipe when one of these is set, and then it cannot be parsed ---
+class _Ok:
+    returncode, stdout, stderr = 0, b"{}", b""
+passed_on = {}
+def _record(*a, **k):
+    passed_on.update(k["env"] if k.get("env") is not None else os.environ)
+    return _Ok()
+forced = {"CLICOLOR_FORCE": "1", "GH_FORCE_TTY": "100", "GHSAFE_TEST": "kept"}
+os.environ.update(forced)
+ghsafe.subprocess.run = _record
+try:
+    ghsafe._gh(["api", "x"])
+    check("gh is started without what forces colour", not {"CLICOLOR_FORCE", "GH_FORCE_TTY"} & set(passed_on))
+    check("gh gets the rest of the environment", passed_on.get("GHSAFE_TEST") == "kept" and "PATH" in map(str.upper, passed_on))
+finally:
+    ghsafe.subprocess.run = real_run
+    for name in forced:
+        del os.environ[name]
+
+# --- an answer to a POST that cannot be read does not look as if nothing was posted ---
+try:
+    for answer in (b"\x1b[1;37m{\x1b[m", b"<html>", b"", b"[]", b"{}"):
+        ghsafe._gh = lambda args, input_bytes=None: answer
+        rc, out, err = run_cli(["post", "--repo", "o/r", "--issue", "7", "--body-file", tmpfile(b"hi\n")])
+        check("post with the answer %r says that it was most likely posted" % answer,
+              rc == 1 and out == "" and "most likely posted" in err)
+finally:
+    ghsafe._gh = real_gh
+    for path in made:
+        if os.path.exists(path):
+            os.remove(path)
+
 print()
 if fails:
     print("FAILED: " + ", ".join(fails))

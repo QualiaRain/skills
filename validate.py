@@ -27,12 +27,14 @@ And for every script of the pack, in a skill or not:
   - a .sh file has no CRLF line endings (bash reads the CR as part of each command)
   - a .ps1 file with non-ASCII text starts with a BOM (Windows PowerShell 5.1 reads a BOM-less
     script as the ANSI code page, which garbles it)
-And pack-wide: every folder under skills/ has a SKILL.md, in exactly that spelling; README skill
-count and the issue-template dropdown match the folders; no query is a should-trigger case in two
-skills' eval sets; and every test file is run by a workflow under .github/workflows/: a test_*.py
-or *.test.js by its name in a command that runs tests (and by its folder, if another test has that
-name too), a *.Tests.ps1 by name or through a Pester runner (.ps1 calling Invoke-Pester) in its
-folder or one above that a workflow names by path.
+And pack-wide: every folder under skills/ has a SKILL.md, in exactly that spelling; nothing under
+skills/ is a symbolic link (a ZIP of the skill would hold what it leads to); the files that it reads
+are UTF-8; every .json in a skill parses, and with PyYAML every workflow; the skill count and list in
+the README and the issue-template dropdown match the folders; no query is a should-trigger case in
+two skills' eval sets; and every test file is run by a workflow under .github/workflows/: a
+test_*.py or *.test.js by its name in a command that runs tests (and by its folder, if another test
+has that name too), a *.Tests.ps1 by name or through a Pester runner (.ps1 calling Invoke-Pester) in
+its folder or one above that a workflow names by path.
 
 Warnings, per SKILL.md:
   - a frontmatter key no surface documents (likely a typo: `allowed_tools`, `when-to-use`)

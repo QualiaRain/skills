@@ -232,8 +232,19 @@ Describe 'Redact: built-in layer (profile path, user, host, domain)' {
     }
 
     It 'replaces a name behind an encoded character, such as %5C for a backslash' {
-        $text = 'viewer?file=C%3A%5CUsers%5Cjdoe%5CMy%20jdoe.jpg&share=%2F%2Fjdoe-desktop%2Fx'
-        Redact $text $rules | Should -Be 'viewer?file=C%3A%5CUsers%5C[USER]%5CMy%20[USER].jpg&share=%2F%2F[HOST]%2Fx'
+        $text = 'viewer?file=E%3A%5COld%5Cjdoe%5CMy%20jdoe.jpg&share=%2F%2Fjdoe-desktop%2Fx'
+        Redact $text $rules | Should -Be 'viewer?file=E%3A%5COld%5C[USER]%5CMy%20[USER].jpg&share=%2F%2F[HOST]%2Fx'
+    }
+
+    It 'replaces a name with a space or an accented letter as links write it: <User> in <Line>' -ForEach @(
+        @{ User = 'John Doe'; Line = '/mnt/e/John%20Doe/x ?f=E%3A%5COld%5CJohn%20Doe%5Cx ?q=john+doe'; Want = '/mnt/e/[USER]/x ?f=E%3A%5COld%5C[USER]%5Cx ?q=[USER]' }
+        @{ User = "Jos$([char]0xE9) Ruiz"; Line = '/mnt/e/Jos%C3%A9%20Ruiz/x jos%c3%a9+ruiz'; Want = '/mnt/e/[USER]/x [USER]' }
+        @{ User = "Jos$([char]0xE9)"; Line = 'file:///C:/Users/Jos%C3%A9/x file:///c%3A/Users/Jos%C3%A9/y'; Want = 'file:///%USERPROFILE%/x file:///%USERPROFILE%/y' }
+        @{ User = 'John Doe'; Line = 'C%3A%5CUsers%5CJohn%20Doe%5Cx'; Want = '%USERPROFILE%%5Cx' }
+        @{ User = 'John Doe'; Line = '/mnt/e/John%20Doering/x John%2FDoe JohnDoe'; Want = '/mnt/e/John%20Doering/x John%2FDoe JohnDoe' }
+        @{ User = "Jos$([char]0xE9)"; Line = '/mnt/e/Jos%C3%A8/x Jose'; Want = '/mnt/e/Jos%C3%A8/x Jose' }
+    ) {
+        Redact $Line (New-TestRules -UserName $User) | Should -Be $Want
     }
 
     It 'leaves a name inside a longer word alone' {
@@ -321,6 +332,18 @@ Describe 'Redact: fenced folders (-RedactDirs and fenced_dirs)' {
         Redact $Line (New-TestRules -RedactDirs 'D:/Tax Returns', "D:/O'Neil") | Should -Be $Want
     }
 
+    It 'finds a folder in a link, which may have any other character than a letter or digit as %XX: <Line>' -ForEach @(
+        @{ Line = '"--folder-uri=file:///d%3A/Private/plan.md" -q'; Want = '"--folder-uri=file:///[FENCED]" -q' }  # VS Code
+        @{ Line = '"--open=D%3A%5CPrivate%5Cplan.pdf" -q'; Want = '"--open=[FENCED]" -q' }
+        @{ Line = '"?f=d%3a%2fprivate%2fplan.pdf"'; Want = '"?f=[FENCED]"' }
+        @{ Line = '"file:///D:/M%C3%BCller%20&%20S%C3%B6hne/plan.pdf"'; Want = '"file:///[FENCED]"' }
+        @{ Line = '"?f=D:/M%c3%bcller+%26+S%c3%b6hne/plan.pdf"'; Want = '"?f=[FENCED]"' }
+        @{ Line = '"?f=E%3A%5COld%5CPrivate%5Cx" "E%3A%2FOld%2FPrivate"'; Want = '"?f=E%3A%5COld%5C[FENCED-NAME]" "E%3A%2FOld%2F[FENCED-NAME]"' }
+        @{ Line = '"file:///D:/M%C3%B6ller/x" "D%3A%5CPublic%5Cx" "E%3A%5CPrivateer%5Cx" 5CPrivate/x'; Want = '"file:///D:/M%C3%B6ller/x" "D%3A%5CPublic%5Cx" "E%3A%5CPrivateer%5Cx" 5CPrivate/x' }
+    ) {
+        Redact $Line (New-TestRules -RedactDirs 'D:/Private', "D:/M$([char]0xFC)ller & S$([char]0xF6)hne") | Should -Be $Want
+    }
+
     It 'leaves dates alone when a fenced folder is called like a year or a month: <Line>' -ForEach @(
         @{ Line = 'LastBoot: 12/31/2025 10:00:00, 01/12/2026 10:00:00'; Want = 'LastBoot: 12/31/2025 10:00:00, 01/12/2026 10:00:00' }
         @{ Line = 'LastBoot: 2025/12/31 10:00:00, 2026/01/12 10:00:00'; Want = 'LastBoot: 2025/12/31 10:00:00, 2026/01/12 10:00:00' }
@@ -394,10 +417,9 @@ Describe 'Redact: fenced folders (-RedactDirs and fenced_dirs)' {
         Redact 'open D:\taxes\returns\2025.pdf' (New-TestRules -RedactDirs 'D:\taxes\returns') | Should -Be 'open [FENCED]'
         Redact 'open D:\My Clients\Acme\x.pdf' (New-TestRules -RedactDirs 'D:/My Clients/Acme') | Should -Be 'open [FENCED]'
         Redact 'open D:\50% off 20% tax\x.pdf' (New-TestRules -RedactDirs 'D:/50% off 20% tax') | Should -Be 'open [FENCED]'
-        foreach ($name in 'M%C3%BCller', 'My%20Private%20Files', '%E6%97%A5%E6%9C%AC') {  # encoded, as SKILL.md says to list them
+        foreach ($name in 'M%C3%BCller', 'My%20Private%20Files', '%E6%97%A5%E6%9C%AC') {  # as copied from a link
             Redact "`"file:///D:/$name/x.html`"" (New-TestRules -RedactDirs "D:/$name") | Should -Be '"file:///[FENCED]"'
         }
-        Redact 'x.exe --open=D%3A%5CPrivate%5Cplan.pdf' (New-TestRules -RedactDirs '/D%3A%5CPrivate') | Should -Be 'x.exe --open=[FENCED]'
         Redact 'open \\srv\share\Tax\x.pdf' (New-TestRules -RedactDirs '\\srv\share\Tax') | Should -Be 'open \\[FENCED]'
         Redact 'open /mnt/d/Tax/x.pdf' (New-TestRules -RedactDirs '/mnt/d/Tax') | Should -Be 'open /[FENCED]'
     }
@@ -451,7 +473,10 @@ Describe 'New-RedactionRules: fenced_drives normalisation' {
         @{ Line = 'bash "/x/Tax Returns/run.sh"'; Want = 'bash "[FENCED]"' }
         @{ Line = '"\\nas\x$\Tax Returns\2025.pdf"'; Want = '"\\nas\[FENCED]"' }
         @{ Line = '7z.exe x E:\a.zip "-oX:\Tax Returns\out"'; Want = '7z.exe x E:\a.zip "-o[FENCED]"' }
+        @{ Line = '"--folder-uri=file:///x%3A/Tax%20Returns" -q'; Want = '"--folder-uri=file:///[FENCED]" -q' } # VS Code
+        @{ Line = '"?f=file%3A%2F%2F%2FX%3A%5CTax%20Returns%5C2025.pdf"'; Want = '"?f=file%3A%2F%2F%2F[FENCED]"' }
         @{ Line = 'index:/foo https://host/x/y bash /d/x/foo'; Want = 'index:/foo https://host/x/y bash /d/x/foo' }
+        @{ Line = '?f=index%3A%2Ffoo&x=%3A%2Fbar 0x%3A/foo'; Want = '?f=index%3A%2Ffoo&x=%3A%2Fbar 0x%3A/foo' }
     ) {
         Redact $Line (New-TestRules -Config ([pscustomobject]@{ fenced_drives = @('X:') })) | Should -Be $Want
     }

@@ -106,8 +106,9 @@ function New-RedactionRules {
         $dir = ((Get-LongPath $dir) -replace '\\', '/').TrimEnd('/')
         # None of these would match the folder it was meant to name: "D:\taxes" in JSON is D:<TAB>axes, a file
         # that is not UTF-8 gives U+FFFD for each accented letter, D:\taxes without quotes in Git Bash arrives
-        # as D:taxes, a * stands for nothing here, nor does $env:X, nor %X% when X is not set.
-        if ($_ -isnot [string] -or $_ -match '[\x00-\x1f\ufffd*?"<>|]' -or $dir -match '%\w+%|\$\{?env:' -or $dir -notmatch '^(?:[A-Za-z]:?$|[A-Za-z]:/|/.)') {
+        # as D:taxes, a * stands for nothing here, nor does $env:X, nor %X% when X is not set. %20, %C3%BC
+        # and the like in an encoded name are no %X%.
+        if ($_ -isnot [string] -or $_ -match '[\x00-\x1f\ufffd*?"<>|]' -or $dir -match '(?<!%[0-9a-f]{2})%(?!\d|[0-9a-f]{2}%[89ab][0-9a-f])\w+%|\$\{?env:' -or $dir -notmatch '^(?:[A-Za-z]:?$|[A-Za-z]:/|/.)') {
             throw "Redaction: the folder '$($_ -replace '[\x00-\x1f\ufffd]', '?')' is not a full path in plain text. Write D:/x, not D:\x, without a wildcard or a variable that is not set, and save the file as UTF-8 if it comes from the config - refusing to run."
         }
         $dir

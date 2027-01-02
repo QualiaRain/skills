@@ -14,6 +14,7 @@ Errors, per skills/<name>/SKILL.md:
     ignored, where it is certain that they are code)
   - a `scripts/...`, `references/...` (etc.) file path the SKILL.md names exists in the skill
     (or in the pack skill named just before it)
+  - no bundled .md shows a home folder with a person's name in it
   - the body has a "Feedback" heading (the README promises every skill ends with one; a topic such
     as "Feedback loops" is none)
   - bundled Python compiles; shell / JS scripts pass a syntax check (when the tool exists)
@@ -35,6 +36,7 @@ Warnings, per SKILL.md:
   - a frontmatter key no surface documents (likely a typo: `allowed_tools`, `when-to-use`)
   - SKILL.md over 500 lines (Anthropic's guidance: move detail into reference files)
   - `description` + `when_to_use` over 1,536 chars (Claude Code cuts the listing there)
+  - "he", "her" and the like in a bundled .md: a public skill speaks of "the owner"
 And pack-wide: a .py/.sh/.ps1/.js script in a skill that no test file names.
 
 Usage: python3 validate.py [pack-root]
@@ -78,6 +80,12 @@ TARGET_TITLE = (r"""(?:<((?:\\.|[^<>\n\\])*)>|((?:\\.|\((?:\\.|[^()\s\\])*\)|[^(
                 r"""(?:\s+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\)))?""")
 LINKS = (re.compile(r"\]\(\s*%s\s*\)" % TARGET_TITLE),
          re.compile(r"^ {0,3}\[(?!\^)(?:\\.|[^\[\]\\])+\]:[ \t]*%s[ \t]*$" % TARGET_TITLE, re.M))
+
+# A public pack shows no one's home folder: what follows is a placeholder (<you>, [name], $USER) or a
+# stand-in word. "He" and "his" are how notes about one person got in before.
+HOME_FOLDER = re.compile(r"(?:[A-Za-z]:[\\/]+Users[\\/]+|/(?:home|Users|c/Users)/)"
+                         r"(?!(?:you|me|user|username|name|runner|public|default)\b)[A-Za-z][\w.-]*", re.I)
+ONE_PERSON = re.compile(r"\b(?:he|his|him|himself|she|her|hers|herself)\b", re.I)
 
 errors = []
 warnings = []
@@ -784,8 +792,16 @@ for name in names:
             cmd = None
             check_bytes(rel)
             if f.endswith(".md"):
+                src = text if f == "SKILL.md" else read(rel) or ""
+                for n, line in enumerate(src.split("\n"), 1):
+                    m = HOME_FOLDER.search(line)
+                    if m:
+                        err(f"{rel}:{n}", f"home folder of a person ({m.group()}); write <you> for the name")
+                    m = ONE_PERSON.search(line)
+                    if m:
+                        warn(f"{rel}:{n}", f"{m.group()!r} reads like notes about one person; write \"the owner\" or \"they\"")
                 # frontmatter holds no links
-                md = without_code(body if f == "SKILL.md" else read(rel) or "")
+                md = without_code(body if f == "SKILL.md" else src)
                 for m in (m for link in LINKS for m in link.finditer(md)):
                     target = m.group(1) or m.group(2) or ""
                     path = re.split(r"[?#]", target, maxsplit=1)[0]
@@ -841,13 +857,14 @@ readme = read("README.md")
 for n in re.findall(r"\b(\d+) (?:Claude Code )?skills\b", readme or ""):
     if int(n) != len(names):
         err("README.md", f"says {n} skills, pack has {len(names)}")
-for name in names:
-    if readme is not None and f"`{name}`" not in readme:
-        err("README.md", f"skill {name!r} not listed")
 m = re.search(r"^## The \d+ skills\n(.*?)(?=^## |\Z)", readme or "", re.M | re.S)
-for listed in re.findall(r"^- `([a-z0-9-]+)`", m.group(1) if m else "", re.M):
-    if listed not in names:
-        err("README.md", f"lists {listed!r}, which is no skill of this pack")
+listed = re.findall(r"^- `([a-z0-9-]+)`", m.group(1), re.M) if m else re.findall(r"`([^`\n]+)`", readme or "")
+for name in names:
+    if readme is not None and name not in listed:
+        err("README.md", f"skill {name!r} not listed")
+for name in listed if m else []:
+    if name not in names:
+        err("README.md", f"lists {name!r}, which is no skill of this pack")
 
 tmpl = os.path.join(ROOT, ".github", "ISSUE_TEMPLATE", "skill-report.yml")
 if os.path.exists(tmpl):

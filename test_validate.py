@@ -181,6 +181,24 @@ class ValidateTest(unittest.TestCase):
                               "        working-directory: skills/pc-health-sweep/scripts\n")
         self.assertPasses()
 
+    def test_lists_of_skills(self):
+        form = os.path.join(".github", "ISSUE_TEMPLATE", "skill-report.yml")
+        for rel, old, new, problem in (
+                ("README.md", "19 Claude Code skills", "18 Claude Code skills", "README.md: says 18 skills, pack has 19"),
+                # Named elsewhere in the README too, but the list is where a reader looks.
+                ("README.md", "- `mouse-dpi` \u2014", "- mouse \u2014", "README.md: skill 'mouse-dpi' not listed"),
+                (form, "mouse-dpi, ", "", "dropdown missing 'mouse-dpi'")):
+            with self.subTest(problem=problem):
+                with open(os.path.join(self.root, rel), encoding="utf-8") as fh:
+                    before = fh.read()
+                self.edit(rel, old, new)
+                self.assertFails(problem)
+                self.write(rel, before.encode("utf-8"))
+
+    def test_shell_script_that_does_not_parse(self):
+        self.write(os.path.join("skills", "gh-comment-watch", "scripts", "broken.sh"), b"if true; then\n")
+        self.assertFails("broken.sh: syntax check failed")
+
     def test_name_that_is_no_longer_a_skill(self):
         self.edit("README.md", "- `mouse-dpi`", "- `old-skill` - renamed.\n- `mouse-dpi`")
         self.assertFails("README.md: lists 'old-skill'")
@@ -351,6 +369,7 @@ class InputFormsTest(unittest.TestCase):
                             (self.NAME + 'description: ""', "empty description"),
                             (self.NAME + "description: # todo", "empty description"),
                             (self.NAME + "description: >+\n  Watch <tag>.", "contains < or >"),
+                            (self.NAME + 'description: "Fires when a > b."', "contains < or >"),
                             (self.NAME + "description: Not for audio (windows-audio-endpoints).", "unshipped skill"),
                             (self.NAME + 'description: "%s"' % ("x" * 1025), "1025 chars"),
                             ("name: other # demo\ndescription: Watch.", "does not match folder"),
@@ -559,6 +578,35 @@ class InputFormsTest(unittest.TestCase):
         for heading in ("## Feedback loops in hook design", "### Feedback-driven retries"):
             with self.subTest(heading=heading):
                 self.assertIn('no "Feedback" heading', self.verdict(body=heading + "\nx\n", feedback=False))
+
+    def test_names(self):
+        for name, problem in (("my--helper", "breaks the naming rule"), ("My-helper", "breaks the naming rule"),
+                              ("x" * 65, "breaks the naming rule"), ("claude-helper", "uses a reserved word"),
+                              ("h2-o", None), ("x" * 64, None)):
+            with self.subTest(name=name):
+                self.write("README.md", "`demo` `%s`" % name)
+                self.write("skills/%s/SKILL.md" % name, "---\nname: %s\ndescription: W.\n---\n## Feedback\n" % name)
+                out = self.verdict()
+                shutil.rmtree(os.path.join(self.root, "skills", name))
+                if problem:
+                    self.assertIn(problem, out)
+                else:
+                    self.assertEqual(out, "OK: 2 skills valid.\n")
+
+    def test_personal_text(self):
+        for body in ("Open C:\\Users\\<you>\\x, C:/Users/[name]/x, /home/you/x, /Users/$USER/x, %USERPROFILE%\\x.\n",
+                     "Anything under C:\\Users\\ or /home/ counts; so does `~/.claude/skills/`.\n", "Ask the owner; they decide.\n"):
+            with self.subTest(body=body):
+                self.assertEqual(self.verdict(body=body), "OK: 1 skills valid.\n")
+        for body in ("Open C:\\Users\\jsmith\\x.\n", "`/home/jsmith/x`\n", "See /Users/jane.smith.\n", '"C:\\\\Users\\\\jsmith"\n'):
+            with self.subTest(body=body):
+                self.assertIn("SKILL.md:6: home folder of a person", self.verdict(body=body))
+                self.write("skills/demo/references/r.md", "\n" + body)
+                self.assertIn("skills/demo/references/r.md:2: home folder of a person", self.verdict())
+                os.remove(os.path.join(self.root, "skills", "demo", "references", "r.md"))
+        out = self.verdict(body="He prefers it short.\n")
+        self.assertIn("warning: skills/demo/SKILL.md:6: 'He' reads like notes about one person", out)
+        self.assertIn("OK: 1 skills valid. 1 warning(s).", out)
 
     def test_folder_without_a_skill(self):
         self.write("skills/.DS_Store", "x")  # a stray file ships nowhere

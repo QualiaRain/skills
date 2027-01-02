@@ -67,6 +67,16 @@ function Get-LongPath([string]$Path) {
     if ($Path -match '^(?:[A-Za-z]:|[\\/])[\\/]') { try { return [IO.Path]::GetFullPath($Path) } catch { } }
     $Path
 }
+# A name as a pattern. In a URL any character but a letter or digit can be %XX (%C3%BC for an accented letter, %20
+# or + for a space). A command line may have a backslash before a space, and an apostrophe twice.
+function Get-NamePattern([string]$Name) {
+    [regex]::Replace($Name, '[\ud800-\udbff][\udc00-\udfff]|[^A-Za-z0-9]', {
+        param($m)
+        $plain = switch ($m.Value) { ' ' { '\\? |\+' } "'" { "'{1,2}" } default { [regex]::Escape($m.Value) } }
+        $encoded = ([Text.Encoding]::UTF8.GetBytes($m.Value) | ForEach-Object { '%{0:X2}' -f $_ }) -join ''
+        "(?:$plain|$encoded)"
+    })
+}
 # The parts of a folder's path as patterns. Each part of an existing path on a drive matches by both names.
 # This asks Windows for the folder's own names, never for what is in it. A share is not asked: one that is
 # offline would hold up the sweep.
@@ -75,8 +85,7 @@ function Get-PathPart([string]$Path) {
     $parent = ''
     foreach ($part in ($Path -split '[\\/]+' | Where-Object { $_ })) {
         $parent += "$part\"
-        # A command line may have a backslash before a space, or %20 for it, and an apostrophe twice.
-        $name = [regex]::Escape($part).Replace('\ ', '(?:\\? |%20)').Replace("'", "'{1,2}")
+        $name = Get-NamePattern $part
         $short = ''
         # Nothing exists below a folder that does not, so ask no further: on a dead network drive each question takes seconds.
         if ($fso) { try { $short = $fso.GetFolder($parent).ShortName } catch { $fso = $null } }
@@ -124,6 +133,9 @@ function New-RedactionRules {
     # a line end or two spaces (a table column) end it. Unquoted, it takes the text after it too. Defender
     # writes a file inside an archive as D:\mail.zip->plan.exe, so -> does not end it.
     $tail = '(?:->|[^\t\r\n "<>|])*(?: (?:->|[^\t\r\n "<>|])+)*'
+    # A URL can have %5C or %2F for a slash, and a name can start right behind such a character.
+    $slash = '(?:[\\/]|%5C|%2F)'
+    $start = '(?:(?<![A-Za-z0-9])|(?<=%[0-9a-f]{2}))'
     $patterns = New-Object System.Collections.Generic.List[string]
     # Bare folder names are DERIVED from the same config, never hard-coded here: a second copy of the
     # fenced list living in a script is exactly the drift this redaction exists to prevent.
@@ -131,7 +143,7 @@ function New-RedactionRules {
     foreach ($d in $fencedDirs) {
         $parts = @(Get-PathPart $d)
         # This takes D:\Taxes too when D:/Tax is listed: better that than a folder left out by one letter.
-        $patterns.Add('(?i)' + ($parts -join '[\\/]+') + $tail)
+        $patterns.Add('(?i)' + ($parts -join ($slash + '+')) + $tail)
         foreach ($p in Get-VariablePattern $d) { $patterns.Add('(?i)' + $p + $tail) }
         # A path can reach the folder in more ways than a list could hold (/mnt/d/Tax, %OneDrive%\Tax,
         # \Device\HarddiskVolume5\Tax, a backup in E:\old\Tax), so any path is cut at a folder of that name.
@@ -141,10 +153,10 @@ function New-RedactionRules {
         if ($d -eq "$UserProfile".Replace('\', '/')) { $leaf = '(?:' + $leaf + '|%USERNAME%|\$\{?env:USERNAME\}?)' }  # the whole profile
         # Nor is the 2025 of 12/31/2025 such a folder. Numbers that go on as a path are no date: Backup 2024/2025/x.
         $notInDate = if ($d -match '/\d{1,4}$') { '(?<!(?<![\w\\/])(?:\d+/){1,2}(?=\d+(?:/\d+)?(?![-\w\\/]|\.\w)))' }
-        $leafNames.Add('(?i)(?<=[\\/]|->)' + $notInDate + $leaf + '(?:[\\/]' + $tail + '|(?=\.?(?:[\s"''<>|:;,)\]}]|$)))')
+        $leafNames.Add('(?i)(?<=' + $slash + '|->)' + $notInDate + $leaf + '(?:' + $slash + $tail + '|(?=\.?(?:[\s"''<>|:;,)\]}]|$)))')
     }
     # Built-in layer: applied after the fenced paths (which may sit under the profile), longest value first.
-    $profilePattern = if ($UserProfile) { '(?i)' + (@(Get-PathPart $UserProfile) -join '[\\/]+') + '(?![A-Za-z0-9])' }
+    $profilePattern = if ($UserProfile) { '(?i)' + (@(Get-PathPart $UserProfile) -join ($slash + '+')) + '(?![A-Za-z0-9])' }
     $builtin = New-Object System.Collections.Generic.List[object]
     # Longest first: a host named after its user (JOHN-DESKTOP) must become [HOST], not [USER]-DESKTOP.
     $namePairs = @(@($UserName, '[USER]'), @($ComputerName, '[HOST]'), @($UserDomain, '[DOMAIN]')) |
@@ -154,7 +166,7 @@ function New-RedactionRules {
         if ($pair[0] -and $pair[0].Length -ge 3) {
             # Parenthesize the pattern: in PowerShell ',' binds tighter than '+', so @('a' + 'b', 'c')
             # is ONE string ('a' + ('b','c')), not a pattern/replacement pair, and redaction silently fails.
-            $builtin.Add(@(('(?i)(?:(?<![A-Za-z0-9])|(?<=%[0-9a-f]{2}))' + [regex]::Escape($pair[0]) + '(?![A-Za-z0-9])'), $pair[1]))
+            $builtin.Add(@(('(?i)' + $start + (Get-NamePattern $pair[0]) + '(?![A-Za-z0-9])'), $pair[1]))
         }
     }
     $excludedLetters = @()
@@ -164,8 +176,10 @@ function New-RedactionRules {
         # Normalise to 'X:' so a bare 'X' cannot turn into a pattern that redacts every standalone letter X.
         $drv = $letter + ':'
         $excludedLetters += $letter
-        # X:\, also behind a switch as in -oX:\, X$\ in \\host\X$\, and /x/, /mnt/x/ or /cygdrive/x/ in Git Bash, WSL and Cygwin.
-        $patterns.Add('(?i)(?:(?<![A-Za-z0-9])(?:X[:$]|/X(?=/))|(?<=[\s"''][-/][A-Za-z])X:|/(?:mnt|cygdrive)/X(?=/))[\\/]'.Replace('X', $letter) + $tail)
+        # X:\, also behind a switch as in -oX:\, X%3A/ in a URL, X$\ in \\host\X$\, and /x/, /mnt/x/ or /cygdrive/x/ in
+        # Git Bash, WSL and Cygwin.
+        $drivePattern = '(?i)(?:' + $start + 'X(?:[:$]|%3A)|(?<![A-Za-z0-9])/X(?=/)|(?<=[\s"''][-/][A-Za-z])X:|/(?:mnt|cygdrive)/X(?=/))'
+        $patterns.Add($drivePattern.Replace('X', $letter) + $slash + $tail)
         $patterns.Add('(?i)(?<![A-Za-z0-9])' + [regex]::Escape($drv) + '(?![A-Za-z0-9])')
         foreach ($p in Get-VariablePattern $drv) { $patterns.Add('(?i)' + $p + $tail) }
     }

@@ -83,15 +83,15 @@ the output folder as given):
   {"fenced_dirs": ["C:/path/one", "D:/Private"], "fenced_drives": ["X:"]}
   ```
 
-  Matching paths become `[FENCED]`. Any other path is cut where a slash leads to a folder with the name of a
-  fenced one: `/mnt/d/Private/x.pdf` becomes `/mnt/d/[FENCED-NAME]`, and so do `%OneDrive%\Private\x.pdf` and
-  a backup in `E:\Old\Private`. The lists of volumes, mapped drives and shares leave fenced ones out. Names
-  contain spaces, so an unquoted fenced path takes the text after it too, up to a double space. Write folders
-  with `/`, and drives as `"X:"`; a bare `"X"` is treated the same.
+  Matching paths become `[FENCED]`, percent-encoded ones in URLs too (`file:///d%3A/Private/x`). Any other path is
+  cut where a slash leads to a folder with the name of a fenced one: `/mnt/d/Private/x.pdf` becomes
+  `/mnt/d/[FENCED-NAME]`, and so do `%OneDrive%\Private\x.pdf` and a backup in `E:\Old\Private`. The lists of
+  volumes, mapped drives and shares leave fenced ones out. Names contain spaces, so an unquoted fenced path takes
+  the text after it too, up to a double space. Write folders with `/`, and drives as `"X:"`; a bare `"X"` is treated
+  the same.
 
-  These get past it: a share, link or encoded form with another name (`M%C3%BCller`), or a path whose slashes are
-  encoded (write it as `/D%3A%5CPrivate`) - list those too; a relative path that starts with the folder
-  (`Private\x.py`); and, for a fenced drive, a message that names only its volume
+  These get past it: a share, junction or symbolic link with another name - list it too; a relative path that
+  starts with the folder (`Private\x.py`); and, for a fenced drive, a message that names only its volume
   (`\Device\HarddiskVolume5\...`) or no drive - list the private folders on that drive as well.
 - **Fail closed:** if the config file exists but is unreadable, malformed, has neither key, or has another
   key with "fenc" in its name (`fenced_dir`, `fence_drives`), or if a folder is no full path (`tax`, `D:tax`,

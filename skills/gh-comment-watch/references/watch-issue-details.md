@@ -93,8 +93,8 @@ The script normally runs until Monitor's deadline ends it. It exits by itself, w
 - **No account to exclude.** `GCW_ME` is unset and `gh api user` failed three times (after waits of
   0, 15 and 30 seconds; the error is in `.err`). It refuses to run with an empty exclusion, which
   would make your own replies look like new comments. Fix `gh auth` or set `GCW_ME`.
-- **A setting it cannot use.** `GCW_DIR` cannot be created or written to, or `sleep` rejects
-  `GCW_INTERVAL`. The message on stderr says which.
+- **A setting it cannot use.** `GCW_DIR` cannot be created or written to, one of the state files in
+  it is a symbolic link, or `sleep` rejects `GCW_INTERVAL`. The message on stderr says which.
 - **An event could not be printed or recorded.** Nobody is reading any more (Claude Code is gone) or
   the disk is full. The event is left unrecorded, so the next launch reports it; `.err` gets a
   `stopped: an event could not be printed or recorded` line.

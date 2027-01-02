@@ -178,56 +178,10 @@ class ValidateTest(unittest.TestCase):
         self.assertFails("skills/mouse-dpi/scripts/orphan.Tests.ps1: not run by any workflow")
 
     def test_step_must_enter_the_folder_of_the_test(self):
-        # A step runs test_watch_issue, but the one in gh-comment-watch.
+        # A step runs test_watch_issue, but the one in gh-comment-watch. InputFormsTest has the ways to run a test.
         self.write(os.path.join("skills", "pc-health-sweep", "scripts", "test_watch_issue.py"), b"")
         self.assertFails("skills/pc-health-sweep/scripts/test_watch_issue.py: not run by any workflow")
-        with open(os.path.join(self.root, WORKFLOW), encoding="utf-8") as fh:
-            before = fh.read()
-        folder = "skills/pc-health-sweep/scripts"
-        for step in ("  a:\n    steps:\n      - run: python3 -m unittest test_watch_issue\n        working-directory: %s\n" % folder,
-                     "  a:\n    steps:\n      - run: python3 -m unittest test_watch_issue\n        working-directory: %s/\n" % folder,
-                     "  a:\n    steps:\n      - run: python3 %s/test_watch_issue.py\n" % folder,
-                     # by the rest of its path, from a folder above
-                     "  a:\n    steps:\n      - run: python3 scripts/test_watch_issue.py\n        working-directory: skills/pc-health-sweep\n",
-                     "  a:\n    steps:\n      - run: cd skills/pc-health-sweep/ && python3 scripts/test_watch_issue.py\n",
-                     "  a:\n    defaults:\n      run:\n        working-directory: %s\n    steps:\n      - run: python3 -m unittest test_watch_issue\n" % folder):
-            with self.subTest(step=step):
-                self.write(WORKFLOW, (before.rstrip("\n") + "\n" + step).encode("utf-8"))
-                self.assertPasses()
-                self.assertEqual(lint(self.root, pyyaml=False)[0], 0)
-        other = os.path.join(".github", "workflows", "other.yml")
-        self.write(WORKFLOW, before.encode("utf-8"))
-        for text in ("defaults:\n  run:\n    working-directory: %s\njobs:\n  a:\n    steps:\n      - run: python3 -m unittest test_watch_issue\n" % folder,
-                     "jobs:\n  a:\n    steps:\n      - run: |\n          cd %s\n          python3 -m unittest \\\n            test_watch_issue\n" % folder,
-                     "jobs:\n  a:\n    strategy:\n      matrix:\n        dir: [%s]\n    steps:\n      - run: python3 -m unittest test_watch_issue\n"
-                     "        working-directory: ${{ matrix.dir }}\n" % folder,
-                     # the matrix folder by way of env, the step's or the job's
-                     "jobs:\n  a:\n    strategy:\n      matrix:\n        dir: [%s]\n    steps:\n      - run: cd \"$DIR\" && python3 -m unittest test_watch_issue\n"
-                     "        env: {DIR: \"${{ matrix.dir }}\"}\n" % folder,
-                     "jobs:\n  a:\n    env: {DIR: \"${{ matrix.dir }}\"}\n    strategy:\n      matrix:\n        dir: [%s]\n    steps:\n"
-                     "      - run: python3 -m unittest test_watch_issue\n        working-directory: ${{ env.DIR }}\n" % folder,
-                     # a folder from env alone: the workflow's, the job's or the step's
-                     "env: {DIR: %s}\njobs:\n  a:\n    steps:\n      - run: python3 -m unittest test_watch_issue\n        working-directory: ${{ env.DIR }}\n" % folder,
-                     "jobs:\n  a:\n    env: {DIR: %s}\n    steps:\n      - run: python3 -m unittest test_watch_issue\n        working-directory: ${{ env.DIR }}\n" % folder,
-                     "jobs:\n  a:\n    steps:\n      - run: cd \"$DIR\" && python3 -m unittest test_watch_issue\n        env: {DIR: %s}\n" % folder):
-            with self.subTest(text=text):
-                self.write(other, text.encode("utf-8"))
-                self.assertPasses()
-        for text in ("on:\n  push:\n    paths:\n      - %s/test_watch_issue.py\njobs: {}\n" % folder,  # named, but not run
-                     "on: push\njobs:\n  a:\n    steps:\n      - run: ruff check %s/test_watch_issue.py\n" % folder,
-                     "on: push\njobs:\n  a:\n    steps:\n      - run: |\n          cd %s\n          # python3 -m unittest test_watch_issue\n" % folder,
-                     # another job's folder
-                     "on: push\njobs:\n  a:\n    defaults:\n      run:\n        working-directory: %s\n    steps:\n      - run: ls\n" % folder,
-                     # the rest of its path, but from another skill; an env folder that the step does not use
-                     "on: push\njobs:\n  a:\n    steps:\n      - run: python3 scripts/test_watch_issue.py\n        working-directory: skills/gh-comment-watch\n",
-                     "on: push\njobs:\n  a:\n    env: {DIR: %s}\n    steps:\n      - run: python3 -m unittest test_watch_issue\n        working-directory: skills/gh-comment-watch/scripts\n" % folder,
-                     # a matrix folder that another step uses
-                     "on: push\njobs:\n  a:\n    strategy:\n      matrix:\n        dir: [%s]\n    steps:\n      - run: shellcheck ${{ matrix.dir }}/*.sh\n"
-                     "      - run: python3 -m unittest test_watch_issue\n        working-directory: skills/gh-comment-watch/scripts\n" % folder):
-            with self.subTest(text=text):
-                self.write(other, text.encode("utf-8"))
-                self.assertFails("skills/pc-health-sweep/scripts/test_watch_issue.py: not run by any workflow")
-        self.write(other, b"jobs: [\n")
+        self.write(os.path.join(".github", "workflows", "other.yml"), b"jobs: [\n")
         self.assertFails("other.yml: not valid YAML")
 
     def test_lists_of_skills(self):
@@ -261,14 +215,6 @@ class ValidateTest(unittest.TestCase):
         self.assertPasses()
         self.edit(WORKFLOW, step[:-1], "# " + step[:-1])
         self.assertFails("test_sens_calc.py: not run by any workflow")
-        # In quotes, a # starts no comment.
-        for line, runs in (('echo "step # 4"; python3 %s', True), ("echo 'step # 4'; python3 %s", True),
-                           ('echo "step 4"  # python3 %s', False), ("echo it\\'s 4  # it's python3 %s", False)):
-            self.write(os.path.join(".github", "workflows", "other.yml"),
-                       ("jobs:\n  a:\n    steps:\n      - run: |\n          " + line % "skills/mouse-dpi/scripts/test_sens_calc.py" + "\n").encode())
-            for pyyaml in (True, False):
-                with self.subTest(line=line, pyyaml=pyyaml):
-                    self.assertEqual(lint(self.root, pyyaml)[0], 0 if runs else 1)
 
     def test_scripts_outside_skills_are_checked(self):
         rel = os.path.join("tests", "powershell", "helper.ps1")
@@ -347,6 +293,64 @@ class InputFormsTest(unittest.TestCase):
         # Every skill needs a Feedback heading; put it first so it is outside any fence in `body`.
         self.write("skills/demo/SKILL.md", "---\n" + fm + "\n---\n" + ("## Feedback\n" if feedback else "") + body)
         return lint(self.root, pyyaml)[1].replace(NO_PYYAML, "")
+
+    def test_which_steps_run_a_test(self):
+        # demo and two both have a test_a.py. A step runs the one in two; does any run the one in demo?
+        self.write("README.md", "`demo` `two`")
+        self.write("skills/two/SKILL.md", "---\nname: two\ndescription: Watch.\n---\n## Feedback\n")
+        for skill in ("demo", "two"):
+            self.write("skills/%s/scripts/test_a.py" % skill, "")
+        self.write(".github/workflows/two.yml", "jobs:\n  a:\n    steps:\n      - run: python3 skills/two/scripts/test_a.py\n")
+        folder = "skills/demo/scripts"
+        steps = "jobs:\n  a:\n    steps:\n"
+        lines = steps + "      - run: |\n          "
+        unit = "      - run: python3 -m unittest test_a\n"
+        defaults = "%sdefaults:\n%s  run:\n%s    working-directory: " + folder + "\n"
+        matrix = "jobs:\n  a:\n    strategy:\n      matrix:\n        dir: [" + folder + "]\n"
+        runs = (
+            steps + unit + "        working-directory: " + folder + "\n",
+            steps + unit + "        working-directory: " + folder + "/\n",
+            steps + "      - run: python3 " + folder + "/test_a.py\n",
+            lines + "cd " + folder + "\n          python3 -m unittest \\\n            test_a\n",
+            # by the rest of its path, from a folder above
+            steps + "      - run: python3 scripts/test_a.py\n        working-directory: skills/demo\n",
+            steps + "      - run: cd skills/demo/ && python3 scripts/test_a.py\n",
+            # in the folder of all steps, or in one from a matrix, also by way of env
+            defaults % ("", "", "") + steps + unit,
+            "jobs:\n  a:\n" + defaults % (("    ",) * 3) + "    steps:\n" + unit,
+            matrix + "    steps:\n" + unit + "        working-directory: ${{ matrix.dir }}\n",
+            matrix + "    steps:\n      - run: cd \"$DIR\" && python3 -m unittest test_a\n        env: {DIR: \"${{ matrix.dir }}\"}\n",
+            matrix + "    env: {DIR: \"${{ matrix.dir }}\"}\n    steps:\n" + unit + "        working-directory: ${{ env.DIR }}\n",
+            # from env alone: the workflow's, the job's or the step's
+            "env: {DIR: " + folder + "}\n" + steps + unit + "        working-directory: ${{ env.DIR }}\n",
+            "jobs:\n  a:\n    env: {DIR: " + folder + "}\n    steps:\n" + unit + "        working-directory: ${{ env.DIR }}\n",
+            steps + "      - run: cd \"$DIR\" && python3 -m unittest test_a\n        env: {DIR: " + folder + "}\n",
+            # in quotes, a # starts no comment
+            lines + "echo \"step # 4\"; python3 " + folder + "/test_a.py\n",
+            lines + "echo 'step # 4'; python3 " + folder + "/test_a.py\n")
+        does_not = (
+            "on:\n  push:\n    paths:\n      - " + folder + "/test_a.py\njobs: {}\n",  # named, but not run
+            steps + "      - run: ruff check " + folder + "/test_a.py\n",
+            lines + "cd " + folder + "\n          # python3 -m unittest test_a\n",
+            lines + "echo \"step 4\"  # python3 " + folder + "/test_a.py\n",
+            lines + "echo it\\'s 4  # it's python3 " + folder + "/test_a.py\n",
+            # another step is in its folder; the rest of its path, but from another skill
+            "jobs:\n  a:\n" + defaults % (("    ",) * 3) + "    steps:\n      - run: ls\n",
+            steps + "      - run: python3 scripts/test_a.py\n        working-directory: skills/two\n")
+        elsewhere = (  # the file names the folder, which is enough without PyYAML, but the step is not in it
+            matrix + "    steps:\n      - run: shellcheck ${{ matrix.dir }}/*.sh\n" + unit + "        working-directory: skills/two/scripts\n",
+            "jobs:\n  a:\n    env: {DIR: " + folder + "}\n    steps:\n" + unit + "        working-directory: skills/two/scripts\n")
+        for text in runs + does_not + elsewhere:
+            self.write(".github/workflows/other.yml", text)
+            for reader, pyyaml in self.readers.items():
+                if text in elsewhere and not (pyyaml and "yaml" in sys.modules):
+                    continue
+                with self.subTest(text=text, reader=reader):
+                    out = self.verdict(pyyaml=pyyaml)
+                    if text in runs:
+                        self.assertEqual(out, "OK: 2 skills valid.\n")
+                    else:
+                        self.assertIn(folder + "/test_a.py: not run by any workflow", out)
 
     def test_dollar_and_digit_in_the_body(self):
         # Claude Code puts the words typed after /demo there.

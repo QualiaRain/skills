@@ -927,8 +927,9 @@ for key, owners in sorted(eval_claims.items()):
 # A test file nobody runs protects nothing. Some step of a workflow under .github/workflows/ must run
 # every test_*.py (Python unittest) and every *.test.js (node --test): one line of its commands names
 # the program and the file, by its path from the root or from the folder the step is in (but no path with
-# ../ in it), since two skills may have test files of the same name. A *.Tests.ps1 (Pester) counts as run when a step names it, or names
-# a .ps1 runner in its folder or a folder above it (Pester finds tests under the path it is given, subfolders included).
+# ../ in it), since two skills may have test files of the same name. A *.Tests.ps1 (Pester) counts as run
+# when a step names it, or names a .ps1 runner in its folder or a folder above it (Pester finds tests under
+# the path it is given, subfolders included).
 RUNS_TESTS = re.compile(r"(?<![\w.-])(?:python[\d.]*|py|pytest|unittest|node)(?![\w/-])", re.I)
 # Or, in group 1, what may hold a # or a quote and starts no comment: a quoted string, or a character behind a \.
 SHELL_COMMENT = re.compile(r"""(?m)(\\.|"(?:\\.|[^"\\\n])*"|'[^'\n]*')|(?:^|(?<=[ \t]))#.*$""")

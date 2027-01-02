@@ -161,6 +161,39 @@ Describe 'install.ps1 (mouse-dpi)' {
         Get-Content (Join-Path $target 'SKILL.md') | Should -Not -Be 'outdated'
     }
 
+    It 'keeps what was added to <File>, next to the new one' -ForEach @(@{ File = 'games.md' }, @{ File = 'scripts\sens_calc.py' }) {
+        $target = Join-Path $TestDrive "added\$(Split-Path $File -Leaf)"
+        & $install -Target $target | Out-Null
+        & $install -Target $target | Out-Null
+        @(Get-ChildItem $target -Recurse -Filter '*.old-*').Count | Should -Be 0 -Because 'nothing was added yet'
+        Add-Content (Join-Path $target $File) '# my own row'
+        $out = & $install -Target $target | Out-String
+        $kept = @(Get-ChildItem $target -Recurse -Filter '*.old-*')
+        $kept.Count | Should -Be 1
+        $out | Should -Match ([regex]::Escape($kept[0].Name))
+        Get-Content $kept[0].FullName -Raw | Should -Match '# my own row'
+        Get-Content (Join-Path $target $File) -Raw | Should -BeExactly (Get-Content (Join-Path $mouseDir $File) -Raw)
+    }
+
+    It 'takes [ ] in the path of either folder as it is written' {
+        $clone = Join-Path $TestDrive 'clone [a]'
+        New-Item -ItemType Directory -Path $clone | Out-Null
+        Get-ChildItem $mouseDir | Copy-Item -Destination $clone -Recurse
+        $target = Join-Path $TestDrive 'skills [b]\mouse-dpi'
+        $to = Join-Path $target 'baseline.md'
+        & (Join-Path $clone 'install.ps1') -Target $target | Out-Null
+        Test-Path -LiteralPath (Join-Path $target 'scripts\smoke.ps1') | Should -BeTrue
+        Set-Content -LiteralPath (Join-Path $clone 'baseline.md') 'clone copy'
+        Set-Content -LiteralPath $to 'installed copy'
+        & (Join-Path $clone 'install.ps1') -Target $target | Out-Null
+        Get-Content -LiteralPath $to | Should -Be 'installed copy'
+    }
+
+    It 'prints a verify command for the PowerShell it runs in' {
+        $exe = if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh' } else { 'powershell' }
+        & $install -Target (Join-Path $TestDrive 'verify\mouse-dpi') | Out-String | Should -Match "(?m)^verify: $exe "
+    }
+
     It 'refuses to run from a folder with no SKILL.md' {
         $lone = Join-Path $TestDrive 'lone'
         New-Item -ItemType Directory -Path $lone | Out-Null

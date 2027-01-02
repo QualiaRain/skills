@@ -294,6 +294,7 @@ Describe 'Redact: fenced folders (-RedactDirs and fenced_dirs)' {
         @{ Line = 'docker run -v /mnt/d/Clients:/data img'; Want = 'docker run -v /mnt/d/[FENCED-NAME]:/data img' }
         @{ Line = 'E:\old\Clients;C:\lib (E:\old\Clients), E:\old\Clients.'; Want = 'E:\old\[FENCED-NAME];C:\lib (E:\old\[FENCED-NAME]), E:\old\[FENCED-NAME].' }
         @{ Line = 'file:_E:\Backup\Clients.zip->Clients/2025/x.exe'; Want = 'file:_E:\Backup\Clients.zip->[FENCED-NAME]' }   # Defender, a file in an archive
+        @{ Line = '"/mnt/e/Backup 2024/Clients/x.pdf" file:_E:\b.zip->2024/Clients/y.exe'; Want = '"/mnt/e/Backup 2024/[FENCED-NAME]" file:_E:\b.zip->2024/[FENCED-NAME]' }
         @{ Line = 'C:\ClientsApp\x.exe "C:\My Clients\y.exe" E:\Clients.bak\z'; Want = 'C:\ClientsApp\x.exe "C:\My Clients\y.exe" E:\Clients.bak\z' }
     ) {
         Redact $Line (New-TestRules -RedactDirs 'D:/Clients') | Should -Be $Want
@@ -314,6 +315,8 @@ Describe 'Redact: fenced folders (-RedactDirs and fenced_dirs)' {
 
     It 'leaves dates alone when a fenced folder is called like a year or a month: <Line>' -ForEach @(
         @{ Line = 'LastBoot: 12/31/2025 10:00:00, 01/12/2026 10:00:00'; Want = 'LastBoot: 12/31/2025 10:00:00, 01/12/2026 10:00:00' }
+        @{ Line = 'LastBoot: 2025/12/31 10:00:00, 2026/01/12 10:00:00'; Want = 'LastBoot: 2025/12/31 10:00:00, 2026/01/12 10:00:00' }
+        @{ Line = '"/mnt/e/Backup 2024/2025/x.pdf"'; Want = '"/mnt/e/Backup 2024/[FENCED-NAME]"' }
         @{ Line = '"\Device\HarddiskVolume5\2025\x.pdf"'; Want = '"\Device\HarddiskVolume5\[FENCED-NAME]"' }
         @{ Line = '"E:\v1\2025\x.pdf" "/mnt/d/2024/2025/x.pdf"'; Want = '"E:\v1\[FENCED-NAME]" "/mnt/d/2024/[FENCED-NAME]"' }
     ) {
@@ -365,6 +368,7 @@ Describe 'Redact: fenced folders (-RedactDirs and fenced_dirs)' {
         @{ Json = '{"fenced_dirs": ["D:\taxes\returns"]}' }, @{ Json = '{"fenced_dirs": ["D:\backup\finance"]}' }, @{ Json = '{"fenced_dirs": [{"path": "D:/taxes"}]}' },
         @{ Json = '{"fenced_dirs": ["D:/taxes/*"]}' }, @{ Json = '{"fenced_dirs": ["D:taxes"]}' }, @{ Json = '{"fenced_dirs": ["~taxes"]}' },
         @{ Json = '{"fenced_dirs": ["taxes"]}' }, @{ Json = '{"fenced_dirs": ["%NOT_SET_HERE%"]}' }, @{ Json = '{"fenced_dirs": ["$env:OneDrive"]}' },
+        @{ Json = '{"fenced_dirs": ["D:/Clients/%NOT_SET_HERE%"]}' }, @{ Json = '{"fenced_dirs": ["D:/$env:NOT_SET_HERE/x"]}' },
         @{ Json = '{"fenced_dirs": [":OneDrive"]}' }, @{ Json = '{"fenced_dirs": ["/"]}' }  # what bash makes of "$env:OneDrive"; no folder at all
     ) {
         { New-TestRules -Config ($Json | ConvertFrom-Json) } | Should -Throw '*refusing to run*'
@@ -379,6 +383,7 @@ Describe 'Redact: fenced folders (-RedactDirs and fenced_dirs)' {
     It 'accepts backslashes on the command line and spaces in a folder name' {
         Redact 'open D:\taxes\returns\2025.pdf' (New-TestRules -RedactDirs 'D:\taxes\returns') | Should -Be 'open [FENCED]'
         Redact 'open D:\My Clients\Acme\x.pdf' (New-TestRules -RedactDirs 'D:/My Clients/Acme') | Should -Be 'open [FENCED]'
+        Redact 'open D:\50% off 20% tax\x.pdf' (New-TestRules -RedactDirs 'D:/50% off 20% tax') | Should -Be 'open [FENCED]'
         Redact 'open \\srv\share\Tax\x.pdf' (New-TestRules -RedactDirs '\\srv\share\Tax') | Should -Be 'open \\[FENCED]'
         Redact 'open /mnt/d/Tax/x.pdf' (New-TestRules -RedactDirs '/mnt/d/Tax') | Should -Be 'open /[FENCED]'
     }

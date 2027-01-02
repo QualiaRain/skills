@@ -4,15 +4,15 @@
 #
 # Read-only and unelevated by design: nothing is changed or deleted, and no elevation is requested.
 #
-# Redaction happens BEFORE anything is written to disk or printed, in two layers:
+# Redaction happens BEFORE a section file is written, in two layers:
 #   1. Always on (no setup): the user-profile path, the user name, the computer name and the domain
 #      name are replaced with %USERPROFILE% / [USER] / [HOST] / [DOMAIN].
 #   2. Optional: extra private folders and drives, from -RedactDirs and/or a JSON config file
 #      (-RedactConfig, default ~/.claude/hooks/private_paths.json):
 #        { "fenced_dirs": ["C:/Users/me/Private", "D:/Clients"], "fenced_drives": ["X:"] }
 #      Each fenced path is replaced with [FENCED]; a fenced drive letter is also excluded from
-#      volume queries. If the config file EXISTS but cannot be parsed, the sweep refuses to run
-#      (you asked for redaction it cannot apply). If it does not exist, layer 1 alone applies.
+#      volume queries. If the config file EXISTS but cannot be parsed or has neither key, the sweep
+#      refuses to run (you asked for redaction it cannot apply). If it does not exist, layer 1 alone applies.
 #
 # Usage:
 #   collect.ps1 -OutDir <scratchpad>\diag
@@ -32,11 +32,28 @@ function Read-RedactionConfig([string]$Path) {
         # FAIL CLOSED: a config that exists but cannot be read means redaction was wanted and cannot be applied.
         try { $cfg = Get-Content -LiteralPath $Path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop }
         catch { throw "Redaction config '$Path' exists but could not be parsed - refusing to run a sweep without the redaction you configured." }
-        Write-Host "Redaction: built-in (profile path, user, host, domain) + $Path"
-    } else {
-        Write-Host "Redaction: built-in only (profile path, user, host, domain). Add private folders with -RedactDirs or a config file at $Path."
+        # An empty file, null, a bare list or a misspelt key all parse, and would fence nothing.
+        if ($cfg -isnot [System.Management.Automation.PSCustomObject] -or -not ($cfg.PSObject.Properties['fenced_dirs'] -or $cfg.PSObject.Properties['fenced_drives'])) {
+            throw "Redaction config '$Path' has neither fenced_dirs nor fenced_drives - refusing to run a sweep without the redaction you configured."
+        }
     }
     return $cfg
+}
+# Called once the rules exist, so the config path (it sits in the profile) is printed redacted. The
+# counts show a folder that did not arrive.
+function Write-RedactionBanner([string]$Path, $Config, [string[]]$RedactDirs, [hashtable]$Rules) {
+    $shown = Redact $Path $Rules
+    $extra = ''
+    if ($RedactDirs) { $extra += " + $(@($RedactDirs).Count) folder(s) from -RedactDirs" }
+    if ($Config) { $extra += " + $(@($Config.fenced_dirs | Where-Object { $_ }).Count) folder(s) and $(@($Config.fenced_drives | Where-Object { $_ }).Count) drive(s) from $shown" }
+    if ($extra) { Write-Host "Redaction: built-in (profile path, user, host, domain)$extra" }
+    else { Write-Host "Redaction: built-in only (profile path, user, host, domain). Add private folders with -RedactDirs or a config file at $shown." }
+}
+# 'pwsh -File' passes a,b as ONE string (quotes included when typed in a PowerShell host), so split it
+# here. With -Paths a comma splits only where a new path starts: 'D:/Smith, Jones and Co' is one folder.
+function Expand-ListArg([string[]]$Value, [switch]$Paths) {
+    $separator = if ($Paths) { ',(?=\s*[''"]?(?:[A-Za-z]:|~|[\\/]))' } else { ',' }
+    $Value | Where-Object { $_ } | ForEach-Object { $_ -split $separator } | ForEach-Object { $_.Trim().Trim("'", '"').Trim() } | Where-Object { $_ }
 }
 function New-RedactionRules {
     param($Config, [string[]]$RedactDirs, [string]$HomeDir = $HOME, [string]$UserProfile = $env:USERPROFILE,
@@ -45,15 +62,27 @@ function New-RedactionRules {
     $fencedDirs = @()
     if ($cfg -and $cfg.fenced_dirs) { $fencedDirs += @($cfg.fenced_dirs) }
     if ($RedactDirs) { $fencedDirs += $RedactDirs }
-    $fencedDirs = @($fencedDirs | Where-Object { $_ } | ForEach-Object { ($_ -replace '^~', ($HomeDir -replace '\\', '/')) -replace '\\', '/' } | Sort-Object -Unique)
+    foreach ($d in $fencedDirs) {
+        # "D:\taxes" in JSON means D:<TAB>axes: it parses, and never matches the folder it was meant to name.
+        if ($d -and ($d -isnot [string] -or $d -match '[\x00-\x1f]')) {
+            throw "Redaction config: fenced_dirs entry '$($d -replace '[\x00-\x1f]', '?')' is not a folder path (not text, or it holds a control character: in JSON write D:/x, not D:\x) - refusing to run."
+        }
+    }
+    $fencedDirs = @($fencedDirs | Where-Object { $_ -and $_.Trim() } | ForEach-Object { ($_.Trim() -replace '^~', ($HomeDir -replace '\\', '/')) -replace '\\', '/' } | Sort-Object -Unique)
     $fencedDrives = @()
     if ($cfg -and $cfg.fenced_drives) { $fencedDrives += @($cfg.fenced_drives) }
+    # A drive root is a fenced drive: as a folder pattern, 'D:/' would also match the end of 'Enabled:'.
+    $fencedDrives += @($fencedDirs | Where-Object { $_ -match '^[A-Za-z]:?/*$' })
+    $fencedDirs = @($fencedDirs | Where-Object { $_ -notmatch '^[A-Za-z]:?/*$' })
 
+    # The rest of a fenced path. Names hold spaces and apostrophes, so only a double quote, < > |, a tab,
+    # a line end or two spaces (a table column) end it. Unquoted, it takes the text after it too.
+    $tail = '[^\t\r\n "<>|]*(?: [^\t\r\n "<>|]+)*'
     $patterns = New-Object System.Collections.Generic.List[string]
     foreach ($d in $fencedDirs) {
         $parts = @($d -split '/' | Where-Object { $_ })
         $esc = ($parts | ForEach-Object { [regex]::Escape($_) }) -join '[\\/]+'
-        $patterns.Add('(?i)' + $esc + '[^\s"''<>|]*')
+        $patterns.Add('(?i)' + $esc + $tail)
     }
     # Built-in layer: applied after the fenced paths (which may sit under the profile), longest value first.
     $builtin = New-Object System.Collections.Generic.List[object]
@@ -79,7 +108,7 @@ function New-RedactionRules {
         # Normalise to 'X:' so a bare 'X' cannot turn into a pattern that redacts every standalone letter X.
         $drv = $letter + ':'
         $excludedLetters += $letter
-        $patterns.Add('(?i)\b' + [regex]::Escape($drv) + '[\\/][^\s"''<>|]*')
+        $patterns.Add('(?i)\b' + [regex]::Escape($drv) + '[\\/]' + $tail)
         $patterns.Add('(?i)(?<![A-Za-z0-9])' + [regex]::Escape($drv) + '(?![A-Za-z0-9])')
     }
     # Bare folder names are DERIVED from the same config, never hard-coded here: a second copy of the
@@ -101,6 +130,7 @@ function Redact([string]$text, [hashtable]$Rules = $redaction) {
 }
 function Trunc([string]$s, [int]$n) {
     if (-not $s) { return '' }
+    $s = Redact $s   # before the cut, or a name cut in half no longer matches; before line ends are collapsed
     $s = ($s -replace '\s+', ' ').Trim()
     if ($s.Length -gt $n) { return $s.Substring(0, $n) + '...' } else { return $s }
 }
@@ -109,23 +139,38 @@ function Section([string]$name, [scriptblock]$body) {
     if ($Sections -and ($name -notin $Sections)) { return }
     $file = Join-Path $OutDir ($name + '.txt')
     $sw = [Diagnostics.Stopwatch]::StartNew()
-    $out = ''
-    try { $out = (& $body 2>&1 | Out-String -Width 220) } catch { $out = "SECTION ERROR: $($_.Exception.Message)`n" + $out }
-    if ($null -eq $out) { $out = '' }
+    # Collected as it arrives: a terminating error then costs the rest of the section, not all of it.
+    $buf = New-Object System.Collections.Generic.List[object]
+    $err = $null
+    try { & $body 2>&1 | ForEach-Object { $buf.Add($_) } } catch { $err = $_.Exception.Message }
+    $out = [string]($buf | Out-String -Width 220)
+    if ($err) { $out += "SECTION ERROR (this section stopped here): $err`n" }
     $out = Redact $out
-    Set-Content -Path $file -Value $out -Encoding UTF8
+    Set-Content -LiteralPath $file -Value $out -Encoding UTF8
     $lines = ($out -split "`n").Count
-    $script:index.Add(('{0,-34} {1,6} lines {2,7} ms' -f $name, $lines, $sw.ElapsedMilliseconds))
+    $script:index.Add(('{0,-34} {1,6} lines {2,7} ms{3}' -f $name, $lines, $sw.ElapsedMilliseconds, $(if ($err) { '  SECTION ERROR' })))
 }
+# The values of a registry key without the five properties the registry provider adds to them.
+function Get-RegistryValues($Item) {
+    if ($null -eq $Item) { return }
+    $Item.PSObject.Properties | Where-Object { $_.Name -notin 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider' }
+}
+$sectionNames = '00_system', '01_reliability', '02_events_system_errors', '03_events_warnings', '04_events_application_errors', '05_events_hardware_stability', '06_crash_dumps_wer', '07_storage', '08_memory_cpu_power', '09_gpu', '10_devices_drivers', '11_services_startup_tasks', '12_processes', '13_network', '14_security_updates', '15_installed_apps_recent', '16_display_session_misc'
 
 # Dot-sourced (the Pester tests): stop here, with the functions above defined and nothing run.
 if ($MyInvocation.InvocationName -eq '.') { return }
+
+$Sections = Expand-ListArg $Sections
+$RedactDirs = Expand-ListArg $RedactDirs -Paths
+$unknown = @($Sections | Where-Object { $_ -and $_ -notin $sectionNames })
+if ($unknown.Count) { throw "Unknown section '$($unknown -join "', '")'. Valid names: $($sectionNames -join ', ')" }
 
 if (-not $OutDir) { $OutDir = Join-Path $env:TEMP ('pc-health-' + (Get-Date -Format 'yyyyMMdd-HHmmss')) }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 if (-not $RedactConfig) { $RedactConfig = Join-Path $HOME '.claude\hooks\private_paths.json' }
 $cfg = Read-RedactionConfig $RedactConfig
 $redaction = New-RedactionRules -Config $cfg -RedactDirs $RedactDirs
+Write-RedactionBanner -Path $RedactConfig -Config $cfg -RedactDirs $RedactDirs -Rules $redaction
 $excludedLetters = $redaction.ExcludedLetters
 
 $script:index = New-Object System.Collections.Generic.List[string]
@@ -458,12 +503,12 @@ Section '11_services_startup_tasks' {
     "Run / RunOnce keys:"
     foreach ($k in 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run', 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce') {
         "[$k]"
-        (Get-ItemProperty $k -EA SilentlyContinue).PSObject.Properties | Where-Object { $_.Name -notmatch '^PS' } | ForEach-Object { "  {0} = {1}" -f $_.Name, (Trunc ([string]$_.Value) 200) }
+        Get-RegistryValues (Get-ItemProperty $k -EA SilentlyContinue) | ForEach-Object { "  {0} = {1}" -f $_.Name, (Trunc ([string]$_.Value) 200) }
     }
     "StartupApproved state (enabled/disabled in Task Manager):"
     foreach ($k in 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run', 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder') {
         "[$k]"
-        (Get-ItemProperty $k -EA SilentlyContinue).PSObject.Properties | Where-Object { $_.Name -notmatch '^PS' } | ForEach-Object {
+        Get-RegistryValues (Get-ItemProperty $k -EA SilentlyContinue) | ForEach-Object {
             $b = $_.Value[0]
             $state = if ($b -eq 2 -or $b -eq 6) { 'enabled' } elseif ($b -eq 3) { 'disabled' } else { "raw=$b" }
             "  {0} = {1}" -f $_.Name, $state
@@ -533,7 +578,7 @@ Section '13_network' {
     "Connection state totals:"; Get-NetTCPConnection -EA SilentlyContinue | Group-Object State | Sort-Object Count -Descending | ForEach-Object { "  {0,5}  {1}" -f $_.Count, $_.Name }
     "Gateway reachability (4 pings):"
     $gw = (Get-NetRoute -DestinationPrefix '0.0.0.0/0' -EA SilentlyContinue | Sort-Object RouteMetric | Select-Object -First 1).NextHop
-    if ($gw) { Test-Connection -TargetName $gw -Count 4 -EA SilentlyContinue | Select-Object Destination, Status, Latency | Format-Table -AutoSize } else { "  no default route" }
+    if ($gw) { ping.exe -n 4 $gw 2>&1 } else { "  no default route" }
     "DNS resolution test:"; Resolve-DnsName microsoft.com -Type A -EA SilentlyContinue | Select-Object Name, IPAddress, TTL | Format-Table -AutoSize
     "Hosts file (non-comment lines):"; Get-Content C:\Windows\System32\drivers\etc\hosts -EA SilentlyContinue | Where-Object { $_ -match '\S' -and $_ -notmatch '^\s*#' }
     "User proxy settings:"; Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -EA SilentlyContinue | Select-Object ProxyEnable, ProxyServer, AutoConfigURL | Format-List
@@ -622,6 +667,6 @@ Section '16_display_session_misc' {
 
 # ---------------- index ----------------
 $idx = ($script:index -join "`n")
-Set-Content -Path (Join-Path $OutDir '_index.txt') -Value $idx -Encoding UTF8
+Set-Content -LiteralPath (Join-Path $OutDir '_index.txt') -Value $idx -Encoding UTF8
 "COLLECTION COMPLETE -> $OutDir"
 $idx

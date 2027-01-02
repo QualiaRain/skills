@@ -1,7 +1,8 @@
 # Pester 5 tests for skills/pc-health-sweep/scripts/collect.ps1: the redaction layer, the config
 # fail-closed path, and Section's redact-before-write. The script is dot-sourced, which stops at its
 # guard with only the functions defined: no sweep runs, no CIM, event log or registry call is made.
-# All names below are made up.
+# Only the 'started with -File' block runs the script itself, with two sections that read a few folders
+# and registry keys. All names below are made up.
 
 BeforeAll {
     $script:collect = (Resolve-Path (Join-Path $PSScriptRoot '..\..\skills\pc-health-sweep\scripts\collect.ps1')).Path
@@ -16,6 +17,116 @@ BeforeAll {
 Describe 'collect.ps1 dot-source guard' {
     It 'defines the redaction functions without running the sweep' {
         Get-Command Redact, New-RedactionRules, Read-RedactionConfig, Section, Trunc -CommandType Function | Should -HaveCount 5
+    }
+
+    It 'stops at the guard: nothing from the main body has run' {
+        # The main body sets both right after the guard.
+        Get-Variable -Name redaction, since7 -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Expand-ListArg (pwsh -File passes a,b as one string)' {
+    It 'splits a section list that arrived as one string, and leaves a real array alone' {
+        Expand-ListArg '05_events_hardware_stability,09_gpu' | Should -Be @('05_events_hardware_stability', '09_gpu')
+        Expand-ListArg '05_events_hardware_stability', '09_gpu' | Should -Be @('05_events_hardware_stability', '09_gpu')
+        Expand-ListArg '09_gpu' | Should -Be '09_gpu'
+        Expand-ListArg $null | Should -BeNullOrEmpty
+    }
+
+    It 'splits folders that arrived as one string, with or without their quotes' {
+        $want = @('D:/Private', 'C:/Users/me/Documents/Taxes')
+        Expand-ListArg 'D:/Private,C:/Users/me/Documents/Taxes' -Paths | Should -Be $want
+        Expand-ListArg "'D:/Private','C:/Users/me/Documents/Taxes'" -Paths | Should -Be $want
+        Expand-ListArg 'D:/Private', 'C:/Users/me/Documents/Taxes' -Paths | Should -Be $want
+        Expand-ListArg '~/Private,\\srv\share' -Paths | Should -Be @('~/Private', '\\srv\share')
+    }
+
+    It 'keeps a folder whose name contains a comma as one folder' {
+        Expand-ListArg 'D:/Clients/Smith, Jones and Co' -Paths | Should -Be 'D:/Clients/Smith, Jones and Co'
+    }
+}
+
+Describe 'collect.ps1 started with -File, as SKILL.md starts it' {
+    BeforeAll {
+        function Invoke-Collect([string[]]$Arguments) {
+            # 5.1 turns redirected stderr of a native command into errors; they must not stop the test.
+            $ErrorActionPreference = 'Continue'
+            $exe = (Get-Process -Id $PID).Path
+            # A config path that does not exist: the run must not read the real one of this account.
+            $text = & $exe -NoProfile -ExecutionPolicy Bypass -File $script:collect -RedactConfig (Join-Path $TestDrive 'none.json') @Arguments 2>&1 | Out-String -Width 500
+            @{ Text = $text; ExitCode = $LASTEXITCODE }
+        }
+    }
+
+    It 'runs every section of a comma list and fences every folder of a comma list' {
+        $dir = Join-Path $TestDrive 'run [1]'
+        $r = Invoke-Collect '-OutDir', $dir, '-Sections', '06_crash_dumps_wer,15_installed_apps_recent', '-RedactDirs', 'C:/Windows/Minidump,C:/ProgramData/Microsoft'
+        $r.ExitCode | Should -Be 0
+        $r.Text | Should -Match 'COLLECTION COMPLETE'
+        $r.Text | Should -Match ([regex]::Escape('+ 2 folder(s)'))
+        @(Get-ChildItem -LiteralPath $dir).Count | Should -Be 3
+        foreach ($f in '06_crash_dumps_wer.txt', '15_installed_apps_recent.txt', '_index.txt') { Test-Path -LiteralPath (Join-Path $dir $f) | Should -BeTrue -Because $f }
+        $written = Get-Content -LiteralPath (Join-Path $dir '06_crash_dumps_wer.txt') -Raw
+        $written | Should -Match ([regex]::Escape('[FENCED]'))
+        $written | Should -Not -Match ([regex]::Escape('C:\Windows\Minidump'))
+        $written | Should -Not -Match ([regex]::Escape('C:\ProgramData\Microsoft'))
+    }
+
+    It 'refuses an unknown section instead of completing an empty sweep' {
+        $r = Invoke-Collect '-OutDir', (Join-Path $TestDrive 'unknown'), '-Sections', '06_crash_dumps_wer,nope_section'
+        $r.ExitCode | Should -Not -Be 0
+        $r.Text | Should -Match 'Unknown section'
+        $r.Text | Should -Not -Match 'COLLECTION COMPLETE'
+    }
+}
+
+Describe 'collect.ps1 section bodies (parsed, not run)' {
+    BeforeAll {
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($script:collect, [ref]$null, [ref]$null)
+        $commands = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true))
+    }
+
+    It 'lists exactly the sections it has' {
+        $called = @($commands | Where-Object { $_.GetCommandName() -eq 'Section' } | ForEach-Object { $_.CommandElements[1].Value })
+        $called.Count | Should -BeGreaterThan 0
+        $called | Should -Be $sectionNames
+    }
+
+    It 'uses only parameters that the built-in cmdlets have in this PowerShell version' {
+        $checked = 0
+        $bad = foreach ($c in $commands) {
+            $name = $c.GetCommandName()
+            if (-not $name) { continue }
+            $cmd = Get-Command $name -ErrorAction SilentlyContinue | Select-Object -First 1
+            # Only the cmdlets that ship with PowerShell: their parameters are what differs between 5.1 and 7.
+            if (-not $cmd -or $cmd.CommandType -ne 'Cmdlet' -or $cmd.Source -notlike 'Microsoft.PowerShell.*') { continue }
+            $known = @($cmd.Parameters.Values | ForEach-Object { $_.Name; $_.Aliases })
+            foreach ($p in $c.CommandElements) {
+                if ($p -isnot [System.Management.Automation.Language.CommandParameterAst]) { continue }
+                $checked++
+                if (-not ($known -like ($p.ParameterName + '*'))) { "$name -$($p.ParameterName), line $($p.Extent.StartLineNumber)" }
+            }
+        }
+        $checked | Should -BeGreaterThan 50
+        $bad | Should -BeNullOrEmpty
+    }
+
+    It 'passes each nvidia-smi list as one argument' {
+        # 'a, b' (with the space) reaches a native command as two arguments; 'a,b' as one.
+        $smi = @($commands | Where-Object { $_.GetCommandName() -eq 'nvidia-smi' })
+        $smi.Count | Should -BeGreaterThan 0
+        @($smi | ForEach-Object { $_.CommandElements } | Where-Object { $_ -is [System.Management.Automation.Language.ArrayLiteralAst] -and $_.Extent.Text -match ',\s' }) | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Get-RegistryValues' {
+    It 'leaves out only what the registry provider adds' {
+        $key = [pscustomobject]@{ PSUAMain = 'a'; pservice = 'b'; OneDrive = 'c'; PSPath = 'x'; PSParentPath = 'x'; PSChildName = 'x'; PSDrive = 'x'; PSProvider = 'x' }
+        @(Get-RegistryValues $key | ForEach-Object { $_.Name }) | Should -Be @('PSUAMain', 'pservice', 'OneDrive')
+    }
+
+    It 'returns nothing for a key that does not exist' {
+        Get-RegistryValues $null | Should -BeNullOrEmpty
     }
 }
 
@@ -63,7 +174,46 @@ Describe 'Redact: fenced folders (-RedactDirs and fenced_dirs)' {
     It 'replaces a fenced folder and everything under it, either slash, any case' {
         $r = New-TestRules -RedactDirs 'D:/Clients/Acme'
         $out = Redact 'open D:\Clients\Acme\contract 2.pdf and d:/clients/ACME/notes.txt' $r
-        $out | Should -Be 'open [FENCED] 2.pdf and [FENCED]'
+        # Unquoted, nothing marks where the path ends: the rest of the line goes too.
+        $out | Should -Be 'open [FENCED]'
+    }
+
+    It 'leaves nothing of a path with spaces or an apostrophe in it' {
+        $r = New-TestRules -RedactDirs 'D:/Clients' -Config ([pscustomobject]@{ fenced_drives = @('X:') })
+        Redact 'run "D:\Clients\Acme Holdings\Q3 plan.xlsx" -q' $r | Should -Be 'run "[FENCED]" -q'
+        Redact 'D:\Clients\Acme Holdings\tools\sync agent.exe   Running' $r | Should -Be '[FENCED]   Running'
+        Redact "D:\Clients\O'Neil\invoice.pdf" $r | Should -Be '[FENCED]'
+        Redact '"X:\Tax Returns 2025\summary.pdf" ok' $r | Should -Be '"[FENCED]" ok'
+    }
+
+    It 'does not reach into the next line, or touch an unfenced path with spaces' {
+        $r = New-TestRules -RedactDirs 'D:/Clients'
+        Redact "D:\Clients\a b.txt`r`nC:\Program Files\App One\a.exe stays" $r | Should -Be "[FENCED]`r`nC:\Program Files\App One\a.exe stays"
+    }
+
+    It 'treats the drive root <Root> as a fenced drive, and does not shred words that end in its letter' -ForEach @(
+        @{ Root = 'D:/' }, @{ Root = 'D:' }, @{ Root = 'd:\' }
+    ) {
+        $r = New-TestRules -RedactDirs $Root
+        Redact 'ProcessId: 4120 Enabled: True D:\Media\film.mkv' $r | Should -Be 'ProcessId: 4120 Enabled: True [FENCED]'
+        @($r.ExcludedLetters) | Should -Be @('D')
+    }
+
+    It 'refuses a config folder that can never match: <Json>' -ForEach @(
+        @{ Json = '{"fenced_dirs": ["D:\taxes\returns"]}' }, @{ Json = '{"fenced_dirs": ["D:\backup\finance"]}' }, @{ Json = '{"fenced_dirs": [{"path": "D:/taxes"}]}' }
+    ) {
+        { New-TestRules -Config ($Json | ConvertFrom-Json) } | Should -Throw '*refusing to run*'
+    }
+
+    It 'accepts a folder written as <Json>' -ForEach @(
+        @{ Json = '{"fenced_dirs": ["D:\\taxes\\returns"]}' }, @{ Json = '{"fenced_dirs": ["D:/taxes/returns"]}' }, @{ Json = '{"fenced_dirs": "D:/taxes/returns"}' }
+    ) {
+        Redact 'open D:\taxes\returns\2025.pdf' (New-TestRules -Config ($Json | ConvertFrom-Json)) | Should -Be 'open [FENCED]'
+    }
+
+    It 'accepts backslashes on the command line and spaces in a folder name' {
+        Redact 'open D:\taxes\returns\2025.pdf' (New-TestRules -RedactDirs 'D:\taxes\returns') | Should -Be 'open [FENCED]'
+        Redact 'open D:\My Clients\Acme\x.pdf' (New-TestRules -RedactDirs 'D:/My Clients/Acme') | Should -Be 'open [FENCED]'
     }
 
     It 'replaces the fenced leaf name in path context only' {
@@ -74,13 +224,13 @@ Describe 'Redact: fenced folders (-RedactDirs and fenced_dirs)' {
 
     It 'expands ~ to the home folder, and the fenced pattern wins over %USERPROFILE%' {
         $r = New-TestRules -RedactDirs '~/Private'
-        Redact 'C:\Users\jdoe\Private\diary.txt and C:\Users\jdoe\Music' $r | Should -Be '[FENCED] and %USERPROFILE%\Music'
+        Redact 'C:\Users\jdoe\Private\diary.txt  C:\Users\jdoe\Music' $r | Should -Be '[FENCED]  %USERPROFILE%\Music'
     }
 
     It 'merges fenced_dirs from the config with -RedactDirs' {
         $cfg = [pscustomobject]@{ fenced_dirs = @('C:/Secret') }
         $r = New-TestRules -Config $cfg -RedactDirs 'D:/Other'
-        Redact 'C:\Secret\a D:\Other\b' $r | Should -Be '[FENCED] [FENCED]'
+        Redact 'C:\Secret\a  D:\Other\b' $r | Should -Be '[FENCED]  [FENCED]'
     }
 }
 
@@ -90,7 +240,7 @@ Describe 'New-RedactionRules: fenced_drives normalisation' {
     ) {
         $r = New-TestRules -Config ([pscustomobject]@{ fenced_drives = @($Entry) })
         @($r.ExcludedLetters) | Should -Be @('X')
-        Redact 'X:\media\film.mkv size' $r | Should -Be '[FENCED] size'
+        Redact 'X:\media\film.mkv  size' $r | Should -Be '[FENCED]  size'
         Redact 'volume X: is full' $r | Should -Be 'volume [FENCED] is full'
         # The normalisation exists so a bare X cannot redact every standalone letter X.
         Redact 'X marks the box' $r | Should -Be 'X marks the box'
@@ -108,8 +258,6 @@ Describe 'New-RedactionRules: fenced_drives normalisation' {
 }
 
 Describe 'Read-RedactionConfig (fail closed)' {
-    BeforeAll { Mock Write-Host {} }
-
     It 'returns nothing when the config file does not exist' {
         Read-RedactionConfig (Join-Path $TestDrive 'absent.json') | Should -BeNullOrEmpty
     }
@@ -120,12 +268,56 @@ Describe 'Read-RedactionConfig (fail closed)' {
         { Read-RedactionConfig $p } | Should -Throw '*refusing to run*'
     }
 
+    It 'throws when the config parses but names no fence: <Content>' -ForEach @(
+        @{ Content = '' }, @{ Content = '  ' }, @{ Content = 'null' }, @{ Content = '["D:/Private"]' }, @{ Content = '"D:/Private"' },
+        @{ Content = '42' }, @{ Content = '{}' }, @{ Content = '{ "fenced_dir": ["D:/Private"] }' }
+    ) {
+        $p = Join-Path $TestDrive 'shape.json'
+        [IO.File]::WriteAllText($p, $Content)
+        { Read-RedactionConfig $p } | Should -Throw '*refusing to run*'
+    }
+
+    It 'accepts one of the two keys alone, an empty list, and keys that belong to other tools: <Content>' -ForEach @(
+        @{ Content = '{ "fenced_drives": ["Q:"] }'; Dirs = 0; Drives = 1 }
+        @{ Content = '{ "fenced_dirs": [] }'; Dirs = 0; Drives = 0 }
+        @{ Content = '{ "fenced_dirs": ["D:/Clients"], "other": 1 }'; Dirs = 1; Drives = 0 }
+    ) {
+        $p = Join-Path $TestDrive 'valid.json'
+        [IO.File]::WriteAllText($p, $Content)
+        $r = New-TestRules -Config (Read-RedactionConfig $p)
+        @($r.LeafNames).Count | Should -Be $Dirs
+        @($r.ExcludedLetters).Count | Should -Be $Drives
+    }
+
     It 'parses a valid config' {
         $p = Join-Path $TestDrive 'ok.json'
         Set-Content -Path $p -Value '{ "fenced_dirs": ["D:/Clients"], "fenced_drives": ["Q:"] }' -Encoding ASCII
         $c = Read-RedactionConfig $p
         @($c.fenced_dirs) | Should -Be @('D:/Clients')
         @($c.fenced_drives) | Should -Be @('Q:')
+    }
+}
+
+Describe 'Write-RedactionBanner' {
+    BeforeAll {
+        Mock Write-Host { $script:said = "$Object" }
+        $configPath = 'C:\Users\jdoe\.claude\hooks\private_paths.json'
+    }
+
+    It 'says built-in only, and where a config would go, without printing the user name' {
+        Write-RedactionBanner -Path $configPath -Config $null -RedactDirs $null -Rules (New-TestRules)
+        $script:said | Should -Match 'built-in only'
+        $script:said | Should -Match ([regex]::Escape('%USERPROFILE%\.claude\hooks\private_paths.json'))
+        $script:said | Should -Not -Match '(?i)jdoe'
+    }
+
+    It 'counts what came from -RedactDirs and from the config, without printing the user name' {
+        $cfg = [pscustomobject]@{ fenced_dirs = @('D:/Clients'); fenced_drives = @('Q:') }
+        Write-RedactionBanner -Path $configPath -Config $cfg -RedactDirs 'D:/a', 'D:/b' -Rules (New-TestRules -Config $cfg)
+        $script:said | Should -Not -Match 'built-in only'
+        $script:said | Should -Match ([regex]::Escape('2 folder(s) from -RedactDirs'))
+        $script:said | Should -Match ([regex]::Escape('1 folder(s) and 1 drive(s) from %USERPROFILE%'))
+        $script:said | Should -Not -Match '(?i)jdoe'
     }
 }
 
@@ -142,6 +334,47 @@ Describe 'Section: redacts before writing, and indexes the file' {
         $written | Should -Match ([regex]::Escape('%USERPROFILE%\x on [HOST]'))
         $script:index | Should -HaveCount 1
         $script:index[0] | Should -Match '^99_test\s+\d+ lines\s+\d+ ms$'
+    }
+
+    It 'keeps what a section printed before an error that ends it, and flags the section in the index' {
+        $OutDir = $TestDrive
+        $Sections = $null
+        $redaction = New-TestRules
+        $script:index = New-Object System.Collections.Generic.List[string]
+        Section '97_partial' { 'kept C:\Users\jdoe\x'; Get-Date -NoSuchParameter 1; 'never printed' }
+        $written = Get-Content (Join-Path $TestDrive '97_partial.txt') -Raw
+        $written | Should -Match ([regex]::Escape('kept %USERPROFILE%\x'))
+        $written | Should -Match 'SECTION ERROR'
+        $written | Should -Not -Match '(?i)jdoe|never printed'
+        $script:index[0] | Should -Match 'SECTION ERROR$'
+    }
+
+    It 'redacts a name that Trunc would cut in half' {
+        $OutDir = $TestDrive
+        $Sections = $null
+        $redaction = New-TestRules -RedactDirs 'D:/Clients/Acme'
+        $script:index = New-Object System.Collections.Generic.List[string]
+        Section '96_trunc' {
+            Trunc 'Faulting application path: C:\Users\jdoe\AppData\tool.exe' 38
+            Trunc 'logon by jdoe on JDOE-DESKTOP ok' 24
+            Trunc 'Service path D:\Clients\Acme\billing\svc.exe' 24
+            Trunc "a D:\Clients\Acme\b.exe`r`nModule:   ntdll.dll" 80
+        }
+        $written = Get-Content (Join-Path $TestDrive '96_trunc.txt') -Raw
+        $written | Should -Match '%USERPROF'
+        $written | Should -Not -Match '(?i)\\jd|jdoe|-DE|Clients'
+        # Redacted before the line ends are collapsed, so a fenced path takes only its own line.
+        $written | Should -Match ([regex]::Escape('a [FENCED] Module: ntdll.dll'))
+    }
+
+    It 'writes into a folder whose name has brackets' {
+        $OutDir = Join-Path $TestDrive 'out [2]'
+        New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
+        $Sections = $null
+        $redaction = New-TestRules
+        $script:index = New-Object System.Collections.Generic.List[string]
+        Section '95_brackets' { 'x' }
+        Test-Path -LiteralPath (Join-Path $OutDir '95_brackets.txt') | Should -BeTrue
     }
 
     It 'skips a section not named in -Sections' {

@@ -16,7 +16,7 @@ This skill owns the elevation step and verifying system changes. How to write th
 - A silent failure (System32 cwd, missing `cd /d` in a `.bat`, missing `-Wait`) looks identical to a denied UAC prompt. Do not conflate them.
 - Before retrying, write to a known log file from inside the elevated script and read that log — silent ≠ declined.
 - Never loop `-Verb RunAs` more than once without a log-based diagnosis. A re-prompt the user can't tie to the original work gets dismissed.
-- After two indistinguishable failures, stop and hand off: a `.ps1` for the user to right-click → Run as administrator, or a one-liner for an already-elevated shell.
+- After two indistinguishable failures, stop and hand off a one-liner for a shell the user has opened as administrator: `powershell -NoProfile -ExecutionPolicy Bypass -File "C:\full\path\task.ps1"`.
 - Prefer `.ps1` with `#Requires -RunAsAdministrator` over `.bat` for elevated work. `cmd.exe`'s parser has landmines that have burned whole retry cycles: `::` comments inside parens silently fail (use `REM`), unescaped `(` / `)` in `echo` text breaks parsing, and `pause` blocks `-Verb RunAs -Wait`.
 - Remote sessions (the owner driving Claude from another device) cannot be detected from inside the transcript — treat any UAC prompt as potentially un-clickable.
 - **Bundle.** If multiple elevated operations are needed in a session, drive them from a SINGLE wrapper that does all the work under one UAC, instead of firing N prompts.
@@ -25,8 +25,10 @@ Minimal pattern (one UAC, log-based verification). `task.ps1`, ASCII only (see `
 
 ```powershell
 #Requires -RunAsAdministrator
+$ErrorActionPreference = 'Stop'
 Start-Transcript -Path "$PSScriptRoot\task.log" -Force
 # ... all elevated work here, absolute paths only ...
+# after each native tool (reg, bcdedit): if ($LASTEXITCODE -ne 0) { throw "exit $LASTEXITCODE" }
 Write-Output "TASK-DONE"
 Stop-Transcript
 ```
@@ -34,6 +36,7 @@ Stop-Transcript
 Launch and check (from the non-elevated shell, after the owner's "go"):
 
 ```powershell
+if (Test-Path .\task.log) { Remove-Item .\task.log -ErrorAction Stop }   # an old log would read as this run's
 Start-Process powershell -Verb RunAs -Wait -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',"`"$PWD\task.ps1`""
 Get-Content .\task.log
 ```

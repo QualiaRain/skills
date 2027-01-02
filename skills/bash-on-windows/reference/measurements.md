@@ -67,7 +67,7 @@ nothing there". Case 1 cost a minute; case 2 is the one that ships a wrong concl
 record. Correct version:
 
 ```
-pat = "[" + chr(92) + "]n- (.*)"     # literal backslash, then 'n'
+pat = chr(92) + chr(92) + "n- (.*)"  # regex: escaped backslash, then 'n'
 hits = re.findall(pat, seg)
 ```
 
@@ -101,8 +101,8 @@ reaches MSYS grep at all now depends on the command. The `-E` alternation is saf
 - **`nohup cmd &` (2026-08-21).** A 67-item render started as `nohup ... & echo started` died at item
   6 when the Bash tool's wrapper shell exited, and the tool reported exit 0.
 - **`\$var` at the end of a Windows path (2026-08-29).** A loop over
-  `"C:\Users\<you>\data\$d"` ran twice against the same literal `...\$d` path; both iterations failed
-  instantly, the loop's last command was an `echo`, and the background-task notification said
+  `"C:\Users\<you>\data\$d"` ran twice against the same literal `...\data$d` path; both iterations
+  failed instantly, the loop's last command was an `echo`, and the background-task notification said
   success.
 - **MSYS paths to native programs (2026-08-21).** A hook under test, given a `/c/Users/...`
   transcript path, correctly took its "file missing" branch and printed nothing, which looked like a

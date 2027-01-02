@@ -65,8 +65,9 @@ the rest of this file still applies. Re-check after a Claude Code update.
 `"\\Users"` becoming `\U` is a SyntaxError: the command fails and you re-orient. Don't block over
 those. The directive is for **silent wrong data**: `sed 's/\\n/X/g'` meant to match backslash-n
 becomes `s/\n/X/g` (matches a newline), and a backslash echoed into a file just vanishes, exit 0.
-**Before running any Bash command where a literal `\X` feeds sed/grep/awk, a non-raw string, or a
-file write: STOP and use the file route below.** A 0 exit here means nothing.
+**Before running any Bash command where a literal `\X` (a path, a JSON escape; not a lone regex escape
+such as `\.`) feeds sed/grep/awk, a non-raw string, or a file write: STOP and use the file route
+below.** A 0 exit here means nothing.
 
 Damage modes to recognise:
 
@@ -87,15 +88,17 @@ Damage modes to recognise:
 ### The fix
 
 1. **Write the script to a file with the Write tool, then run the file.** The Write path preserves
-   backslashes end to end. **Any payload containing a backslash AT ALL (escape, path, regex) goes in
-   a file, never a heredoc.** Short, backslash-free one-offs via `python -c` or `printf` are fine.
+   backslashes end to end. **Any script, string or pattern containing a backslash AT ALL (escape,
+   path, regex) goes in a file, never a heredoc.** Run as written: short, backslash-free one-offs via
+   `python -c` or `printf`, and a one-line command whose only backslashes are lone shell or regex
+   escapes (`find ... \;`, `grep 'foo\.bar'`).
 2. **When it must stay inline, put no literal backslash in the text at all** and build them at
    runtime. The tool only transforms backslash characters; `chr(92)` contains none.
 
    ```
    BS = chr(92)
    needle = "launchers" + BS + BS + "RENDER"     # two literal backslashes
-   pat    = "[" + BS + "]n- (.*)"                # regex: literal backslash, then n
+   pat    = BS + BS + "n- (.*)"                  # regex: escaped backslash, then n
    nl     = chr(10)                              # never "\n" in a pattern
    ```
 
@@ -107,9 +110,11 @@ Damage modes to recognise:
 **Don't** wrap with `bash -c`, double up to `\\\\X`, or assume `python -c` behaves like the same code
 run from a file on disk.
 
-**A long prose or markdown document goes in the Write tool even with ZERO backslashes.** Backticks,
-apostrophes and fenced code blocks break a heredoc on their own. If you are authoring a file's
-CONTENT, Write is the tool; Bash is for the file OPERATIONS around it (`ls`, `md5sum`, `git add`).
+**A long prose or markdown document goes in the Write tool even with ZERO backslashes.** One has
+broken even a quoted heredoc ("unexpected EOF while looking for matching quote"), and a body line
+equal to the terminator, such as a fenced heredoc example, ends any heredoc early: the rest is parsed
+as shell. If you are authoring a file's CONTENT, Write is the tool; Bash is for the file OPERATIONS
+around it (`ls`, `md5sum`, `git add`).
 
 ## `grep -i` with multiple `-e` aborts, and looks like zero matches
 
@@ -137,21 +142,23 @@ recurs constantly in commit messages. **Never build multi-line or code-mentionin
 
 - **`git commit -F <file>`**, message written with the Write tool first. The default for anything
   longer than one plain sentence.
-- **A QUOTED heredoc** `<<'EOF'`. A bare `<<EOF` still substitutes.
+- **A QUOTED heredoc** `<<'EOF'` for a short message; if it fails to parse, use `-F`. A bare `<<EOF`
+  still substitutes.
 
 The same applies to any `bash -c "..."` wrapper; the rule is about the double quotes.
 
 **The inverse: a Windows path ending in `\$var` does NOT expand.** In double quotes `\$` is a literal
-dollar, so `for d in a b; do prog "C:\Users\<you>\data\$d"; done` hits the same nonexistent path
-twice, and the loop still exits 0 because a `for` loop reports its last command. Use forward slashes
-and a base variable (`base="C:/Users/<you>/data"; prog "$base/$d"`). When a loop's result matters,
-add `|| rc=1` per iteration plus `exit $rc`, then read the output rather than the exit code.
+dollar, so `for d in a b; do prog "C:\Users\<you>\data\$d"; echo "done $d"; done` hits the same
+nonexistent path twice, and the loop still exits 0 because a `for` loop reports its last command, the
+`echo`. Use forward slashes and a base variable (`base="C:/Users/<you>/data"; prog "$base/$d"`). When
+a loop's result matters, add `|| rc=1` per iteration plus `exit $rc`, then read the output rather
+than the exit code.
 
-### Literal control characters in tool-call arguments
+### Tabs and control characters in a Bash command
 
-A literal newline, tab, control character or raw backslash escape inside any tool-call string may be
-normalised, halved or dropped before the tool sees it. Write them as escapes (`\n`, `\t`, `\uXXXX`)
-and verify the result after writing.
+A raw tab or other control character pasted into a Bash command may be normalised or dropped before
+the shell sees it. Produce it at run time instead (`chr(9)` in Python, or `printf` with a lone `\t`
+in its format string) and check the bytes afterwards.
 
 ### Capturing gh/git output in Python: the cp1252 mojibake trap
 

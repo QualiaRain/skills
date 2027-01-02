@@ -64,6 +64,22 @@ Describe 'display_history.ps1' {
         $out | Should -Not -Match 'FAKE SPEAKERS'
         $out | Should -Not -Match 'Machine name'
     }
+
+    It 'stops a dxdiag that outlives the 90 s wait and says so' {
+        $global:dxKilled = $false
+        Mock Start-Process {
+            $proc = [pscustomobject]@{}
+            $proc | Add-Member -MemberType ScriptMethod -Name WaitForExit -Value { param($ms) $false }
+            $proc | Add-Member -MemberType ScriptMethod -Name Kill -Value { $global:dxKilled = $true }
+            $proc
+        }
+        $out = & $displayHistory -OutDir (Join-Path $TestDrive 'slow') | Out-String
+        $killed = $global:dxKilled
+        Remove-Variable dxKilled -Scope Global
+        $killed | Should -BeTrue
+        $out | Should -Match 'dxdiag did not finish within 90 s'
+        $out | Should -Not -Match 'produced no file'
+    }
 }
 
 Describe 'display_text_color.ps1' {
@@ -80,6 +96,17 @@ Describe 'display_text_color.ps1' {
         $out | Should -Match '== ClearType / font smoothing'
         $out | Should -Match 'no state key \(never configured\)'
         $out | Should -Match '== Processes that commonly alter desktop colour/gamma =='
+    }
+
+    It 'explains FontSmoothingOrientation <value> with the Windows values (0=BGR, 1=RGB)' -TestCases @(@{ value = 0 }, @{ value = 1 }) {
+        param($value)
+        Mock Get-ItemProperty {}
+        Mock Get-ItemProperty -ParameterFilter { "$Path" -eq 'HKCU:\Control Panel\Desktop' } -MockWith {
+            [pscustomobject]@{ FontSmoothing = '2'; FontSmoothingType = 2; FontSmoothingOrientation = $value }
+        }
+        $out = & $displayTextColor | Out-String
+        $out | Should -Match "FontSmoothingOrientation=$value \(0=BGR, 1=RGB\)"
+        $out | Should -Match 'FontSmoothing=2 \(2=on\)  FontSmoothingType=2 \(1=standard/grayscale, 2=ClearType\)'
     }
 
     It 'prints the night light state byte from the CloudStore blob' {

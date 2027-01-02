@@ -1,6 +1,6 @@
 # Pester 5 tests for skills/windows-display-fault-triage/scripts/display_color.ps1.
 # Add-Type is mocked and a FAKE DC2 (same structs, fake static methods) is compiled instead, so the
-# script runs against two made-up display paths and never calls QueryDisplayConfig. Get-ChildItem is
+# script runs against three made-up display paths and never calls QueryDisplayConfig. Get-ChildItem is
 # mocked so the registry sections read nothing.
 # The fake returns rc=31 for any device-info call whose header type/size/id is wrong: that is what the
 # real API does when the nested-struct copy footgun (see the script's header) zeroes the header.
@@ -25,21 +25,24 @@ public static class DC2 {
   [StructLayout(LayoutKind.Sequential)] public struct ADVANCED_COLOR_INFO_2 { public HEADER header; public uint value; public uint colorEncoding; public uint bitsPerColorChannel; public uint activeColorMode; }
 
   // Path 0: external DisplayPort monitor (target id 7). Path 1: laptop panel, INTERNAL (target id 8).
-  public static int GetDisplayConfigBufferSizes(uint flags, out uint numPaths, out uint numModes) { numPaths = 2; numModes = 4; return 0; }
+  // Path 2: virtual adapter, output technology OTHER = -1 (target id 9).
+  public static int GetDisplayConfigBufferSizes(uint flags, out uint numPaths, out uint numModes) { numPaths = 3; numModes = 6; return 0; }
   public static int QueryDisplayConfig(uint flags, ref uint numPaths, PATH_INFO[] paths, ref uint numModes, MODE_INFO[] modes, IntPtr topology) {
     paths[0].targetInfo.id = 7; paths[0].sourceInfo.id = 0; paths[0].targetInfo.outputTechnology = 10;
     paths[0].targetInfo.refreshRate.Numerator = 239760; paths[0].targetInfo.refreshRate.Denominator = 1000;
     paths[1].targetInfo.id = 8; paths[1].sourceInfo.id = 1; paths[1].targetInfo.outputTechnology = 0x80000000;
     paths[1].targetInfo.refreshRate.Numerator = 60; paths[1].targetInfo.refreshRate.Denominator = 1;
+    paths[2].targetInfo.id = 9; paths[2].sourceInfo.id = 2; paths[2].targetInfo.outputTechnology = 0xFFFFFFFF;
     return 0;
   }
   static bool HeaderOk(HEADER h, uint type, Type t, bool source) {
     if (h.type != type || h.size != (uint)Marshal.SizeOf(t)) { return false; }
-    return source ? (h.id == 0 || h.id == 1) : (h.id == 7 || h.id == 8);
+    return source ? (h.id <= 2) : (h.id >= 7 && h.id <= 9);
   }
   public static int GetTargetName(ref TARGET_DEVICE_NAME p) {
     if (!HeaderOk(p.header, 2, typeof(TARGET_DEVICE_NAME), false)) { return 31; }
     if (p.header.id == 7) { p.monitorFriendlyDeviceName = "FAKE DP MONITOR"; p.outputTechnology = 10; p.connectorInstance = 1; }
+    else if (p.header.id == 9) { p.monitorFriendlyDeviceName = "FAKE VIRTUAL"; p.outputTechnology = 0xFFFFFFFF; }
     else { p.monitorFriendlyDeviceName = "FAKE PANEL"; p.outputTechnology = 0x80000000; }
     p.monitorDevicePath = "fake-path-" + p.header.id;
     return 0;
@@ -74,7 +77,7 @@ Describe 'display_color.ps1 (fake DC2)' {
     }
 
     It 'fills every device-info header correctly (no rc=31 anywhere)' {
-        $out | Should -Match 'QueryDisplayConfig rc=0 paths=2'
+        $out | Should -Match 'QueryDisplayConfig rc=0 paths=3'
         $out | Should -Not -Match 'rc=31'
     }
 
@@ -84,6 +87,10 @@ Describe 'display_color.ps1 (fake DC2)' {
 
     It 'prints the INTERNAL output technology (0x80000000) instead of losing the line' {
         $out | Should -Match "Monitor: 'FAKE PANEL'  connector instance=0  output=INTERNAL \(2147483648\)"
+    }
+
+    It 'labels output technology OTHER (0xFFFFFFFF) as OTHER, not INTERNAL' {
+        $out | Should -Match "Monitor: 'FAKE VIRTUAL'  connector instance=0  output=OTHER \(4294967295\)"
     }
 
     It 'computes the path refresh rate from the rational' {

@@ -56,8 +56,10 @@ if (-not $SkipDxdiag) {
     $dx = Join-Path $OutDir 'dxdiag.txt'
     if (Test-Path $dx) { Remove-Item $dx -Force -EA SilentlyContinue }
     $proc = Start-Process -FilePath dxdiag -ArgumentList "/whql:off /t `"$dx`"" -PassThru -WindowStyle Hidden
-    $proc.WaitForExit(90000) | Out-Null
-    if (Test-Path $dx) {
+    if (-not $proc.WaitForExit(90000)) {
+        try { $proc.Kill() } catch { }
+        "dxdiag did not finish within 90 s and was stopped; run this again, or use -SkipDxdiag"
+    } elseif (Test-Path $dx) {
         $txt = Get-Content $dx -Raw
         $m = [regex]::Match($txt, '(?s)-+\r?\nDisplay Devices\r?\n-+\r?\n(.*?)\r?\n-+\r?\nSound Devices')
         if ($m.Success) { $m.Groups[1].Value } else { "(Display Devices section not found; file length $($txt.Length))" }

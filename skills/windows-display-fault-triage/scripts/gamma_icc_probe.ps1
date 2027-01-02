@@ -17,8 +17,19 @@ $ErrorActionPreference = 'Continue'
 # tests in tests/powershell can feed it synthetic profiles without touching the display or registry.
 function Read-BE32([byte[]]$b, [int]$o) { return ([uint32]$b[$o] -shl 24) -bor ([uint32]$b[$o + 1] -shl 16) -bor ([uint32]$b[$o + 2] -shl 8) -bor [uint32]$b[$o + 3] }
 function Read-BE16([byte[]]$b, [int]$o) { return ([uint16]$b[$o] -shl 8) -bor [uint16]$b[$o + 1] }
-function S15F16([byte[]]$b, [int]$o) { $v = [int32](Read-BE32 $b $o); return [math]::Round($v / 65536.0, 4) }
+function S15F16([byte[]]$b, [int]$o) { $v = [int64](Read-BE32 $b $o); if ($v -ge 2147483648) { $v -= 4294967296 }; return [math]::Round($v / 65536.0, 4) }
+function Get-RampMaxDeviation([uint16[]]$ramp) {
+    $maxDev = 0
+    foreach ($ch in 0..2) { foreach ($i in 0..255) { $d = [math]::Abs([int]$ramp[$ch * 256 + $i] - $i * 257); if ($d -gt $maxDev) { $maxDev = $d } } }
+    return $maxDev
+}
+# 'pwsh -File' passes "-Profiles a.icm,b.icc" as ONE string, so split it here; a name that exists as
+# written (a comma is legal in a file name) is kept whole.
+function Expand-ProfileList([string[]]$list, [string]$dir) {
+    $list | ForEach-Object { if ((Test-Path -LiteralPath $_ -EA SilentlyContinue) -or (Test-Path -LiteralPath (Join-Path $dir $_) -EA SilentlyContinue)) { $_ } else { $_ -split '\s*,\s*' } } | Where-Object { $_ }
+}
 function Format-IccProfile([string]$name, [byte[]]$b) {
+    if ($b.Length -lt 132 -or (132 + 12 * [int64](Read-BE32 $b 128)) -gt $b.Length) { return "  ${name}: size=$($b.Length) not a readable ICC profile (its tag table runs past the end of the file)" }
     $tagCount = Read-BE32 $b 128
     $desc = ''; $vcgt = $null
     for ($i = 0; $i -lt $tagCount; $i++) {
@@ -76,8 +87,7 @@ $ok = [GammaReg]::GetDeviceGammaRamp($hdc, $ramp)
 [void][GammaReg]::ReleaseDC([IntPtr]::Zero, $hdc)
 "  GetDeviceGammaRamp ok=$ok"
 if ($ok) {
-    $maxDev = 0
-    foreach ($ch in 0..2) { foreach ($i in 0..255) { $d = [math]::Abs([int]$ramp[$ch * 256 + $i] - $i * 257); if ($d -gt $maxDev) { $maxDev = $d } } }
+    $maxDev = Get-RampMaxDeviation $ramp
     "  max deviation from identity: $maxDev / 65535 ($([math]::Round($maxDev/655.35,2))%)   identity would be 0"
     "  READ THIS AS: 0 = nothing is loading a calibration curve. Non-zero = the Calibration Loader task"
     "  or some colour tool IS bending the desktop, and that is a live suspect."
@@ -105,7 +115,7 @@ if (-not $Profiles) {
     }
     $recent = Get-ChildItem $dir -File -EA SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 8 -ExpandProperty Name
     $Profiles = @($assoc + $recent) | Where-Object { $_ -and $_ -match '\.ic[cm]$' } | ForEach-Object { Split-Path $_ -Leaf } | Sort-Object -Unique
-}
+} else { $Profiles = Expand-ProfileList $Profiles $dir }
 foreach ($name in $Profiles) {
     $p = if (Test-Path $name) { $name } else { Join-Path $dir $name }
     if (-not (Test-Path $p)) { "  $name : absent"; continue }

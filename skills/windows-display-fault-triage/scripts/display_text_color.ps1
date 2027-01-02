@@ -6,7 +6,7 @@
 $ErrorActionPreference = 'Continue'
 "== ClearType / font smoothing (HKCU Control Panel\Desktop) =="
 $d = Get-ItemProperty 'HKCU:\Control Panel\Desktop' -EA SilentlyContinue
-"  FontSmoothing=$($d.FontSmoothing) (2=on)  FontSmoothingType=$($d.FontSmoothingType) (1=standard/grayscale, 2=ClearType)  FontSmoothingGamma=$($d.FontSmoothingGamma)  FontSmoothingOrientation=$($d.FontSmoothingOrientation) (1=RGB, 2=BGR)"
+"  FontSmoothing=$($d.FontSmoothing) (2=on)  FontSmoothingType=$($d.FontSmoothingType) (1=standard/grayscale, 2=ClearType)  FontSmoothingGamma=$($d.FontSmoothingGamma)  FontSmoothingOrientation=$($d.FontSmoothingOrientation) (0=BGR, 1=RGB)"
 "  NOTE: FontSmoothingOrientation wrong for the panel is a classic source of colour fringing on text."
 "  DragFullWindows=$($d.DragFullWindows)  UserPreferencesMask(hex)=$(($d.UserPreferencesMask | ForEach-Object { '{0:X2}' -f $_ }) -join ' ')"
 "== ClearType tuner per-display (Avalon.Graphics) =="

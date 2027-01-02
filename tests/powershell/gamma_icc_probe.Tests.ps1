@@ -44,6 +44,46 @@ Describe 'gamma_icc_probe.ps1 byte readers' {
         Read-BE16 $b 2 | Should -Be 515
         S15F16 $b 4 | Should -Be 2.2
     }
+
+    It 'reads a negative s15Fixed16 number (high bit set) instead of throwing' {
+        [byte[]]$b = 0xFF, 0xFF, 0x00, 0x00, 0xFF, 0xFF, 0xF0, 0x00
+        S15F16 $b 0 | Should -Be (-1)
+        S15F16 $b 4 | Should -Be (-0.0625)
+    }
+}
+
+Describe 'Get-RampMaxDeviation' {
+    BeforeEach {
+        $ramp = New-Object 'uint16[]' 768
+        for ($c = 0; $c -lt 3; $c++) { for ($i = 0; $i -lt 256; $i++) { $ramp[$c * 256 + $i] = $i * 257 } }
+    }
+
+    It 'is 0 for an identity ramp' {
+        Get-RampMaxDeviation $ramp | Should -Be 0
+    }
+
+    It 'finds the largest deviation in any channel, in either direction' {
+        $ramp[128] += 200; $ramp[2 * 256 + 128] -= 300
+        Get-RampMaxDeviation $ramp | Should -Be 300
+    }
+}
+
+Describe 'Expand-ProfileList' {
+    It 'splits the single comma-joined string that pwsh -File passes' {
+        @(Expand-ProfileList @('a.icm,b.icc') $TestDrive) | Should -Be @('a.icm', 'b.icc')
+    }
+
+    It 'leaves one name and a real array alone' {
+        @(Expand-ProfileList @('one.icm') $TestDrive) | Should -Be @('one.icm')
+        @(Expand-ProfileList @('a.icm', 'b.icc') $TestDrive) | Should -Be @('a.icm', 'b.icc')
+    }
+
+    It 'keeps a name with a comma whole when that file exists, by path or in the colour directory' {
+        $file = Join-Path $TestDrive 'left,right.icm'
+        Set-Content -LiteralPath $file -Value 'x'
+        @(Expand-ProfileList @($file) $env:TEMP) | Should -Be @($file)
+        @(Expand-ProfileList @('left,right.icm') $TestDrive) | Should -Be @('left,right.icm')
+    }
 }
 
 Describe 'Format-IccProfile' {
@@ -68,5 +108,42 @@ Describe 'Format-IccProfile' {
     It 'decodes a vcgt formula' {
         $line = Format-IccProfile 'c.icm' (New-TestProfile 'formula')
         $line | Should -Match 'VCGT=formula R\(gamma=2[.,]2 min=0 max=1\) G\(gamma=2[.,]2 min=0 max=1\) B\(gamma=2[.,]2 min=0 max=1\)'
+    }
+
+    It 'decodes a vcgt formula with a negative min' {
+        $b = New-TestProfile 'formula'
+        Set-BE32 $b 272 4294963200   # 0xFFFFF000 = -0.0625
+        Format-IccProfile 'd.icm' $b | Should -Match 'R\(gamma=2[.,]2 min=-0[.,]0625 max=1\)'
+    }
+
+    It 'decodes an 8-bit vcgt table per channel' {
+        $b = New-TestProfile 'table'
+        Set-BE16 $b 272 1
+        [byte[]]$vals = 0, 85, 170, 255, 0, 85, 170, 255, 51, 85, 102, 204
+        [Array]::Copy($vals, 0, $b, 274, $vals.Length)
+        $line = Format-IccProfile 'e.icm' $b
+        $line | Should -Match 'entrySize=1'
+        $line | Should -Match 'ch0: first=0[.,]0\s?% mid=66[.,]7\s?% last=100[.,]0\s?%'
+        $line | Should -Match 'ch2: first=20[.,]0\s?% mid=40[.,]0\s?% last=80[.,]0\s?%'
+    }
+
+    It 'reads an ICC v4 (mluc, UTF-16BE) description' {
+        $b = New-TestProfile $null
+        $text = [Text.Encoding]::BigEndianUnicode.GetBytes('Panel v4')
+        Set-Ascii $b 200 'mluc'; Set-BE32 $b 208 1; Set-BE32 $b 212 12; Set-Ascii $b 216 'enUS'
+        Set-BE32 $b 220 $text.Length; Set-BE32 $b 224 28
+        [Array]::Copy($text, 0, $b, 228, $text.Length)
+        Format-IccProfile 'f.icm' $b | Should -Match "desc='Panel v4'"
+    }
+
+    It 'rejects a file whose tag table cannot fit: <what>' -TestCases @(
+        @{ what = 'empty file'; size = 0; tags = 0 }, @{ what = '2000 tags in 600 bytes'; size = 600; tags = 2000 }
+    ) {
+        param($what, $size, $tags)
+        $b = New-Object 'byte[]' $size
+        if ($size) { Set-BE32 $b 128 $tags }
+        $line = @(Format-IccProfile 'x.icm' $b 2>&1)   # an error record would count as a second item
+        $line.Count | Should -Be 1
+        $line[0] | Should -Match "x\.icm: size=$size not a readable ICC profile"
     }
 }

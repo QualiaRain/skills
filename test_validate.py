@@ -23,6 +23,9 @@ with open(VALIDATE, "rb") as fh:
     CODE = compile(fh.read(), VALIDATE, "exec")
 
 
+NO_PYYAML = "note: PyYAML is not installed, so the frontmatter was only partly checked; CI reads it in full\n"
+
+
 def lint(root, pyyaml=True):
     """What `python3 validate.py root` does, in this process: (exit code, output).
 
@@ -289,13 +292,15 @@ class InputFormsTest(unittest.TestCase):
     def verdict(self, fm=NAME + "description: Watch.", body="", pyyaml=True, feedback=True):
         # Every skill needs a Feedback heading; put it first so it is outside any fence in `body`.
         self.write("skills/demo/SKILL.md", "---\n" + fm + "\n---\n" + ("## Feedback\n" if feedback else "") + body)
-        return lint(self.root, pyyaml)[1]
+        return lint(self.root, pyyaml)[1].replace(NO_PYYAML, "")
 
     def test_valid_frontmatter(self):
         for fm in ("name: demo # must match the folder\ndescription: Watch.",
                    self.NAME + "description: Watch.\nlicense: MIT # SPDX id: MIT",
                    self.NAME + "description: Watch.\n  # a comment: on its own line\nlicense: MIT",
                    self.NAME + 'description: "Watch a\nthread."',
+                   self.NAME + 'description: "%s\n  #"' % ("x" * 1022),  # 1,024 characters: the # is one of them
+                   self.NAME + "description: Watch:\u00a0a thread.",
                    self.NAME + "description: Watch.\nallowed-tools:\n- Read\n- Grep",
                    "name: demo\n# a comment: with a colon\ndescription: Watch.",
                    self.NAME + 'description: "Watch: all of it." # keep it short',
@@ -351,6 +356,7 @@ class InputFormsTest(unittest.TestCase):
                             (self.NAME + "description: Watch PR #12 and reply.", "' #'"),
                             (self.NAME + "description: Watch a thread\n  and PR #12 too.", "' #'"),
                             (self.NAME + "description: Watch.\nlicense: MIT: Expat", "not valid YAML"),
+                            (self.NAME + 'description: "Watch\n  # <tag> too."', "contains < or >"),  # no comment in quotes
                             # Only an indented line carries a plain or block value on.
                             (self.NAME + "description: Watch a thread\nand more text here", "not valid YAML"),
                             (self.NAME + "description: >-\nWatch.", "not valid YAML"),
@@ -403,6 +409,10 @@ class InputFormsTest(unittest.TestCase):
             for reader, pyyaml in self.readers.items():
                 with self.subTest(fm=fm[:90], reader=reader):
                     self.assertIn(problem, self.verdict(fm, pyyaml=pyyaml))
+
+    def test_says_when_the_frontmatter_is_only_partly_checked(self):
+        self.verdict()
+        self.assertEqual(lint(self.root, pyyaml=False), (0, NO_PYYAML + "OK: 1 skills valid.\n"))
 
     def test_unknown_keys_warn_but_pass(self):
         fm = self.NAME + 'description: Watch.\ni18n: true\nfoo.bar: 1\n"a:b": 2\nallowed_tools: Read\nlicense : MIT'

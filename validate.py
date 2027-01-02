@@ -271,7 +271,8 @@ def parse_frontmatter(fm_text):
                 val = ""
             kind = "block" if BLOCK.fullmatch(val) else "inline" if val else "below"
             entries.append([m.group(1).strip("\"'"), "" if kind == "block" else val, kind, properties, n])
-        elif entries and (not line.lstrip().startswith("#") or entries[-1][2] == "block" and line[0] in " \t"):
+        elif entries and (not line.lstrip().startswith("#") or entries[-1][2] == "block" and line[0] in " \t"
+                          or entries[-1][1][:1] in ('"', "'") and not QUOTED.fullmatch(entries[-1][1])):
             val = entries[-1][1]
             if line[:1] not in (" ", "\t", "") and not (val[:1] and val[0] in "\"'[{") \
                     and not (entries[-1][2] == "below" and re.match(r"-(?:\s|$)", line)):
@@ -312,7 +313,7 @@ def parse_frontmatter(fm_text):
             if key == "description" and " #" in val:
                 return fields, CUT_SHORT
             val = val.split(" #", 1)[0].rstrip()
-            if re.search(r":(?:\s|$)", val):
+            if re.search(r":(?:[ \t]|$)", val):  # a no-break space is no space to YAML
                 return fields, f"{key}: plain value contains ': '; quote it or use >-"
         elif kind != "block" and val[:1] in ("[", "{"):
             val = [] if val[0] == "[" else {}
@@ -967,6 +968,8 @@ if os.path.isdir(wf_dir):
 for t in tmpfiles:
     os.unlink(t)
 
+if yaml is None:
+    print("note: PyYAML is not installed, so the frontmatter was only partly checked; CI reads it in full")
 for w in warnings:
     print("warning: " + w)
 if errors:

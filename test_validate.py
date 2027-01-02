@@ -157,6 +157,15 @@ class ValidateTest(unittest.TestCase):
         r = self.run_validate()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("new_helper.py: no test file names this script", r.stdout)
+        # A test in another encoding still counts, and the name search reports nothing itself.
+        self.write(os.path.join("skills", "gh-comment-watch", "scripts", "test_watch_issue.py"),
+                   "# coding: cp1252\n# caf\u00e9\nimport new_helper\n".encode("cp1252"))
+        self.write(os.path.join("tests", "powershell", "sub", "a.Tests.ps1"), b"")
+        self.write(os.path.join("tests", "powershell", "run-pester.ps1"),
+                   "\ufeffInvoke-Pester # caf\u00e9\n".encode("utf-16-le"))
+        r = self.run_validate()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("new_helper.py: no test file names", r.stdout)
         r0 = subprocess.run([sys.executable, os.path.join(HERE, "validate.py"), HERE],
                             capture_output=True, text=True)
         self.assertNotIn("no test file names this script", r0.stdout)

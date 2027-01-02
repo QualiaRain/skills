@@ -40,14 +40,15 @@ hand-roll the `gh api` PATCH each time.
 ## Use it
 
 Needs Python 3 and an authenticated `gh` (`gh auth status` exits 0). Use `python`
-on Windows, `python3` on macOS/Linux. `SKILL` is wherever this skill folder was
-installed (for Claude Code usually `~/.claude/skills/gh-safe-comment-edit`).
+on Windows, `python3` on macOS/Linux. `SKILL` is the path to `ghsafe.py` inside the
+installed skill folder (the path below is the usual one for Claude Code).
 
 ```
 SKILL=~/.claude/skills/gh-safe-comment-edit/ghsafe.py
 
-# read a body (clean utf-8, lf) - safe to pipe/inspect
-python "$SKILL" get     --repo OWNER/REPO --kind comment --id 1234567890
+# read a body (utf-8, line endings as stored); without --out it prints. Don't save it
+# with `>`: Windows PowerShell 5.1 re-encodes redirected output
+python "$SKILL" get     --repo OWNER/REPO --kind comment --id 1234567890 --out current.md
 
 # replace a body from a file (file read as bytes+utf-8; output verified)
 python "$SKILL" set     --repo OWNER/REPO --kind pr --id 4936 --body-file body.md
@@ -75,11 +76,12 @@ one `ghsafe: ...` line to stderr and exit non-zero - read it, don't retry blindl
 
 | Exit | Meaning | What to do |
 |---|---|---|
-| 1 | Refused before writing (empty body, mojibake, not-UTF-8 file) or a `gh` call failed | Fix the input / auth. If the failing call was the re-fetch after a write, run `get` to see what landed. |
-| 2 | Written, but the re-fetch did not match | The live body changed. Run `get`, compare, and tell the owner before touching it again. |
+| 1 | Refused before writing (usage error, empty body, mojibake, not-UTF-8 file) or a `gh` call failed | Fix the input / auth. If the message says `the write WAS applied`, only the re-fetch failed: run `get` to see what landed. |
+| 2 | Written, but the re-fetch did not match | The live body changed. Run `get` (`post` names the new comment id), compare, and tell the owner before touching it again. |
 
-**Never re-run `post` after a failure without checking the thread first** - if the
-POST landed and only the verify failed, a retry posts a duplicate comment.
+**After a failed `gh` call or an exit 2, check the live text before re-running `post`,
+`append` or a `prepend` that has no `--if-absent`** - if the write landed, a retry adds
+the text twice.
 
 **Author body files with `\n` endings and UTF-8.** The tool normalizes anyway, but
 don't paste through a tool that injects CRLF. A leading UTF-8 byte-order mark (what
@@ -92,12 +94,10 @@ render is at risk; investigate before trusting it.
 
 ## Substantive edits get a visible edit note
 
-GitHub's "edited" marker sits on a comment permanently, but the history view does
-NOT show a line diff — it renders the old and new bodies as two stacked markdown
-blocks, so a replaced body is
-unauditable even for a reader who opens the history. The edit note is what makes
-the edit auditable at all — it is not just courtesy to prior readers. So ANY edit
-that changes substance (adds/removes claims, rows, corrections) carries a
+GitHub keeps an edit history behind the "edited" marker, but a reader has to open it
+and step through the revisions, and a revision can be deleted from it. The edit note is
+what makes the change visible in the body itself — it is not just courtesy to prior
+readers. So ANY edit that changes substance (adds/removes claims, rows, corrections) carries a
 one-line note in the body: `**Edit:** added X, corrected Y` (or use `prepend
 --if-absent` for a standalone note). Only typo/formatting-grade fixes a reader
 wouldn't care to audit go noteless.

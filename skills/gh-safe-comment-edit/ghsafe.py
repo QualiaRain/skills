@@ -22,11 +22,12 @@ Invariants enforced on every write:
   - refuse (before any write) an empty body or text that is already cp1252 mojibake;
     `--allow-empty` / `--allow-mojibake` override
 
-Exit codes: 0 ok; 1 refused before writing, or a gh call failed (if it was the re-fetch,
-the write may have landed - check with `get`); 2 written but the verify found a mismatch.
+Exit codes: 0 ok; 1 refused before writing, a usage error, or a gh call failed (the message
+says "the write WAS applied" when the failing call was the re-fetch after a write);
+2 written but the verify found a mismatch.
 
 CLI:
-  python ghsafe.py get     --repo O/R --kind comment|review-comment|issue|pr --id N
+  python ghsafe.py get     --repo O/R --kind comment|review-comment|issue|pr --id N [--out F]
   python ghsafe.py set     --repo O/R --kind ...           --id N --body-file F
   python ghsafe.py prepend --repo O/R --kind ...           --id N --note-file F [--if-absent MARK]
   python ghsafe.py append  --repo O/R --kind ...           --id N --text-file F [--sep S]
@@ -75,17 +76,62 @@ class VerifyError(AssertionError):
     """The write reached GitHub, but the re-fetched body is not what was sent."""
 
 
+# NBSP, guillemets, curly quotes, low quotes, ellipsis, en and em dash.
+_TYPO = "\u00a0\u00ab\u00bb\u201c\u201d\u2018\u2019\u201e\u201a\u2026\u2013\u2014"
+# The five bytes Windows-1252 leaves undefined. Python's codec refuses them; .NET and
+# browsers map them to the C1 control with the same number.
+_C1 = "\x81\x8d\x8f\x90\x9d"
+# How a UTF-8 dash, curly quote, ellipsis or bullet starts when read as code page 437 / 850,
+# the console pages PowerShell can decode gh output with. Only these two pairs: a full decode
+# under those pages would also flag box drawing.
+_CONSOLE = ("\u0393\u00c7", "\u00d4\u00c7")
+# Capitals that end real words. The ones common mojibake starts with (A-circumflex, A-tilde,
+# A-umlaut, A-ring, the Cyrillic and Greek leads) are left out.
+_CAPS = "\u00c7\u00c8\u00c9\u00ca\u00cb\u00cc\u00cd\u00d2\u00d3\u00d4\u00d5\u00d6\u00d8\u00d9\u00da\u00db\u00dc\u00dd"
+
+
+def _is_typography(run, prev):
+    """True for a word-final letter followed by punctuation, which is correct text whose
+    cp1252 bytes happen to be valid UTF-8: `Spa\u00df\u201c`, `r\u00e9gl\u00e9<NBSP>\u00bb`, `CAF\u00c9\u2014`.
+
+    `prev` is the character before the run (always ASCII, or "" at the start). Asking
+    for a letter there keeps a lone mangled character flagged (an okina, a combining
+    accent, an IPA letter, a CJK character after a space). Still missed: such a character
+    glued to an ASCII letter of the matching case, e.g. mangled `HAWAI\u02bbI`, `abc\u3092`.
+    """
+    lead, tail = run[0], run[1:]
+    if run.startswith("\u00e1\u00bb"):   # mangled Vietnamese (`Nguy\u1ec5n`, `t\u1eeb`)
+        return False
+    if not 1 <= len(tail) <= 2 or any(c not in _TYPO for c in tail):
+        return False
+    if lead == "\u00df":
+        return True
+    if lead in "\u00e0\u00e1" or "\u00e3" <= lead <= "\u00ef":
+        return prev.isalpha()
+    if lead in _CAPS:
+        return prev.isupper()
+    return False
+
+
 def find_mojibake(text):
     """Return the runs of `text` that look like UTF-8 already mis-decoded as cp1252.
 
     A run of non-ASCII characters is flagged when it re-encodes to cp1252 AND those
     bytes decode as different, valid UTF-8 (so `\u00e2\u20ac\u201d` -> an em-dash).
     Legitimate accented text (`\u00e9`, an em-dash) fails one of the two steps.
+    Punctuation mangled by a console code page (437, 850) is flagged too.
     """
     hits = []
-    for run in re.findall(r"[^\x00-\x7f]{2,}", text):
+    for m in re.finditer(r"[^\x00-\x7f]{2,}", text):
+        run = m.group()
+        if _is_typography(run, text[m.start() - 1:m.start()]):
+            continue
+        if any(c in run for c in _CONSOLE):
+            hits.append(run)
+            continue
         try:
-            fixed = run.encode("cp1252").decode("utf-8")
+            raw = b"".join(bytes([ord(c)]) if c in _C1 else c.encode("cp1252") for c in run)
+            fixed = raw.decode("utf-8")
         except (UnicodeEncodeError, UnicodeDecodeError):
             continue
         if fixed != run:
@@ -93,15 +139,15 @@ def find_mojibake(text):
     return hits
 
 
-def _check_body(body, allow_empty=False, allow_mojibake=False):
+def _check_body(body, allow_empty=False, allow_mojibake=False,
+                empty_hint="; pass --allow-empty if you really mean to blank it"):
     """Refuse bodies that would silently damage the live text. Raises ValueError."""
     if not allow_empty and not body.strip():
-        raise ValueError("refusing to post an empty body (an empty or failed body file?); "
-                         "pass --allow-empty if you really mean to blank it")
+        raise ValueError("refusing to post an empty body (an empty or failed body file?)" + empty_hint)
     if not allow_mojibake:
         bad = find_mojibake(body)
         if bad:
-            raise ValueError("body already contains cp1252 mojibake %r - the text (your file, or the "
+            raise ValueError("body already contains mojibake %r - the text (your file, or the "
                              "existing live body) was mangled before this tool saw it; fix the source (or pass "
                              "--allow-mojibake if it is intentional)" % bad[:3])
 
@@ -125,14 +171,19 @@ def _path(repo, kind, ident):
 
 
 def get_body(repo, kind, ident):
-    """Fetch the body as a clean utf-8 str (bytes-decoded, not locale)."""
+    """Fetch the body as a str decoded from utf-8 bytes (not the locale codec), with its
+    line endings as stored."""
     raw = _gh(["api", _path(repo, kind, ident)])
     obj = json.loads(raw.decode("utf-8"))
     return obj.get("body") or ""
 
 
 def _verify(repo, kind, ident, expected_clean):
-    back = get_body(repo, kind, ident)
+    try:
+        back = get_body(repo, kind, ident)
+    except (GhError, ValueError) as e:   # ValueError: the answer was not JSON
+        raise GhError("the write WAS applied, but the re-fetch to verify it failed (%s); "
+                      "run `get` to see what landed before any retry" % e)
     crs = back.count("\r")
     if crs:  # the primary guarantee: no CRs -> no shattered code blocks
         raise VerifyError("post-write verify FAILED: %d carriage return(s) stored. The write WAS "
@@ -162,7 +213,7 @@ def prepend(repo, kind, ident, note, sep="\n\n---\n\n", if_absent=None, allow_mo
     If `if_absent` is given and already present in the body, do nothing (idempotent).
     """
     body = get_body(repo, kind, ident)
-    if if_absent is not None and if_absent in body:
+    if if_absent is not None and normalize(if_absent) in normalize(body):
         return None  # already prepended; no-op
     if not normalize(note).strip():
         raise ValueError("refusing to prepend an empty note")
@@ -191,14 +242,17 @@ def append(repo, kind, ident, text, sep="\n\n", allow_mojibake=False):
 def post_comment(repo, issue_number, body, verify=True, allow_mojibake=False):
     """Create a new conversation comment on an issue/PR. Returns the new comment id."""
     clean = normalize(body)
-    _check_body(clean, allow_mojibake=allow_mojibake)  # GitHub rejects empty comments anyway
+    _check_body(clean, allow_mojibake=allow_mojibake, empty_hint="")  # GitHub rejects empty comments
     payload = json.dumps({"body": clean}).encode("utf-8")
     raw = _gh(["api", "-X", "POST", "repos/%s/issues/%s/comments" % (repo, issue_number),
                "--input", "-"], input_bytes=payload)
     obj = json.loads(raw.decode("utf-8"))
     cid = obj["id"]
     if verify:
-        _verify(repo, "comment", cid, clean)
+        try:
+            _verify(repo, "comment", cid, clean)
+        except (VerifyError, GhError) as e:
+            raise type(e)("new comment id=%s: %s" % (cid, e))
     return cid
 
 
@@ -233,8 +287,16 @@ def _sep(value):
     return value.replace("\\n", "\n")
 
 
+class _Parser(argparse.ArgumentParser):
+    """Usage errors exit 1, not argparse's 2: exit 2 means "written, verify mismatch"."""
+
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        self.exit(1, "ghsafe: usage error: %s\n" % message)
+
+
 def main(argv=None):
-    p = argparse.ArgumentParser(description="Safe GitHub body edits (UTF-8 + LF, verified).")
+    p = _Parser(description="Safe GitHub body edits (UTF-8 + LF, verified).")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     def common(sp, need_kind=True):
@@ -248,6 +310,7 @@ def main(argv=None):
                         help="post even if the text already looks cp1252-mangled")
 
     g = sub.add_parser("get"); common(g)
+    g.add_argument("--out", default=None, help="write the body to this file as UTF-8 bytes instead of stdout")
     s = sub.add_parser("set"); common(s); s.add_argument("--body-file", required=True)
     s.add_argument("--allow-empty", action="store_true", help="allow blanking the body")
     guards(s)
@@ -275,7 +338,12 @@ def main(argv=None):
 
 def _run(a):
     if a.cmd == "get":
-        sys.stdout.buffer.write(get_body(a.repo, a.kind, a.ident).encode("utf-8"))
+        data = get_body(a.repo, a.kind, a.ident).encode("utf-8")
+        if a.out:
+            with open(a.out, "wb") as f:
+                f.write(data)
+        else:
+            sys.stdout.buffer.write(data)
     elif a.cmd == "set":
         set_body(a.repo, a.kind, a.ident, _read(a.body_file),
                  allow_empty=a.allow_empty, allow_mojibake=a.allow_mojibake)

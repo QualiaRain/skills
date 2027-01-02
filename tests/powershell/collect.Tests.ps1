@@ -461,50 +461,35 @@ Describe 'Section: redacts before writing, and indexes the file' {
         $script:index[0] | Should -Match '^99_test\s+\d+ lines\s+\d+ ms$'
     }
 
-    It 'keeps what a section printed before an error that ends it, and flags the section in the index' {
+    It 'keeps what a section printed before a throw, and flags the section in the index' {
         $OutDir = $TestDrive
         $Sections = $null
         $redaction = New-TestRules
         $script:index = New-Object System.Collections.Generic.List[string]
-        Section '97_partial' { 'kept C:\Users\jdoe\x'; Get-Date -NoSuchParameter 1; 'never printed' }
+        Section '97_partial' { 'kept C:\Users\jdoe\x'; throw 'no C:\Users\jdoe\y'; 'never printed' }
         $written = Get-Content (Join-Path $TestDrive '97_partial.txt') -Raw
         $written | Should -Match ([regex]::Escape('kept %USERPROFILE%\x'))
-        $written | Should -Match 'SECTION ERROR'
+        $written | Should -Match ([regex]::Escape('SECTION ERROR (this section stopped here): no %USERPROFILE%\y'))
         $written | Should -Not -Match '(?i)jdoe|never printed'
         $script:index[0] | Should -Match 'SECTION ERROR$'
     }
 
     It 'loses only the statement that fails, not the rest of the section' {
-        # In a process of its own, as the sweep runs: Pester has a try around every test, and inside a try
-        # such an error ends the whole section.
-        $helper = Join-Path $TestDrive 'statement.ps1'
-        Set-Content -LiteralPath $helper -Encoding ASCII -Value @"
-. '$script:collect'
-`$OutDir = '$TestDrive'
-`$redaction = New-RedactionRules
-`$index = New-Object System.Collections.Generic.List[string]
-Section '95_statement' {
-    'before'
-    Get-Item -LiteralPath `$null -EA SilentlyContinue  # this error ignores -ErrorAction
-    [int]::Parse('x')
-    'after'
-}
-Section '95_throw' {
-    'before'
-    throw 'no more'
-    'after'
-}
-"@
-        & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File $helper | Out-Null
-        $written = Get-Content -LiteralPath (Join-Path $TestDrive '95_statement.txt') -Raw
-        $written | Should -Match '(?m)^before\r?$'
-        $written | Should -Match '(?m)^after\r?$'
-        $written | Should -Match "parameter 'LiteralPath'" -Because 'the error must be told'
-        $written | Should -Not -Match 'SECTION ERROR'
-        $written = Get-Content -LiteralPath (Join-Path $TestDrive '95_throw.txt') -Raw
-        $written | Should -Match '(?m)^before\r?$'
-        $written | Should -Not -Match '(?m)^after\r?$'
-        $written | Should -Match 'SECTION ERROR.*: no more'
+        $OutDir = $TestDrive
+        $Sections = $null
+        $redaction = New-TestRules
+        $script:index = New-Object System.Collections.Generic.List[string]
+        Section '95_statement' {
+            $set = 'set before'
+            Get-Item -LiteralPath $null -EA SilentlyContinue  # this error ignores -ErrorAction
+            Get-NoSuchCommand -EA SilentlyContinue | Format-Table  # and so does a command that is not there
+            "$set, printed after"
+        }
+        $written = Get-Content (Join-Path $TestDrive '95_statement.txt') -Raw
+        $written | Should -Match '(?m)^set before, printed after\r?$'
+        $written | Should -Match "(?m)^ERROR: .*'LiteralPath'" -Because 'the error must be told'
+        $written | Should -Match "(?m)^ERROR: .*'Get-NoSuchCommand'"
+        $script:index[0] | Should -Match '^95_statement\s+\d+ lines\s+\d+ ms$'
     }
 
     It 'redacts a name that Trunc would cut in half' {
@@ -534,10 +519,11 @@ Section '95_throw' {
         Section '94_wide' {
             [pscustomobject]@{ Resources = @("file:_$path") } | Format-List
             [pscustomobject]@{ Name = 'x' * 208; Path = $path } | Format-Table -AutoSize
+            Write-Error "cannot open $path"
         }
         $written = Get-Content (Join-Path $TestDrive '94_wide.txt') -Raw
         $written | Should -Not -Match 'SECRET|D:\\P'
-        @([regex]::Matches($written, '\[FENCED\]')).Count | Should -Be 2
+        @([regex]::Matches($written, '\[FENCED\]')).Count | Should -Be 3
     }
 
     It 'writes into a folder whose name has brackets' {

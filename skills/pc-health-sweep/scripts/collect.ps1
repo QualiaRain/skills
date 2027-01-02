@@ -184,12 +184,18 @@ function Section([string]$name, [scriptblock]$body) {
     if ($Sections -and ($name -notin $Sections)) { return }
     $file = Join-Path $OutDir ($name + '.txt')
     $sw = [Diagnostics.Stopwatch]::StartNew()
-    # Collected as it arrives: a terminating error then costs the rest of the section, not all of it.
+    # In a pipeline of its own: right in the try, a command that fails outright would end the whole section,
+    # and some do so despite -ErrorAction. Now only a throw ends it, and what came before is kept.
+    # Errors as plain text, because PowerShell 7 wraps them at the width of the console, and what is wrapped
+    # or cut before it is redacted is no longer recognised. That is also why Out-String is so wide.
     $buf = New-Object System.Collections.Generic.List[object]
     $err = $null
-    try { & $body 2>&1 | ForEach-Object { $buf.Add($_) } } catch { $err = $_.Exception.Message }
-    # Wide, because what is wrapped or cut before it is redacted is no longer recognised. Then without the
-    # blanks that fill up a table.
+    $ps = [powershell]::Create('CurrentRunspace').AddScript({
+        param($body, $buf)
+        & $body 2>&1 | ForEach-Object { if ($_ -is [Management.Automation.ErrorRecord]) { $buf.Add("ERROR: $_") } else { $buf.Add($_) } }
+    }).AddArgument($body).AddArgument($buf)
+    try { $null = $ps.Invoke() } catch { $err = $_.Exception.GetBaseException().Message } finally { $ps.Dispose() }
+    # Without the blanks that fill up a table.
     $out = ($buf | Out-String -Width 4096 -Stream | ForEach-Object { $_.TrimEnd() + "`r`n" }) -join ''
     if ($err) { $out += "SECTION ERROR (this section stopped here): $err`n" }
     $out = Redact $out
@@ -613,8 +619,13 @@ Section '12_processes' {
 Section '13_network' {
     "Adapters:"
     Get-NetAdapter -EA SilentlyContinue | Select-Object Name, InterfaceDescription, Status, LinkSpeed, MediaConnectionState, DriverVersionString, DriverDate, MacAddress | Format-Table -AutoSize
-    "IP config (up adapters):"
-    Get-NetIPConfiguration -EA SilentlyContinue | Where-Object { $_.NetAdapter.Status -eq 'Up' } | ForEach-Object { "  {0}: IPv4={1} GW={2} DNS={3}" -f $_.InterfaceAlias, ($_.IPv4Address.IPAddress -join ','), ($_.IPv4DefaultGateway.NextHop -join ','), ($_.DNSServer.ServerAddresses -join ',') }
+    "IP config (up adapters):"  # not with Get-NetIPConfiguration, which fails where two adapters share an interface
+    Get-NetAdapter -EA SilentlyContinue | Where-Object { $_.Status -eq 'Up' } | ForEach-Object {
+        $ip = Get-NetIPAddress -InterfaceIndex $_.ifIndex -AddressFamily IPv4 -EA SilentlyContinue
+        $route = Get-NetRoute -InterfaceIndex $_.ifIndex -DestinationPrefix '0.0.0.0/0' -EA SilentlyContinue
+        $dns = Get-DnsClientServerAddress -InterfaceIndex $_.ifIndex -EA SilentlyContinue
+        "  {0}: IPv4={1} GW={2} DNS={3}" -f $_.Name, ($ip.IPAddress -join ','), ($route.NextHop -join ','), ($dns.ServerAddresses -join ',')
+    }
     "Connection profiles:"; Get-NetConnectionProfile -EA SilentlyContinue | Select-Object Name, InterfaceAlias, NetworkCategory, IPv4Connectivity, IPv6Connectivity | Format-Table -AutoSize
     "Firewall profiles:"; Get-NetFirewallProfile -EA SilentlyContinue | Select-Object Name, Enabled, DefaultInboundAction, DefaultOutboundAction | Format-Table -AutoSize
     $procs = @{}; Get-Process | ForEach-Object { $procs[$_.Id] = $_.Name }

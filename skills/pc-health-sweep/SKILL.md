@@ -26,6 +26,7 @@ directly; the display lines in `09_gpu` and `16_display_session_misc` are not a 
 
 2. **Read `_index.txt` first.** A section marked `SECTION ERROR` stopped part-way; its file ends with the
    reason. One with suspiciously few lines usually means a query failed, not that the machine is clean.
+   In a section file, a line that starts with `ERROR:` is a command that failed.
    `05_events_hardware_stability` ends with a "Query errors" block - read it before trusting that section.
 
 3. **Read the two or three sections the symptom points at**, and say what is true. For most reports

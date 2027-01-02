@@ -355,12 +355,23 @@ class InputFormsTest(unittest.TestCase):
             steps + "      - run: python3 ../../demo/scripts/test_a.py\n        working-directory: skills/two/scripts\n",
             steps + "      - run: python3 skills/{demo,two}/scripts/test_a.py\n",
             steps + "      - run: python3 skills/*/scripts/test_a.py\n",
+            steps + "      - run: python3 skills/d?mo/scripts/test_a.py\n",
+            steps + "      - run: cd skills/[d]emo/scripts && python3 -m unittest test_a\n",
             steps + "      - run: python3 -m unittest scripts.test_a\n        working-directory: skills/demo\n",
             steps + "      - run: python3 -m unittest discover -s " + folder + " -p test_a.py\n",
             *(steps + "      - run: " + program + " " + folder + "/test_a.py\n" for program in (
-                "py -3", "python3-dbg", "pypy3", "pytest -q", "uv run", "coverage run", "time $EXE -m unittest", "${{ matrix.python }}", "${{ steps.a.outputs.python-path }}", "$RUN", "${{ matrix.exe }}")),
+                "py -3", "python3-dbg", "pypy3", "pytest -q", "uv run", "coverage run", "sudo -u me $EXE -m unittest", "${{ matrix.python }}", "${{ steps.a.outputs.python-path }}", "$RUN", "${{ matrix.exe }}")),
             *(lines + program + " " + folder + "/test_a.py\n" for program in (
                 "ls; \"$RUN\"", "A=1; (${RUN}", "for exe in python3; do $exe", "if true; then $RUN", "& $exe", "%EXE%")),
+            *(lines + before + " $EXE " + folder + "/test_a.py\n" for before in (
+                "{", "if", "elif", "else", "while", "until", "if !", "echo y |", "sudo", "env A=1", "A=1 B=", "time", "timeout 1.5", "nice -n 5",
+                "nohup", "exec", "eval", "call", "bash -c", "sh -c", "xvfb-run -a")),
+            steps + "      - run: bash -c \"$EXE " + folder + "/test_a.py\"\n",
+            "jobs:\n  a:\n    strategy: {matrix: {cmd: [python3 " + folder + "/test_a.py]}}\n    steps:\n      - run: timeout 600 ${{ matrix.cmd }}\n",
+            # its name is in another line than the program
+            lines + "$a = '-v', '" + folder + "/test_a.py'\n          python @a\n",
+            lines + "echo " + folder + "/test_a.py |\n            xargs python3\n",
+            lines + "xargs python3 <<EOF\n          " + folder + "/test_a.py\n          EOF\n",
             steps + "      - uses: some/retry@v1\n        with:\n          command: python3 " + folder + "/test_a.py\n",
             # in quotes, a # starts no comment
             lines + "echo \"step # 4\"; python3 " + folder + "/test_a.py\n",
@@ -374,6 +385,10 @@ class InputFormsTest(unittest.TestCase):
             lines + "echo \"step 4\"  # python3 " + folder + "/test_a.py\n",
             lines + "echo it\\'s 4  # it's python3 " + folder + "/test_a.py\n",
             lines + "$test = '" + folder + "/test_a.py'\n          echo $test\n",
+            lines + "$env:TESTS += '" + folder + "/test_a.py'\n          echo $env:TESTS\n",
+            lines + "TEST=$GITHUB_WORKSPACE/" + folder + "/test_a.py\n          echo $TEST\n",
+            lines + "ruff check --config=$CFG " + folder + "/test_a.py\n",
+            lines + "echo \"test=${ROOT}/" + folder + "/test_a.py\" >> $GITHUB_OUTPUT\n",
             # another step is in its folder; the rest of its path, but from another skill
             "jobs:\n  a:\n" + defaults % (("    ",) * 3) + "    steps:\n      - run: ls\n",
             steps + "      - run: python3 scripts/test_a.py\n        working-directory: skills/two\n",

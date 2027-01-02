@@ -927,13 +927,16 @@ for key, owners in sorted(eval_claims.items()):
 
 # A test file nobody runs protects nothing. Some step of a workflow under .github/workflows/ must run
 # every test_*.py (Python unittest) and every *.test.js (node --test): a command names it and a program that
-# runs tests, or a variable where the program stands. From a wrong folder that command fails, so CI shows it.
-# But where two skills have a test file of the same name, the path must lead to this one from a folder the step
-# was in. If a variable or a wildcard is part of that path, the name is enough there too.
+# runs tests, or a variable where the program stands, also behind sudo, timeout 60, A=1 and the like. From a
+# wrong folder that command fails, so CI shows it. But where two skills have a test file of the same name, the
+# path must lead to this one from a folder the step was in. If that command or folder has a variable or a
+# wildcard, or xargs completes the command, the name anywhere in the step is enough.
 # A *.Tests.ps1 (Pester) counts as run when a step names it, or names a .ps1 runner in its folder or a
 # folder above it (Pester finds tests under the path it is given, subfolders included).
 RUNS_TESTS = re.compile(r"(?<![\w-])(?:(?:python|pypy)[\w.-]*|(?<!\.)(?:py|pytest|unittest|node|(?:uv|coverage)\s+run))(?![\w/-])"
-                        r"|(?:^|[(&{]|\b(?:do|then|else|run:))\s*[\"']?[$%](?![\w:]+\s*=)", re.I)
+                        r"|(?:^|[(&{|!]|\b(?:do|then|else|if|elif|while|until|run:))\s*"
+                        r"(?:(?:sudo|env|time|timeout|nice|nohup|exec|eval|call|bash|sh|xvfb-run|-\S+|\d[\w.]*|\w+=\S*)\s+)*"
+                        r"[\"']?[$%](?![\w:]+\s*\+?=)", re.I)
 ENTERS = re.compile(r"(?<![\w./-])(?:cd|chdir|sl|pushd|(?:Set|Push)-Location)(?:\s+(?:-[\w-]*|/d(?=\s)))*\s+[\"']?([^\s\"'),}]+)", re.I)
 # Or, in group 1, what may hold a # or a quote and starts no comment: a quoted string, or a character behind a \.
 SHELL_COMMENT = re.compile(r"""(?m)(\\.|"(?:\\.|[^"\\\n])*"|'[^'\n]*')|(?:^|(?<=[ \t]))#.*$""")
@@ -1001,7 +1004,8 @@ if os.path.isdir(wf_dir):
                     continue
                 if alone and name.search(command):
                     return True
-                unknown = re.search(r"[$%*]|\{\S", "".join(places) + re.split("[|>]", command)[0]) or "PYTHONPATH" in commands + values
+                unknown = (re.search(r"[$%@*?[]|\{\S", "".join(places) + re.split("[|>]", command)[0])
+                           or "xargs" in command or "PYTHONPATH" in commands + values)
                 if unknown and name.search(commands + values):
                     return True
                 words = set(re.findall(r"[\w./-]+", command))

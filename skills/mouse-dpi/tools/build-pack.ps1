@@ -75,13 +75,21 @@ $all = $builtin + $Markers
 # The repo's own .git (a file in a linked worktree) and tools only: the repo itself may sit below a folder named tools.
 $files = @(Get-ChildItem $Dest -Recurse -File -Force | Where-Object { $_.FullName.Substring($to.Length) -notmatch '^(\.git|tools)([\\/]|$)' })
 if ($files.Count -eq 0) { "SCRUB GATE FAIL: found no file to scan in $Dest"; exit 1 }
+# Every marker by the rules of this system and by the general ones: on a Turkish system I is not the capital of i.
+$thread = [Threading.Thread]::CurrentThread
+$cultures = $thread.CurrentCulture, [Globalization.CultureInfo]::InvariantCulture
 $hits = @()
-foreach ($f in $files) {
-    foreach ($m in $all) {
-        $h = Select-String -LiteralPath $f.FullName -Pattern $m -CaseSensitive:$false -ErrorAction Stop
-        if ($h) { $hits += $h | ForEach-Object { "{0}:{1} [{2}] {3}" -f $_.Path.Replace($Dest, '.'), $_.LineNumber, $m, $_.Line.Trim().Substring(0, [Math]::Min(100, $_.Line.Trim().Length)) } }
+try {
+    foreach ($f in $files) {
+        foreach ($m in $all) {
+            $h = foreach ($c in $cultures) {
+                $thread.CurrentCulture = $c
+                Select-String -LiteralPath $f.FullName -Pattern $m -CaseSensitive:$false -ErrorAction Stop
+            }
+            if ($h) { $hits += $h | Sort-Object LineNumber -Unique | ForEach-Object { "{0}:{1} [{2}] {3}" -f $_.Path.Replace($Dest, '.'), $_.LineNumber, $m, $_.Line.Trim().Substring(0, [Math]::Min(100, $_.Line.Trim().Length)) } }
+        }
     }
-}
+} finally { $thread.CurrentCulture = $cultures[0] }
 if ($hits) { "SCRUB GATE FAIL:"; $hits | ForEach-Object { "  $_" }; exit 1 } else { "SCRUB GATE PASS ($($files.Count) files, $($all.Count) markers)" }
 
 # 3. frontmatter gate (real YAML parser via uv, PYTHONUTF8 so dashes never crash it)

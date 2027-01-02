@@ -253,6 +253,12 @@ Describe 'Redact: fenced folders (-RedactDirs and fenced_dirs)' {
         Redact 'wscript.exe "%USERPROFILE%\Private\diary sync.vbs"' $r | Should -Be 'wscript.exe "[FENCED]"'
         Redact 'powershell -File $env:userprofile\Private\sync.ps1' $r | Should -Be 'powershell -File [FENCED]'
         Redact '"%USERPROFILE%\Music\a.mp3"' $r | Should -Be '"%USERPROFILE%\Music\a.mp3"'
+        # The fence can also be the variable's folder itself, or a folder above it.
+        $r = New-TestRules -RedactDirs "$env:USERPROFILE/"
+        Redact '"%USERPROFILE%\Music\a.mp3" "%APPDATA%\x.ini" %windir%\y.exe' $r | Should -Be '"[FENCED]" "[FENCED]" %windir%\y.exe'
+        $env:TEST_VAULT = 'X:\Vault'
+        try { Redact '"%TEST_VAULT%\Tax\a.pdf"' (New-TestRules -Config ([pscustomobject]@{ fenced_drives = @('X:') })) | Should -Be '"[FENCED]"' }
+        finally { Remove-Item Env:TEST_VAULT }
     }
 
     It 'does not take \Device for a fenced D:\Dev' {

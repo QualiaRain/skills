@@ -10,9 +10,10 @@
 #   2. Optional: extra private folders and drives, from -RedactDirs and/or a JSON config file
 #      (-RedactConfig, default ~/.claude/hooks/private_paths.json):
 #        { "fenced_dirs": ["C:/Users/me/Private", "D:/Clients"], "fenced_drives": ["X:"] }
-#      Each fenced path is replaced with [FENCED]; a fenced drive letter is also excluded from
-#      volume queries. If the config file EXISTS but cannot be parsed or has neither key, the sweep
-#      refuses to run (you asked for redaction it cannot apply). If it does not exist, layer 1 alone applies.
+#      Each fenced path is replaced with [FENCED], however its drive is written; a fenced drive letter is
+#      also excluded from volume queries. If the config file EXISTS but cannot be parsed or has neither key,
+#      the sweep refuses to run (you asked for redaction it cannot apply). If it does not exist, layer 1
+#      alone applies.
 #
 # Usage:
 #   collect.ps1 -OutDir <scratchpad>\diag
@@ -59,20 +60,40 @@ function Expand-ListArg([string[]]$Value, [switch]$Paths) {
     $separator = if ($Paths) { ',(?=\s*[''"]?(?:[A-Za-z]:|~|[\\/]))' } else { ',' }
     $Value | Where-Object { $_ } | ForEach-Object { $_ -split $separator } | ForEach-Object { $_.Trim().Trim("'", '"').Trim() } | Where-Object { $_ }
 }
+# The ways to write a drive in front of a path: D:, D$ in \\host\D$, and /d, /mnt/d or /cygdrive/d in Git
+# Bash, WSL and Cygwin.
+function Get-DrivePattern([string]$Letter) { '(?:' + $Letter + '[:$]|/(?:mnt/|cygdrive/)?' + $Letter + '(?=/))' }
 # A folder as a pattern, for either slash. Windows gives a long name an 8.3 name too (C:\PROGRA~1), which
-# TEMP, services and crash messages show, so each part of an existing path matches by both. This asks Windows
-# for the folder's own names, never for what is in it.
+# TEMP, services and crash messages show, so each part of an existing path on a drive matches by both. This
+# asks Windows for the folder's own names, never for what is in it. A share is not asked: one that is offline
+# would hold up the sweep.
 function Get-PathPattern([string]$Path) {
     $fso = try { New-Object -ComObject Scripting.FileSystemObject } catch { $null }
     $parent = ''
-    $parts = foreach ($part in ($Path -split '[\\/]+' | Where-Object { $_ })) {
+    $parts = @(foreach ($part in ($Path -split '[\\/]+' | Where-Object { $_ })) {
         $parent += "$part\"
         $short = ''
         # Nothing exists below a folder that does not, so ask no further: on a dead network drive each question takes seconds.
         if ($fso) { try { $short = $fso.GetFolder($parent).ShortName } catch { $fso = $null } }
         if ($short -and $short -ne $part) { '(?:' + [regex]::Escape($part) + '|' + [regex]::Escape($short) + ')' } else { [regex]::Escape($part) }
+    })
+    if ($parts.Count -lt 2 -or $parts[0] -notmatch '^[A-Za-z]:$') { return $parts -join '[\\/]+' }
+    # Not every message names the drive. powercfg writes \Device\HarddiskVolume5\Clients\x.exe, and an NTFS event
+    # only "\Clients\x.pdf", which counts when the path goes on, or D:/Dev would match \Device.
+    $rest = $parts[1..($parts.Count - 1)] -join '[\\/]+'
+    '(?:(?:' + (Get-DrivePattern $parts[0][0]) + '|(?:\\Device)?\\(?:HarddiskVolume\w+|Volume\{[\w-]+\}))[\\/]+|(?<![^\s"''=(\[])\\(?=' + $rest + '[\\/]))' + $rest
+}
+# The same folder or drive (D:/Tax, X:) behind a variable, which tasks and startup entries keep as it is:
+# %USERPROFILE%\Private, or %OneDrive%\x when all of OneDrive is fenced.
+function Get-VariablePattern([string]$Path) {
+    foreach ($v in [Environment]::GetEnvironmentVariables().GetEnumerator()) {
+        $base = ($v.Value -replace '\\', '/').TrimEnd('/') + '/'
+        if ($base -notmatch '^[A-Za-z]:/') { continue }
+        if ($base.StartsWith("$Path/", 'OrdinalIgnoreCase')) { $rest = '' }
+        elseif ("$Path/".StartsWith($base, 'OrdinalIgnoreCase')) { $rest = '[\\/]+' + (Get-PathPattern $Path.Substring($base.Length)) }
+        else { continue }
+        ('(?:%{0}%|\$env:{0})' -f [regex]::Escape($v.Key)) + $rest
     }
-    $parts -join '[\\/]+'
 }
 function New-RedactionRules {
     param($Config, [string[]]$RedactDirs, [string]$HomeDir = $HOME, [string]$UserProfile = $env:USERPROFILE,
@@ -88,7 +109,12 @@ function New-RedactionRules {
             throw "Redaction config: fenced_dirs entry '$($d -replace '[\x00-\x1f\ufffd]', '?')' is not a folder path (not text, or it holds a character no path has: in JSON write D:/x, not D:\x, and save the file as UTF-8) - refusing to run."
         }
     }
-    $fencedDirs = @($fencedDirs | Where-Object { $_ -and $_.Trim() } | ForEach-Object { ($_.Trim() -replace '^~', ($HomeDir -replace '\\', '/')) -replace '\\', '/' } | Sort-Object -Unique)
+    $fencedDirs = @($fencedDirs | Where-Object { $_ -and $_.Trim() } | ForEach-Object {
+        $dir = $_.Trim() -replace '^~', ($HomeDir -replace '\\', '/')
+        # A fence copied from TEMP or a message can hold an 8.3 name. This gives the long one, if the folder exists.
+        if ($dir -match '^(?:[A-Za-z]:|[\\/])[\\/].*~') { $dir = try { [IO.Path]::GetFullPath($dir) } catch { $dir } }
+        ($dir -replace '\\', '/').TrimEnd('/')
+    } | Sort-Object -Unique)
     $fencedDrives = @()
     if ($cfg -and $cfg.fenced_drives) { $fencedDrives += @($cfg.fenced_drives) }
     # A drive root is a fenced drive: as a folder pattern, 'D:/' would also match the end of 'Enabled:'.
@@ -100,7 +126,10 @@ function New-RedactionRules {
     # writes a file inside an archive as D:\mail.zip->plan.exe, so -> does not end it.
     $tail = '(?:->|[^\t\r\n "<>|])*(?: (?:->|[^\t\r\n "<>|])+)*'
     $patterns = New-Object System.Collections.Generic.List[string]
-    foreach ($d in $fencedDirs) { $patterns.Add('(?i)' + (Get-PathPattern $d) + $tail) }
+    foreach ($d in $fencedDirs) {
+        $patterns.Add('(?i)' + (Get-PathPattern $d) + $tail)
+        foreach ($p in Get-VariablePattern $d) { $patterns.Add('(?i)' + $p + $tail) }
+    }
     # Built-in layer: applied after the fenced paths (which may sit under the profile), longest value first.
     $builtin = New-Object System.Collections.Generic.List[object]
     if ($UserProfile) {
@@ -124,8 +153,9 @@ function New-RedactionRules {
         # Normalise to 'X:' so a bare 'X' cannot turn into a pattern that redacts every standalone letter X.
         $drv = $letter + ':'
         $excludedLetters += $letter
-        $patterns.Add('(?i)\b' + [regex]::Escape($drv) + '[\\/]' + $tail)
+        $patterns.Add('(?i)(?<![A-Za-z0-9])' + (Get-DrivePattern $letter) + '[\\/]' + $tail)
         $patterns.Add('(?i)(?<![A-Za-z0-9])' + [regex]::Escape($drv) + '(?![A-Za-z0-9])')
+        foreach ($p in Get-VariablePattern $drv) { $patterns.Add('(?i)' + $p + $tail) }
     }
     # Bare folder names are DERIVED from the same config, never hard-coded here: a second copy of the
     # fenced list living in a script is exactly the drift this redaction exists to prevent.

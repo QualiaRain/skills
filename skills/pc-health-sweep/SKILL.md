@@ -81,10 +81,13 @@ The collector redacts every section file before writing it (the last console lin
   {"fenced_dirs": ["C:/path/one", "D:/Private"], "fenced_drives": ["X:"]}
   ```
 
-  Matching paths become `[FENCED]` (a fenced folder's bare name inside another path becomes
-  `[FENCED-NAME]`), and a fenced drive letter is excluded from volume queries. Names contain spaces, so
-  an unquoted fenced path takes the text after it too, up to a double space. Write folders with `/`, and
-  drives as `"X:"`; a bare `"X"` is treated the same.
+  Matching paths become `[FENCED]`, also when the drive is written `/mnt/d`, `D$` or
+  `\Device\HarddiskVolume5`, is left out, or is behind a variable (`%OneDrive%\Tax`). In any other path
+  a fenced folder's bare name becomes `[FENCED-NAME]` and the rest stays, so list a share or a copy of
+  the folder too. A fenced drive is also excluded from volume queries, but a message that names only the
+  volume, or no drive, gets past it: list the private folders on that drive as well. Names contain
+  spaces, so an unquoted fenced path takes the text after it too, up to a double space. Write folders
+  with `/`, and drives as `"X:"`; a bare `"X"` is treated the same.
 - **Fail closed:** if the config file exists but is unreadable, malformed, has neither key, or has another
   key with "fenc" in its name (`fenced_dir`, `fence_drives`), the script refuses to run rather than write
   unredacted output. If the file is absent, it runs with the baseline only and says so - tell the owner,

@@ -36,9 +36,11 @@ hand-roll the `gh api` PATCH each time.
 - **refuse before writing** an empty body (a failed redirect would otherwise blank
   a live PR body) or text that is already mojibake (`â€”` where `—` was meant);
   `--allow-empty` / `--allow-mojibake` override when that really is intended.
-  Only mojibake from Western and Central European systems is recognised, not
-  Russian `вЂ”`, Greek `β€”` or Japanese `窶`: on such a system read the body file
-  back as UTF-8 before you post
+  Only text misread as Windows-1252 is recognised reliably. Misread in another code
+  page (437, 850 or 852 in a console, 1250 in Central Europe), it is noticed by its
+  dashes and apostrophes, but `K├Âln` and `KĂ¶ln` pass, and so do Russian `вЂ”`,
+  Greek `β€”` and Japanese `窶`. If the text went through a program that may not use
+  UTF-8, read the body file back as UTF-8 before you post
 
 ## Use it
 

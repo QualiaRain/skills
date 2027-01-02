@@ -210,11 +210,11 @@ class ValidateTest(unittest.TestCase):
         self.assertFails("skill-report.yml: dropdown lists 'old-skill'")
 
     def test_commented_out_step_does_not_count(self):
-        step = "run: python3 -m unittest test_trigger_probe\n"
+        step = "run: python3 -m unittest test_sens_calc\n"  # one that no other job runs too
         self.edit(WORKFLOW, step, step[:-1] + "  # preflight\n")
         self.assertPasses()
         self.edit(WORKFLOW, step[:-1], "# " + step[:-1])
-        self.assertFails("test_trigger_probe.py: not run by any workflow")
+        self.assertFails("test_sens_calc.py: not run by any workflow")
 
     def test_scripts_outside_skills_are_checked(self):
         rel = os.path.join("tests", "powershell", "helper.ps1")

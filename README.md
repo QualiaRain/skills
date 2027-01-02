@@ -5,12 +5,14 @@ They are Markdown instruction files (plus a few small scripts) that Claude Code 
 
 ## Install
 
-Option A (one command, idempotent — copies each skill folder into `~/.claude/skills/`, skipping any folder you already have; `-Force` / `FORCE=1` replaces installed copies and keeps `mouse-dpi`'s personal `baseline.md`):
+Option A (one command, idempotent — copies each skill folder into `~/.claude/skills/`, skipping any folder you already have):
 
     # Windows (PowerShell)
-    .\install.ps1
+    powershell -ExecutionPolicy Bypass -File .\install.ps1
     # macOS / Linux
     ./install.sh
+
+To update, add `-Force`, or run `FORCE=1 ./install.sh`. That replaces every folder that has the name of one of these skills, yours included, and moves the old ones to `~/.claude/skills/.installing/replaced-<time>/`, so nothing you added to them is lost. `mouse-dpi`'s personal `baseline.md` is carried over.
 
 Option B (manual): copy any folder under `skills/` into `~/.claude/skills/`. No settings changes are needed; a skill triggers from its own description.
 
@@ -56,7 +58,7 @@ Context size, not "effort", is what makes an agent expensive: cost ≈ turns × 
 
 Installing is a pure file copy. Running is mostly read-only, but a few scripts change live state and are gated behind explicit flags: `mouse-dpi` (`--set`, `--yes`) and `windows-display-fault-triage` (`-FixRange`, which also switches the output to RGB, and `set_hz.ps1`). `windows-elevation-uac` ships no scripts; it is guidance for the elevated commands you run yourself. Read the flag before you pass it.
 
-Two skills act in public: `upstream-submission-walkthrough` pushes branches and opens PRs, and `gh-comment-watch` can post replies. Both wait for your explicit go before anything is posted.
+Three skills act in public: `upstream-submission-walkthrough` pushes branches and opens PRs, `gh-safe-comment-edit` posts and edits GitHub text, and `gh-comment-watch` can post replies. All three wait for your explicit go before anything is posted.
 
 `pc-health-sweep` always redacts your profile path, user name, computer name and domain from its output. To hide more (client folders, a private drive), pass `-RedactDirs` or create the config file its SKILL.md describes.
 
@@ -64,11 +66,11 @@ Two skills act in public: `upstream-submission-walkthrough` pushes branches and 
 
 - Some skills mention optional companions you may not have: a project's pre-submit check script, a hook, a CLAUDE.md rule. Each says what to do without it.
 - "the owner" in a skill means you, the person running Claude Code.
-- Seven skills are Windows-specific (the Windows list above, minus the two GitHub ones). They are noise on macOS/Linux; skip them.
+- Six skills are Windows-specific (the Windows list above, minus the three GitHub ones). They are noise on macOS/Linux; skip them.
 - A few skills mention the Claude Desktop app, scheduled routines, or hooks. If you don't use those, ignore that section.
-- If you already have a folder with the same name under `~/.claude/skills/`, the installer skips it — rename one of them.
+- If you already have a folder with the same name under `~/.claude/skills/`, the installer skips it. Rename yours before you update with `-Force` / `FORCE=1`, which moves it aside.
 - Numbers quoted inside the skills (token savings, timings, costs) were measured on one machine. Don't take them on trust; run the skill and see.
-- `gh-safe-comment-edit`'s self-test is a plain script: run `python test_ghsafe.py` (pytest will find no tests in it).
+- `gh-safe-comment-edit`'s self-test is a plain script: run `python3 test_ghsafe.py` (pytest will find no tests in it).
 
 ## How skills work on each surface
 
@@ -77,7 +79,7 @@ A skill is just a folder: `SKILL.md` (YAML frontmatter with `name` and `descript
 | Surface | Where it reads skills from | How to install this pack |
 |---|---|---|
 | **Claude Code** (terminal, local) | `~/.claude/skills/<name>/` (personal), `<repo>/.claude/skills/<name>/` (project, committed to git), plugin skills (`/plugin:skill`), and enterprise-managed skills. Precedence: enterprise > personal > project. Edits are picked up live. | `install.ps1` / `install.sh` (copies into personal). Or commit folders into a repo's `.claude/skills/` so everyone who clones gets them. |
-| **claude.ai chat** (web + desktop app) and **Cowork** | Your account's skill list: **Customize > Skills > + > Create skill > Upload a skill**, one ZIP per skill with the skill folder as the ZIP root. Same list serves chat, Cowork, and the Word/Excel/PowerPoint/Outlook add-ins. Cowork also gets skills from installed plugins. Nothing is read from your disk. | Run `zip-skills.ps1` / `zip-skills.sh` to get `dist/<name>.zip` for each skill, then upload the ones you want. |
+| **claude.ai chat** (web + desktop app) and **Cowork** | Your account's skill list: **Customize > Skills > + > Create skill > Upload a skill**, one ZIP per skill with the skill folder as the ZIP root. Same list serves chat, Cowork, and the Word/Excel/PowerPoint/Outlook add-ins. Cowork also gets skills from installed plugins. Nothing is read from your disk. | Run `./zip-skills.sh` (Windows: `powershell -ExecutionPolicy Bypass -File .\zip-skills.ps1`) to get `dist/<name>.zip` for each skill, then upload the ones you want. |
 | **Claude Code on the web / cloud sessions** | Your account-enabled skills, plus the cloned repo's committed `.claude/skills/`. Your machine's `~/.claude/skills/` is never read. | Upload to your account, or commit into the repo. |
 | **API / Agent SDK** | The Skills API, used with the code execution tool. | See Anthropic's Agent Skills docs. |
 
@@ -95,9 +97,17 @@ Docs: [Claude Code skills](https://code.claude.com/docs/en/skills) · [Use skill
 
 ## Changing a skill
 
-Run `python3 validate.py` before you commit (CI runs it too, plus `shellcheck` on every `.sh`). It fails on errors in every `SKILL.md`: the frontmatter parses as YAML (a full parse if PyYAML is installed, as in CI), `name` matches the folder and the naming rule, the description is 1024 characters or less with no `<` or `>`, no description names a skill this pack does not ship, any body pointer to such a skill says `(not included in this pack)`, every `scripts/…` or `references/…` file the skill names exists, and there is a "Feedback" heading. It also checks that relative links in every bundled Markdown file resolve (including links with a `#section`), that bundled scripts compile or pass a syntax check, that no `.sh` has CRLF endings and no non-ASCII `.ps1` lacks a UTF-8 BOM, that this README and the issue template list every skill, and that CI runs every `test_*.py`. It warns, without failing, on unknown frontmatter keys (usually typos such as `allowed_tools`), a `SKILL.md` over 500 lines, and `description` + `when_to_use` over 1,536 characters. If you change `validate.py` itself, run `python3 -m unittest test_validate`; for `install.sh` or `install.ps1`, run `python3 -m unittest test_install`; for `zip-skills.sh` or `zip-skills.ps1`, run `python3 -m unittest test_zip_skills`. Then run the tests for any skill you touched (CI runs all of them): `python test_ghsafe.py` in `skills/gh-safe-comment-edit`, `python -m unittest test_watch_issue` in `skills/gh-comment-watch/scripts` (needs `jq`), `python -m unittest test_sens_calc` in `skills/mouse-dpi/scripts`, `python -m unittest test_trigger_probe` in `skills/skill-execution-hardening/scripts`.
+Before you commit, run the linter from the repo root (on Windows, write `python` for `python3` here and below):
 
-Each skill also ships `evals/trigger-evals.json`: prompts that should and should not load it, many of them meant for a neighbouring skill. `validate.py` checks their format (a list of `{"query", "should_trigger"}` with both kinds, and no `& | < > ^ % ! "`, which the probe refuses through a Windows `claude.cmd`). If you change a description, re-measure it from a folder with no project `CLAUDE.md`, against a signed-in `claude` CLI (CI does not run this): `python skills/skill-execution-hardening/scripts/trigger_probe.py --eval-set skills/NAME/evals/trigger-evals.json --skill-name NAME [--runs 3] [--workers 6] [--model MODEL_ID]`.
+    python3 validate.py
+
+It fails on what would break a skill for someone else and warns about what is only suspicious; the comment at the top of the file lists every check. Install PyYAML for the full frontmatter check.
+
+Then run the tests of what you touched. Each is one step in [validate.yml](.github/workflows/validate.yml), with its command and folder: `python3 -m unittest test_validate` at the root for the linter, `python3 -m unittest test_watch_issue` in `skills/gh-comment-watch/scripts` for that skill, and so on. CI runs all of them, plus `shellcheck` on every `.sh`, and the PowerShell tests (`tests/powershell/run-pester.ps1`) on Windows. A new test file needs a step there, or `validate.py` fails.
+
+Each skill also ships `evals/trigger-evals.json`: prompts that should and should not load it, many of them meant for a neighbouring skill. If you change a description, measure it again against a signed-in `claude` CLI (CI does not do this). Run the probe from the repo root; it starts every query in an empty folder of its own, so this repo's `CLAUDE.md` does not count:
+
+    python3 skills/skill-execution-hardening/scripts/trigger_probe.py --skill-name NAME --eval-set skills/NAME/evals/trigger-evals.json
 
 ## Found a problem?
 

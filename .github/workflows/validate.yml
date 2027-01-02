@@ -32,17 +32,20 @@ jobs:
       # Hardware and Windows boundaries (hid, ctypes.WinDLL, tasklist) are stubbed
       # in these, so they run on Linux with no mouse attached.
       - name: mouse-dpi HID++, G HUB, spin and raw-input tests
-        run: python3 -m unittest test_logi_dpi test_ghub_dpi test_spin_test test_rawinput_dpi_test
+        run: python3 -m unittest test_logi_dpi test_ghub_dpi test_spin_test test_rawinput_dpi_test test_build_pack_gate
         working-directory: skills/mouse-dpi/scripts
       - name: pc-health-sweep workflow tests (node --test)
         run: node --test analyze-workflow.test.js
         working-directory: skills/pc-health-sweep/scripts
-      - name: trigger_probe preflight tests
+      - name: trigger_probe tests
         run: python3 -m unittest test_trigger_probe
         working-directory: skills/skill-execution-hardening/scripts
       - name: gh-comment-watch watcher tests
         run: python3 -m unittest test_watch_issue
         working-directory: skills/gh-comment-watch/scripts
+      - name: youtube-transcript-captions converter tests
+        run: python3 -m unittest test_vtt_to_text
+        working-directory: skills/youtube-transcript-captions/scripts
       - name: installer tests (install.sh, and install.ps1 under PowerShell 7)
         run: python3 -m unittest test_install
       - name: ZIP builder tests (zip-skills.sh, and zip-skills.ps1 under PowerShell 7)
@@ -56,6 +59,12 @@ jobs:
         run: python -m unittest -v test_install
       - name: ZIP builder tests (zip-skills.ps1 under Windows PowerShell 5.1 and PowerShell 7)
         run: python -m unittest -v test_zip_skills
+      # Without PyYAML, as on most contributors' machines.
+      - name: Lint the skill pack on Windows
+        run: python validate.py
+      - name: mouse-dpi G HUB agent probe against the real tasklist
+        run: python -m unittest -v test_ghub_dpi.AgentProbeTests
+        working-directory: skills/mouse-dpi/scripts
   # Pester 5 unit tests for the pack's PowerShell scripts (tests/powershell/*.Tests.ps1). Display,
   # registry, CIM and P/Invoke calls are all mocked or faked, so nothing touches the runner's system
   # state. run-pester.ps1 prints per-test results plus a RESULT count line and exits 1 on any failure.
@@ -77,3 +86,6 @@ jobs:
       - name: gh-comment-watch watcher tests (Git Bash)
         run: python -m unittest -v test_watch_issue
         working-directory: skills/gh-comment-watch/scripts
+      - name: trigger_probe tests (a real claude.cmd shim that hangs)
+        run: python -m unittest -v test_trigger_probe
+        working-directory: skills/skill-execution-hardening/scripts

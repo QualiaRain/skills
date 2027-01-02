@@ -37,7 +37,8 @@ execution loop. Keeping new skills ASCII-safe avoids it entirely.
 A thread-reader replacement (no `select`). For each query it spawns `claude -p <query>
 --output-format stream-json --verbose --include-partial-messages`, reads stdout on a **background
 thread**, and decides from the **first tool action** whether the skill triggered (an exact-name
-match: a probe for `hook` does not count a consult of `hook-engineering`), then **kills the process
+match: a probe for `hook` does not count a consult of `hook-engineering`, and a `Read` counts only
+inside the skill's folder), then **kills the process
 early** so a genuine trigger doesn't run the whole task. It tests the **real installed skill by
 name** (no synthetic command file, no moving the skill), so it measures exactly what the user
 experiences.
@@ -53,7 +54,9 @@ it from anywhere.
 skill-creator's Step-1 guidance (8-10 realistic should-trigger, 8-10 tricky near-miss should-NOT;
 make them substantive multi-step asks — trivial one-step queries don't trigger skills regardless of
 description). Output: a per-query `[PASS|FAIL] hits/runs fired=… expected=…` table to stdout plus a
-JSON summary. A query "fired" if it triggered in ≥ half the runs (majority of 3).
+JSON summary. A query "fired" if it triggered in ≥ half the runs (majority of 3). Exit status: 0 =
+measured (whatever the score), 1 = refused before any session starts (the message says why), 2 =
+`PREFLIGHT FAILED`, 3 = `RESULTS VOID`.
 
 Flags: `--eval-set` and `--skill-name` are required; `--runs` (default 3), `--workers` (default 6),
 `--model` (default: the CLI's default model), `--timeout` seconds per probe (default 70),
@@ -63,6 +66,8 @@ Flags: `--eval-set` and `--skill-name` are required; `--runs` (default 3), `--wo
 
 - An obvious trigger reads 0: wrong `--skill-name`, skill not installed, or model id wrong — fix
   before the full run.
+- `RESULTS VOID`: act on the printed first error. `rate_limit`: wait for the limit to reset, or lower
+  `--workers`.
 - With many skills installed, Claude Code drops the descriptions of the skills you invoke least to
   fit the listing budget (1% of the context window by default), so a rarely-used skill can read 0
   because its description was never shown: run `/doctor` or `claude --debug` to check for a listing

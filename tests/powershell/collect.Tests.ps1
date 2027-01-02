@@ -12,6 +12,13 @@ BeforeAll {
         New-RedactionRules -Config $Config -RedactDirs $RedactDirs -HomeDir "C:\Users\$UserName" -UserProfile "C:\Users\$UserName" `
             -UserName $UserName -ComputerName $ComputerName -UserDomain $UserDomain
     }
+    # As on a system set to that language and region.
+    function Invoke-InCulture([string]$Name, [scriptblock]$Script) {
+        $thread = [Threading.Thread]::CurrentThread
+        $before = $thread.CurrentCulture
+        $thread.CurrentCulture = $Name
+        try { & $Script } finally { $thread.CurrentCulture = $before }
+    }
 }
 
 Describe 'collect.ps1 dot-source guard' {
@@ -110,6 +117,12 @@ Describe 'collect.ps1: a full sweep of this machine' {
         $index.Count | Should -Be $sectionNames.Count
         # No section stopped, and no command in one failed outright.
         Select-String -Path (Join-Path $dir '*.txt') -Pattern '^ERROR: |SECTION ERROR' | ForEach-Object { $_.Line } | Should -BeNullOrEmpty
+        $read = @{}
+        foreach ($s in '00_system', '02_events_system_errors', '08_memory_cpu_power') { $read[$s] = Get-Content -LiteralPath (Join-Path $dir "$s.txt") -Raw }
+        foreach ($d in 'InstallDate', 'LastBoot') { $read['00_system'] | Should -Match "$d\: \d{4}-\d\d-\d\d \d\d:" -Because '01/02/2027 is two days' }
+        $read['02_events_system_errors'] | Should -Match 'System log oldest record: \d{4}-\d\d-\d\d \d\d:'
+        $read['08_memory_cpu_power'] | Should -Match '(?i)\\processor\(_total\)\\% processor time +\d'
+        $read['08_memory_cpu_power'] | Should -Not -Match 'not read: \\(Processor|System|Memory)'
         $private = @($env:USERNAME, $env:COMPUTERNAME, 'C:\Program Files' | ForEach-Object { [regex]::Escape($_) }) + 'C:\\PROGRA~1', 'C:\\Users\\[^\\\r\n]*~\d'
         foreach ($f in Get-ChildItem -LiteralPath $dir) {
             $t = Get-Content -LiteralPath $f.FullName -Raw
@@ -160,10 +173,10 @@ Describe 'collect.ps1 section bodies (parsed, not run)' {
         @($smi | ForEach-Object { $_.CommandElements } | Where-Object { $_ -is [System.Management.Automation.Language.ArrayLiteralAst] -and $_.Extent.Text -match ',\s' }) | Should -BeNullOrEmpty
     }
 
-    It 'passes the process table of plain nvidia-smi through Hide-CutPath' {
-        $plain = @($commands | Where-Object { $_.GetCommandName() -eq 'nvidia-smi' -and $_.CommandElements.Count -eq 1 })
-        $plain.Count | Should -Be 1
-        $plain[0].Parent.Extent.Text | Should -Match 'Hide-CutPath'
+    It 'passes both process lists of nvidia-smi through Hide-CutPath' {
+        $lists = @($commands | Where-Object { $_.GetCommandName() -eq 'nvidia-smi' -and ($_.CommandElements.Count -eq 1 -or $_.Extent.Text -match 'compute-apps') })
+        $lists.Count | Should -Be 2
+        foreach ($l in $lists) { $l.Parent.Extent.Text | Should -Match 'Hide-CutPath' }
     }
 
     It 'leaves the rows of a fenced folder or drive out of <Command>, because their other columns can name it' -ForEach @(
@@ -185,14 +198,153 @@ Describe 'collect.ps1 section bodies (parsed, not run)' {
     }
 }
 
+# Each test runs the script's own line with a stand-in for the command, which answers as Windows does in another language.
+Describe 'collect.ps1 on a Windows that is not in English' {
+    BeforeAll {
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($script:collect, [ref]$null, [ref]$null)
+        $commands = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true))
+        function Get-OwnLine([string]$Command, [string]$With, [int]$Count = 1) {
+            $found = @($commands | Where-Object { $_.GetCommandName() -eq $Command -and $_.Parent.Extent.Text.Contains($With) })
+            $found.Count | Should -Be $Count -Because "$Command ... $With"
+            $found | ForEach-Object { [scriptblock]::Create($_.Parent.Extent.Text) }
+        }
+    }
+
+    It 'asks for the performance counters by their names in the language of the system' {
+        # Only the list of the other language is made up. The one in English is the one of this machine.
+        $real = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Perflib\CurrentLanguage').Counter
+        $real[[array]::IndexOf($real, '238') + 1] | Should -Be 'Processor'
+        function Get-ItemProperty {
+            [CmdletBinding()] param($Path)
+            if ($Path -like '*CurrentLanguage') { [pscustomobject]@{ Counter = '1', '1847', '4', 'Speicher', '6', 'Prozessorzeit (%)', '238', 'Prozessor' } }
+            else { Microsoft.PowerShell.Management\Get-ItemProperty $Path }
+        }
+        Get-LocalCounterPath '\Processor(_Total)\% Processor Time', '\Memory\No Such Counter', '\No Such Object(*)\% Processor Time' |
+            Should -Be @('\Prozessor(_Total)\Prozessorzeit (%)', '\Speicher\No Such Counter', '\No Such Object(*)\Prozessorzeit (%)')
+    }
+
+    It 'names each performance counter that gave nothing' {
+        $ctr = '\Prozessor(_Total)\Prozessorzeit (%)', '\Netzwerkschnittstelle(*)\Gesamtanzahl Bytes/s', '\Speicher\Seiten/s'
+        $s = [pscustomobject]@{ CounterSamples = '\\pc\prozessor(_total)\prozessorzeit (%)', '\\pc\netzwerkschnittstelle(intel[r] i225)\gesamtanzahl bytes/s' | ForEach-Object { [pscustomobject]@{ Path = $_ } } }
+        $line = Get-OwnLine 'Where-Object' 'not read: '
+        & $line | Should -Be '  not read: \Speicher\Seiten/s'
+        $s = $null  # not one counter was found
+        @(& $line).Count | Should -Be 3
+    }
+
+    It 'shows the limits of the processor: the last two lines are the current ones' {
+        function powercfg {
+            'GUID des Energieschemas: 381b4222-f694-41f0-9685-ff5bb260df2e  (Ausbalanciert)', '      Maximalwert: 0x00000064', '      Inkrement: 0x00000001'
+            '    Index der aktuellen Wechselstromeinstellung: 0x00000005', '    Index der aktuellen Gleichstromeinstellung: 0x00000007', ''
+        }
+        foreach ($l in Get-OwnLine 'powercfg' '/q ' -Count 2) {
+            (& $l | Out-String).Trim() | Should -Match '^Index der aktuellen Wechselstromeinstellung: 0x00000005\s+Index der aktuellen Gleichstromeinstellung: 0x00000007$'
+        }
+    }
+
+    It 'lists the members of the built-in groups, whose names Windows translates' {
+        function Get-LocalGroupMember {
+            [CmdletBinding()] param([Parameter(Position = 0)][string]$Group, [string]$SID)
+            $name = @{ 'S-1-5-32-544' = 'PC\Anna'; 'S-1-5-32-555' = 'PC\Ben' }["$SID"]
+            if ($name) { [pscustomobject]@{ Name = $name; PrincipalSource = 'Local'; ObjectClass = 'Benutzer' } } else { Write-Error "Die Gruppe $Group wurde nicht gefunden." }
+        }
+        $admins, $remote = Get-OwnLine 'Get-LocalGroupMember' '' -Count 2 | ForEach-Object { & $_ | Out-String }
+        $admins | Should -Match 'PC\\Anna'
+        $remote | Should -Match 'PC\\Ben'
+    }
+
+    It 'counts crashed programs by their name, which may have a blank' {
+        function Get-WinEvent {
+            [CmdletBinding()] param([hashtable]$FilterHashtable)
+            foreach ($e in @(1000, 'My App.exe'), @(1000, 'My App.exe'), @(1000, 'My App.exe'), @(1002, 'explorer.exe'), @(1002, 'explorer.exe'), @(1005, 'D:\x')) {
+                [pscustomobject]@{ Id = $e[0]; Message = "Name der fehlerhaften Anwendung: $($e[1]), Version: 1.0"; Properties = @([pscustomobject]@{ Value = $e[1] }, [pscustomobject]@{ Value = '1.0' }) }
+            }
+        }
+        @(& (Get-OwnLine 'Get-WinEvent' "'Application Hang'; StartTime = `$since30") | ForEach-Object { $_.Trim() }) |
+            Should -Be @('3  My App.exe', '2  explorer.exe', '1  unknown')
+    }
+
+    It 'does not report a query that found no events as an error' {
+        $q = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Q' }, $true)
+        . ([scriptblock]::Create($q.Extent.Text))
+        $script:qerrs = New-Object System.Collections.Generic.List[string]
+        Q @{ LogName = 'System'; StartTime = (Get-Date).AddDays(1) } | Should -BeNullOrEmpty  # the real command: nothing is from tomorrow
+        $script:qerrs | Should -BeNullOrEmpty
+        function Get-WinEvent {
+            [CmdletBinding()] param([hashtable]$FilterHashtable)
+            $text = if ($FilterHashtable.Id -eq 1) { 'Es wurden keine Ereignisse gefunden, die den angegebenen Auswahlkriterien entsprechen.', 'NoMatchingEventsFound' } else { 'Falscher Parameter.', 'System.Diagnostics.Eventing.Reader.EventLogException' }
+            $PSCmdlet.ThrowTerminatingError((New-Object System.Management.Automation.ErrorRecord (New-Object Exception $text[0]), $text[1], 'ObjectNotFound', $null))
+        }
+        Q @{ LogName = 'System'; Id = 1 } | Should -BeNullOrEmpty
+        $script:qerrs | Should -BeNullOrEmpty
+        Q @{ LogName = 'System'; Id = 2 } | Should -BeNullOrEmpty
+        $script:qerrs | Should -Match 'Falscher Parameter'
+    }
+
+    It 'finds the power settings of a network adapter by their keyword' {
+        function Get-NetAdapter { [CmdletBinding()] param([switch]$Physical) [pscustomobject]@{ Name = 'Ethernet'; Status = 'Up' } }
+        function Get-NetAdapterAdvancedProperty {
+            [CmdletBinding()] param($Name)
+            [pscustomobject]@{ DisplayName = 'Energieeffizientes Ethernet'; RegistryKeyword = '*EEE'; DisplayValue = 'Ein' }
+            [pscustomobject]@{ DisplayName = 'Netzwerkadresse'; RegistryKeyword = 'NetworkAddress'; DisplayValue = '--' }
+        }
+        & (Get-OwnLine 'Get-NetAdapter' '-Physical') | Should -Be '  Ethernet: Energieeffizientes Ethernet = Ein'
+    }
+
+    It 'knows the Windows folder in capitals on a Turkish system' {
+        function Get-CimInstance {
+            [CmdletBinding()] param($ClassName)
+            foreach ($state in 'Running', 'Stopped') {
+                foreach ($p in 'C:\WINDOWS\system32\svchost.exe -k netsvcs', 'C:\Windows\servicing\x.exe', 'D:\Tools\mine.exe') { [pscustomobject]@{ Name = 'svc'; State = $state; StartMode = 'Auto'; PathName = $p } }
+            }
+        }
+        $rows = 'C:\WINDOWS\Explorer.EXE', 'C:\Program Files\x\y.exe', 'D:\Tools\mine.exe' | ForEach-Object { [pscustomobject]@{ Name = $_; Company = ''; Path = $_ } }
+        $lines = @(Get-OwnLine 'Get-CimInstance' 'servicing' -Count 2) + (Get-OwnLine 'Sort-Object' 'x86')
+        foreach ($l in $lines) {
+            $out = Invoke-InCulture 'tr-TR' { & $l | Out-String -Width 300 }
+            $out | Should -Match 'mine\.exe'
+            $out | Should -Not -Match '(?i)svchost|servicing|explorer|y\.exe'
+        }
+    }
+
+    It 'knows the makers of system software on a Turkish system' {
+        $apps = 'NVIDIA App', 'Intel(R) Chipset Device Software', 'MSI Center', 'GIGABYTE Control Center', 'Text Editor' | ForEach-Object { [pscustomobject]@{ DisplayName = $_; DisplayVersion = '1'; Publisher = 'x' } }
+        $out = Invoke-InCulture 'tr-TR' { & (Get-OwnLine 'Where-Object' 'antivirus') | Out-String -Width 300 }
+        foreach ($n in 'NVIDIA App', 'Intel\(R\)', 'MSI Center', 'GIGABYTE') { $out | Should -Match $n }
+        $out | Should -Not -Match 'Text Editor'
+    }
+
+    It 'lists the apps of the last 45 days where years are counted differently: <Culture>' -ForEach @(@{ Culture = 'th-TH' }, @{ Culture = 'ar-SA' }) {
+        $recent = (Get-Date).AddDays(-1).ToString('yyyyMMdd', [Globalization.CultureInfo]::InvariantCulture)
+        function Get-ItemProperty {
+            [CmdletBinding()] param($Path)
+            foreach ($a in @('new', $recent), @('old', '20200102')) { [pscustomobject]@{ DisplayName = "$($a[0]) app"; DisplayVersion = '1'; Publisher = 'x'; InstallDate = $a[1] } }
+        }
+        $OutDir = $TestDrive
+        $Sections = $null
+        $redaction = New-TestRules
+        $script:index = New-Object System.Collections.Generic.List[string]
+        $call = @($commands | Where-Object { $_.GetCommandName() -eq 'Section' -and $_.CommandElements[1].Value -eq '15_installed_apps_recent' })
+        Invoke-InCulture $Culture { & ([scriptblock]::Create($call[0].Extent.Text)) }
+        $written = Get-Content (Join-Path $TestDrive '15_installed_apps_recent.txt') -Raw
+        $written | Should -Match 'new app'
+        $written | Should -Not -Match 'old app'
+    }
+}
+
 Describe 'Hide-CutPath' {
-    It 'keeps the file name of a path that nvidia-smi cut from the left, where no folder can be recognised any more' {
-        Hide-CutPath '|    0   N/A  N/A           14284    C+G   ...vate\Acme plan\render.exe          N/A      |' |
-            Should -Be '|    0   N/A  N/A           14284    C+G   ...\render.exe          N/A      |'
+    It 'keeps only the file name of a program, because its folder may no longer be recognised: <Line>' -ForEach @(
+        @{ Line = '|    0   N/A  N/A           14284    C+G   ...vate\Acme plan\render.exe          N/A      |'
+            Want = '|    0   N/A  N/A           14284    C+G   ...\render.exe          N/A      |' }
+        @{ Line = "14284, D:\M$([char]0xB3)ller\Acme plan\render.exe, 310 MiB"; Want = '14284, ...\render.exe, 310 MiB' }  # the accented letter arrived as another one
+        @{ Line = '|  C+G   C:\Windows\explorer.exe   N/A |'; Want = '|  C+G   ...\explorer.exe   N/A |' }
+        @{ Line = 'I:\x\y.exe'; Want = '...\y.exe' }
+    ) {
+        Invoke-InCulture 'tr-TR' { Hide-CutPath $Line } | Should -Be $Want
     }
 
     It 'leaves other lines alone' {
-        foreach ($l in '|   0  NVIDIA GeForce RTX 4090 ...  WDDM  |', '|  C+G   C:\Windows\explorer.exe   N/A |', '') { Hide-CutPath $l | Should -Be $l }
+        foreach ($l in '|   0  NVIDIA GeForce RTX 4090 ...  WDDM  |', 'pid, process_name, used_gpu_memory [MiB]', '14284, [N/A], [N/A]', '') { Hide-CutPath $l | Should -Be $l }
     }
 }
 
@@ -249,6 +401,10 @@ Describe 'Redact: built-in layer (profile path, user, host, domain)' {
 
     It 'leaves a name inside a longer word alone' {
         Redact 'jdoesmith and corporate, 5Cjdoe' $rules | Should -Be 'jdoesmith and corporate, 5Cjdoe'
+        # An accented letter is a letter too. Japanese has no spaces between words, so there the name must go.
+        $r = New-TestRules -UserName 'Ben'
+        foreach ($t in "das wird ben$([char]0xF6)tigt", "C:\Users\Ben$([char]0xF6)\x") { Redact $t $r | Should -Be $t }
+        Redact "$([char]0x30E6)Ben$([char]0x306F) (BEN)" $r | Should -Be "$([char]0x30E6)[USER]$([char]0x306F) ([USER])"
     }
 
     It 'does not redact a 2-letter user name as a bare word, but still redacts the profile path' {
@@ -468,28 +624,52 @@ Describe 'Redact: names that PowerShell takes for equal or different by the lang
         Redact "`"$one/x`" `"$two/x`"" (New-TestRules -RedactDirs $one, $two) | Should -Be '"[FENCED]" "[FENCED]"'
     }
 
+    It 'finds an accent in one character and in two, whichever was listed' {
+        $one, $two = "D:/M$([char]0xFC)ller", "D:/Mu$([char]0x308)ller"
+        foreach ($listed in $one, $two) {
+            Redact "`"$one/x`" `"$two/x`" D:/Muller/x" (New-TestRules -RedactDirs $listed) | Should -Be '"[FENCED]" "[FENCED]" D:/Muller/x'
+        }
+    }
+
     It 'takes I for i on a Turkish system too, where they are two letters' {
-        $thread = [Threading.Thread]::CurrentThread
-        $culture = $thread.CurrentCulture
-        $thread.CurrentCulture = 'tr-TR'
-        try {
+        $out = Invoke-InCulture 'tr-TR' {
             $r = New-TestRules -UserName 'ismail' -ComputerName 'PC-I1' -RedactDirs 'D:/Private', $env:windir -Config ([pscustomobject]@{ fenced_drives = @('I:') })
-            $out = Redact 'C:\USERS\ISMAIL\x pc-i1 "D:\PRIVATE\x" "%WINDIR%\x" "file:///i%3A/x"' $r
-        } finally { $thread.CurrentCulture = $culture }
+            Redact 'C:\USERS\ISMAIL\x pc-i1 "D:\PRIVATE\x" "%WINDIR%\x" "file:///i%3A/x"' $r
+        }
         $out | Should -Be '%USERPROFILE%\x [HOST] "[FENCED]" "[FENCED]" "file:///[FENCED]"'
     }
 
+    It 'finds a Turkish name in every case: <User>, system in <Culture>' -ForEach @(foreach ($c in 'en-US', 'tr-TR') {
+            @{ Culture = $c; User = "$([char]0x130)smail"; Line = "ismail ISMAIL $([char]0x130)SMAIL" }
+            @{ Culture = $c; User = "Y$([char]0x131)ld$([char]0x131)z"; Line = "YILDIZ y$([char]0x131)ld$([char]0x131)z yildiz" }
+        }) {
+        Invoke-InCulture $Culture { Redact $Line (New-TestRules -UserName $User) } | Should -Be '[USER] [USER] [USER]'
+    }
+
+    It 'leaves ordinary words alone on a Turkish system' {
+        $word = "uygulama $([char]0xE7)al$([char]0x131)$([char]0x15F)$([char]0x131)yor, Event ID: 5 GUID: 1"
+        Invoke-InCulture 'tr-TR' { Redact $word (New-TestRules -UserName 'Ali' -Config ([pscustomobject]@{ fenced_drives = @('D:') })) } | Should -Be $word
+    }
+
     It 'takes i: for the drive I: on a Turkish system too, and refuses the other Turkish letter' {
-        $thread = [Threading.Thread]::CurrentThread
-        $culture = $thread.CurrentCulture
-        $thread.CurrentCulture = 'tr-TR'
-        try {
-            $r = New-TestRules -Config ([pscustomobject]@{ fenced_drives = @('i:') })
-            $out = Redact 'I:\film.mkv  i:\film.mkv' $r
+        $out = Invoke-InCulture 'tr-TR' {
+            $script:r = New-TestRules -Config ([pscustomobject]@{ fenced_drives = @('i:') })
+            Redact 'I:\film.mkv  i:\film.mkv' $r
             { New-TestRules -Config ([pscustomobject]@{ fenced_drives = @("$([char]0x131):") }) } | Should -Throw '*is not a drive letter*'
-        } finally { $thread.CurrentCulture = $culture }
+        }
         $out | Should -Be '[FENCED]  [FENCED]'
         @($r.ExcludedLetters) | Should -Be @('I')
+    }
+
+    It 'takes a list with a folder on I: on a Turkish system' {
+        # In a process of its own: PowerShell keeps the pattern of a -match as the first culture that used it made it.
+        $file = Join-Path $TestDrive 'turkish.ps1'
+        Set-Content -LiteralPath $file -Encoding ASCII -Value @(
+            '[Threading.Thread]::CurrentThread.CurrentCulture = "tr-TR"', ". '$script:collect'"
+            '$dirs = @(Expand-ListArg "D:/Tax,I:/Private,I:/" -Paths)', '"{0} folders" -f $dirs.Count'
+            '$r = New-RedactionRules -RedactDirs $dirs', 'Redact "I:\Private\x" $r', '"drives: $($r.ExcludedLetters)"')
+        $ErrorActionPreference = 'Continue'
+        @(& (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File $file 2>&1 | ForEach-Object { "$_" }) | Should -Be @('3 folders', '[FENCED]', 'drives: I')
     }
 }
 
@@ -690,6 +870,31 @@ Describe 'Section: redacts before writing, and indexes the file' {
         $written = Get-Content (Join-Path $TestDrive '94_wide.txt') -Raw
         $written | Should -Not -Match 'SECRET|D:\\P'
         @([regex]::Matches($written, '\[FENCED\]')).Count | Should -Be 3
+    }
+
+    It 'writes dates and numbers the same way on every system: <Culture>' -ForEach @(
+        @{ Culture = 'en-US' }, @{ Culture = 'de-DE' }, @{ Culture = 'th-TH' }, @{ Culture = 'ar-SA' }
+    ) {
+        $OutDir = $TestDrive
+        $Sections = $null
+        $redaction = New-TestRules
+        $script:index = New-Object System.Collections.Generic.List[string]
+        $date = [datetime]'2027-01-02T15:04:05'
+        $after = Invoke-InCulture $Culture {
+            Section '93_culture' {
+                '{0:yyyy-MM-dd} {1:N1}' -f $date, 1234.5
+                [pscustomobject]@{ Date = $date; Number = 1.5; Back = [datetime]::Parse("$($date.ToString())") -eq $date } | Format-List
+                "event texts in: $([Globalization.CultureInfo]::CurrentCulture.Name)"
+            }
+            '{0:N1}' -f 1.5
+        }
+        $written = Get-Content (Join-Path $TestDrive '93_culture.txt') -Raw
+        $written | Should -Match '(?m)^2027-01-02 1,234\.5\r?$'
+        $written | Should -Match '(?m)^Date +: 2027-01-02 15:04:05\r?$'
+        $written | Should -Match '(?m)^Number : 1\.5\r?$'
+        $written | Should -Match '(?m)^Back +: True\r?$'
+        $written | Should -Match "event texts in: $Culture"
+        $after | Should -Be (Invoke-InCulture $Culture { '{0:N1}' -f 1.5 }) -Because 'the setting must not outlive the section'
     }
 
     It 'writes into a folder whose name has brackets' {

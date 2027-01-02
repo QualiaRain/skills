@@ -1,6 +1,6 @@
 # Pester 5 tests for the ICC parsing in skills/windows-display-fault-triage/scripts/gamma_icc_probe.ps1.
 # The script is dot-sourced, which stops at its guard with only the byte-parsing functions defined:
-# the gamma ramp, registry and Add-Type code runs in one test only. Profiles are synthetic byte arrays.
+# the gamma ramp, registry and Add-Type code runs only under 'run as a whole'. Profiles are synthetic byte arrays.
 
 BeforeAll {
     . (Resolve-Path (Join-Path $PSScriptRoot '..\..\skills\windows-display-fault-triage\scripts\gamma_icc_probe.ps1')).Path
@@ -86,15 +86,31 @@ Describe 'Expand-ProfileList' {
     }
 }
 
-Describe 'gamma_icc_probe.ps1 -Profiles' {
-    It 'finds a profile with [ ] in its name' {
+Describe 'gamma_icc_probe.ps1, run as a whole' {
+    BeforeAll {
+        $probe = (Resolve-Path (Join-Path $PSScriptRoot '..\..\skills\windows-display-fault-triage\scripts\gamma_icc_probe.ps1')).Path
+        # As on a system set to that language and region.
+        function Invoke-InCulture([string]$Name, [scriptblock]$Script) {
+            $thread = [Threading.Thread]::CurrentThread
+            $before = $thread.CurrentCulture
+            $thread.CurrentCulture = $Name
+            try { & $Script } finally { $thread.CurrentCulture = $before }
+        }
+    }
+
+    It 'finds a profile with [ ] in its name, and writes dates by the same calendar on every system' {
         $file = Join-Path $TestDrive 'Panel [sRGB].icm'
         [IO.File]::WriteAllBytes($file, (New-TestProfile 'table'))
         [IO.File]::SetLastWriteTime($file, [datetime]'2020-02-03')
-        $script = (Resolve-Path (Join-Path $PSScriptRoot '..\..\skills\windows-display-fault-triage\scripts\gamma_icc_probe.ps1')).Path
-        $out = & $script -Profiles $file | Out-String -Width 4096
+        $out = Invoke-InCulture 'th-TH' { & $probe -Profiles $file | Out-String -Width 4096 }
         $out | Should -Match 'Panel \[sRGB\]\.icm: size=512 class=mntr'
-        $out | Should -Match 'file mtime: 02/03/2020'
+        $out | Should -Match 'file mtime: 2020-02-03.00:00:00'
+        $out | Should -Match '(?m)^  20\d\d-\d\d-\d\d.\d\d:\d\d:\d\d  HKCU\\Control Panel\\Desktop '
+    }
+
+    It 'finds a profile whose name is in capitals on a Turkish system, where I is not the capital of i' {
+        Mock Get-ChildItem { [pscustomobject]@{ Name = 'NO SUCH PANEL.ICM'; LastWriteTime = [datetime]'2020-02-03' } } -ParameterFilter { "$Path" -like '*\spool\drivers\color' }
+        Invoke-InCulture 'tr-TR' { & $probe | Out-String -Width 4096 } | Should -Match 'NO SUCH PANEL\.ICM : absent'
     }
 }
 

@@ -301,6 +301,17 @@ Describe 'tools/build-pack.ps1' {
         $out | Should -Match '\[ZQHOST2\]'
     }
 
+    It 'finds a marker written in the other case on a Turkish system, where I is not the capital of i' {
+        $f = New-PackFixture 'turkish' '# simon, PC-IRIS, izmir'
+        $thread = [Threading.Thread]::CurrentThread
+        $before = $thread.CurrentCulture
+        $thread.CurrentCulture = 'tr-TR'
+        try { $out = & $f.Script -Source $f.Src -Markers 'SIMON', 'pc-iris', "$([char]0x130)zmir", 'nobody' | Out-String } finally { $thread.CurrentCulture = $before }
+        $LASTEXITCODE | Should -Be 1
+        foreach ($m in 'SIMON', 'pc-iris', "$([char]0x130)zmir") { [regex]::Matches($out, "a\.py:2 \[$m\]").Count | Should -Be 1 -Because $m }
+        $out | Should -Not -Match '\[nobody\]'
+    }
+
     It 'passes the scrub gate when none of several markers is present' {
         $f = New-PackFixture 'nomarkers' ''
         & $f.Script -Source $f.Src -Markers 'zq-handle-one,ZQHOST2' | Out-String | Should -Match 'SCRUB GATE PASS'

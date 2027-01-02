@@ -112,4 +112,15 @@ Describe 'display_color.ps1 (fake DC2)' {
         $out | Should -Match 'SDR white level: 2500'
         $out | Should -Match 'DPI SCALING: current=150%  Windows-recommended=125%'
     }
+
+    It 'finds the colour settings of the NVIDIA driver on a Turkish system, where I is not the capital of i' {
+        Mock Get-ChildItem { [pscustomobject]@{ PSChildName = '0000'; PSPath = 'made-up' } } -ParameterFilter { "$Path" -like '*{4d36e968-*' }
+        Mock Get-ItemProperty { [pscustomobject]@{ DriverDesc = 'NVIDIA GPU'; EDID_A = 1; HDMI_B = 2; DitherC = 3; Fan_D = 4 } } -ParameterFilter { "$Path" -eq 'made-up' }
+        $thread = [Threading.Thread]::CurrentThread
+        $before = $thread.CurrentCulture
+        $thread.CurrentCulture = 'tr-TR'
+        try { $found = & $displayColor | Out-String } finally { $thread.CurrentCulture = $before }
+        foreach ($n in 'EDID_A = 1', 'HDMI_B = 2', 'DitherC = 3') { $found | Should -Match $n }
+        $found | Should -Not -Match 'Fan_D'
+    }
 }

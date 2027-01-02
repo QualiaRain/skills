@@ -76,8 +76,9 @@ Applies to documentation hand-offs in any project — bot README rewrites, inves
 auto-injected CLAUDE.md, so it must read the file from disk and therefore sees a just-made edit.
 Global `~/.claude/CLAUDE.md` does load into other subagents (one reproduced it verbatim with
 file-reads disabled) — just the stale pre-edit version from the parent's session-start snapshot;
-saving or merging to disk does not refresh them. That per-agent-type behavior is observed; the docs
-do not say.
+saving or merging to disk does not refresh them. A CLAUDE.md created after the session started is not in
+that snapshot either: two subagents (Haiku and Sonnet, Claude Code 2.1.358) did not know a codeword from such a
+file and did know a rule from the one loaded at the start. That behavior is observed; the docs do not say.
 
 Caveats: `Explore` tests whether a rule is FOLLOWED WHEN READ; it does not reproduce auto-injection,
 so it cannot prove a rule ARRIVES unprompted — for arrival, headless is the stronger test. It reads

@@ -68,11 +68,13 @@ function Get-LongPath([string]$Path) {
     $Path
 }
 # A name as a pattern. In a URL any character but a letter or digit can be %XX (%C3%BC for an accented letter, %20
-# or + for a space). A command line may have a backslash before a space, and an apostrophe twice.
+# or + for a space). A command line may have a backslash before a space, and an apostrophe twice. On a Turkish
+# system (?i) does not take I for i. Character codes, because PowerShell 7 holds the wide space of Japanese input
+# and others for equal to ' '.
 function Get-NamePattern([string]$Name) {
-    [regex]::Replace($Name, '[\ud800-\udbff][\udc00-\udfff]|[^A-Za-z0-9]', {
+    [regex]::Replace($Name, '[\ud800-\udbff][\udc00-\udfff]|[^A-HJ-Za-hj-z0-9]', {
         param($m)
-        $plain = switch ($m.Value) { ' ' { '\\? |\+' } "'" { "'{1,2}" } default { [regex]::Escape($m.Value) } }
+        $plain = switch ([int]$m.Value[0]) { 32 { '\\? |\+' } 39 { "'{1,2}" } 73 { '[iI]' } 105 { '[iI]' } default { [regex]::Escape($m.Value) } }
         $encoded = ([Text.Encoding]::UTF8.GetBytes($m.Value) | ForEach-Object { '%{0:X2}' -f $_ }) -join ''
         "(?:$plain|$encoded)"
     })
@@ -89,7 +91,7 @@ function Get-PathPart([string]$Path) {
         $short = ''
         # Nothing exists below a folder that does not, so ask no further: on a dead network drive each question takes seconds.
         if ($fso) { try { $short = $fso.GetFolder($parent).ShortName } catch { $fso = $null } }
-        if ($short -and $short -ne $part) { '(?:' + $name + '|' + [regex]::Escape($short) + ')' } else { $name }
+        if ($short -and $short -ne $part) { '(?:' + $name + '|' + (Get-NamePattern $short) + ')' } else { $name }
     }
 }
 # Variables that stand for the folder or drive (D:/Tax, X:) or a place in it, and so do not show its name:
@@ -100,7 +102,7 @@ function Get-VariablePattern([string]$Path) {
     $variables['HOME'] = $HOME
     foreach ($v in $variables.GetEnumerator()) {
         if ("$(Get-LongPath $v.Value)/".Replace('\', '/').StartsWith("$Path/", 'OrdinalIgnoreCase')) {
-            '[%$]\{?(?:env:)?' + [regex]::Escape($v.Key) + '(?!\w)[%}]?'
+            '[%$]\{?(?:env:)?' + (Get-NamePattern $v.Key) + '(?!\w)[%}]?'
         }
     }
 }
@@ -122,7 +124,7 @@ function New-RedactionRules {
             throw "Redaction: the folder '$($_ -replace '[\x00-\x1f\ufffd]', '?')' is not a full path in plain text. Write D:/x, not D:\x, without a wildcard or a variable that is not set, and save the file as UTF-8 if it comes from the config - refusing to run."
         }
         $dir
-    } | Sort-Object -Unique)
+    })
     $fencedDrives = @()
     if ($cfg -and $cfg.fenced_drives) { $fencedDrives += @($cfg.fenced_drives) }
     # A drive root is a fenced drive: as a folder pattern, 'D:/' would also match the end of 'Enabled:'.
@@ -171,16 +173,16 @@ function New-RedactionRules {
     }
     $excludedLetters = @()
     foreach ($drv in $fencedDrives) {
-        $letter = ([string]$drv).Trim().TrimEnd(':', '\', '/').ToUpper()
-        if ($letter -notmatch '^[A-Z]$') { throw "Redaction config: fenced_drives entry '$drv' is not a drive letter such as 'X:' - refusing to run." }
+        $letter = ([string]$drv).Trim().TrimEnd(':', '\', '/').ToUpperInvariant()
+        if ($letter -cnotmatch '^[A-Z]$') { throw "Redaction config: fenced_drives entry '$drv' is not a drive letter such as 'X:' - refusing to run." }
         # Normalise to 'X:' so a bare 'X' cannot turn into a pattern that redacts every standalone letter X.
         $drv = $letter + ':'
         $excludedLetters += $letter
         # X:\, also behind a switch as in -oX:\, X%3A/ in a URL, X$\ in \\host\X$\, and /x/, /mnt/x/ or /cygdrive/x/ in
         # Git Bash, WSL and Cygwin.
         $drivePattern = '(?i)(?:' + $start + 'X(?:[:$]|%3A)|(?<![A-Za-z0-9])/X(?=/)|(?<=[\s"''][-/][A-Za-z])X:|/(?:mnt|cygdrive)/X(?=/))'
-        $patterns.Add($drivePattern.Replace('X', $letter) + $slash + $tail)
-        $patterns.Add('(?i)(?<![A-Za-z0-9])' + [regex]::Escape($drv) + '(?![A-Za-z0-9])')
+        $patterns.Add($drivePattern.Replace('X', (Get-NamePattern $letter)) + $slash + $tail)
+        $patterns.Add('(?i)(?<![A-Za-z0-9])' + (Get-NamePattern $letter) + ':(?![A-Za-z0-9])')
         foreach ($p in Get-VariablePattern $drv) { $patterns.Add('(?i)' + $p + $tail) }
     }
     return @{ Patterns = $patterns; UserProfile = $profilePattern; LeafNames = $leafNames; Builtin = $builtin; ExcludedLetters = $excludedLetters }

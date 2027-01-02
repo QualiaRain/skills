@@ -16,6 +16,11 @@ $work = Join-Path $dst '.installing'
 $stamp = [DateTime]::UtcNow.ToString('yyyyMMddHHmmssfff')
 $replaced = Join-Path $work "replaced-$stamp"
 New-Item -ItemType Directory -Force $dst | Out-Null
+# A link or junction gives one folder two paths: does a file made in one show up in the other?
+$probe = ".same-folder-check-$PID"
+New-Item -ItemType File -Force (Join-Path $dst $probe) | Out-Null
+try { $same = Test-Path -LiteralPath (Join-Path $src $probe) } finally { Remove-Item (Join-Path $dst $probe) -Force }
+if ($same) { Write-Host "$dst is the skills folder of this clone, so there is nothing to install."; exit 0 }
 $n = 0; $skipped = @(); $failed = @()
 $preserve = @('baseline.md')
 foreach ($d in Get-ChildItem -LiteralPath $src -Directory) {  # literal: a [ ] in the path is no wildcard

@@ -12,6 +12,7 @@ work="$dst/.installing"
 preserve=(baseline.md)
 stamp="$(date -u +%Y%m%d%H%M%S)-$$"  # UTC: local time jumps back when summer time ends, and the newest must sort last
 mkdir -p "$dst"
+if [ "$src" -ef "$dst" ]; then echo "$dst is the skills folder of this clone, so there is nothing to install."; exit 0; fi
 replaced="$work/replaced-$stamp"
 n=0; skipped=(); stage=""; doing=""
 # On failure, drop the unfinished stage; the installed folder is still in place, or is put back.

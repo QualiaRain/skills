@@ -106,6 +106,12 @@ def warn(where, msg):
     warnings.append(f"{where}: {msg}")
 
 
+def check_link(path):
+    """A ZIP of the skill takes in what a link leads to, and that can be a private file outside the pack."""
+    if os.path.islink(path):
+        err(os.path.relpath(path, ROOT).replace(os.sep, "/"), "is a link, and a ZIP of the skill would hold what it leads to; put the file itself here")
+
+
 def check_bytes(rel):
     """Line-ending and encoding traps that a syntax check on Linux does not see."""
     try:
@@ -720,6 +726,7 @@ def find_bash():
 BASH = find_bash()
 names = []
 for d in sorted(os.listdir(SKILLS)):
+    check_link(os.path.join(SKILLS, d))
     if os.path.isdir(os.path.join(SKILLS, d)):
         if "SKILL.md" in os.listdir(os.path.join(SKILLS, d)):  # isfile() would take skill.md on Windows and macOS
             names.append(d)
@@ -814,7 +821,9 @@ for name in names:
             err(f"{where}:{i}", " ".join(found) + ": replaced by the words typed after /skill-name, if there are any; write 8 USD, "
                 "${1} in shell code, $(1) in awk, or a backslash before the $")
 
-    for dirpath, _, files in os.walk(folder):
+    for dirpath, dirs, files in os.walk(folder):
+        for f in dirs + files:
+            check_link(os.path.join(dirpath, f))
         for f in files:
             p = os.path.join(dirpath, f)
             rel = os.path.relpath(p, ROOT).replace(os.sep, "/")

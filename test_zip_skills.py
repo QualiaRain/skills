@@ -67,6 +67,18 @@ class Scenarios:
 
 @unittest.skipIf(WINDOWS or not shutil.which("bash") or not shutil.which("zip"), "needs bash and zip")
 class BashZipTest(Scenarios, unittest.TestCase):
+    def test_link_does_not_bring_in_what_it_leads_to(self):
+        os.makedirs(os.path.join(self.tmp, "private"))
+        with open(os.path.join(self.tmp, "private", "notes.txt"), "w") as fh:
+            fh.write("private text")
+        skill = os.path.join(self.tmp, "skills", "mouse-dpi")
+        os.symlink(os.path.join(self.tmp, "private", "notes.txt"), os.path.join(skill, "notes.txt"))
+        os.symlink(os.path.join(self.tmp, "private"), os.path.join(skill, "more"))
+        self.assertEqual(self.run_zip().returncode, 0)
+        with zipfile.ZipFile(os.path.join(self.tmp, "dist", "mouse-dpi.zip")) as z:
+            self.assertIn("mouse-dpi/games.md", z.namelist())
+            self.assertFalse([e for e in z.namelist() if b"private text" in z.read(e)])
+
     def test_unreadable_file_leaves_no_zip_without_it(self):
         secret = os.path.join(self.tmp, "skills", "mouse-dpi", "games.md")
         os.chmod(secret, 0)

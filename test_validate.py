@@ -801,6 +801,21 @@ class InputFormsTest(unittest.TestCase):
         self.write("skills/new-thing/skill.md", "---\nname: new-thing\ndescription: W.\n---\n## Feedback\n")
         self.assertIn("skills/new-thing: has no SKILL.md", self.verdict())
 
+    def test_link_in_a_skill(self):
+        self.write("private/notes.txt", "x")
+        self.write("skills/demo/notes.txt", "x")
+        self.assertEqual(self.verdict(), "OK: 1 skills valid.\n")
+        for rel, target in (("skills/demo/more.txt", "private/notes.txt"), ("skills/demo/references/more", "private"),
+                            ("skills/demo/gone.txt", "nothing/here"), ("skills/more", "skills/demo")):
+            with self.subTest(rel=rel):
+                link, target = (os.path.join(self.root, *p.split("/")) for p in (rel, target))
+                try:
+                    os.symlink(target, link, os.path.isdir(target))
+                except OSError:
+                    self.skipTest("this account may not make links")
+                self.assertIn(rel + ": is a link", self.verdict())
+                os.unlink(link)
+
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_scripts_are_checked_the_way_they_run(self):
         flow = "export const meta = {name: 'x'}\nconst r = await agent('x')\n"

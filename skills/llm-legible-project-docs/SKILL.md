@@ -20,7 +20,7 @@ Smaller / faster models (Haiku, fast inference paths) pattern-match against trai
 - **README and CLAUDE.md at the project root**, not setup notes in `docs/intro.md`.
 - **Script names verb-first lowercase-underscore.** `scan_prices.py`, not `ScanPrices.py` or `prices.scan.v2.py`.
 
-**The escape hatch when you must deviate.** For each off-convention location (a JS file served from a Python string template, a config in a non-standard path), **leave a stub at the conventional location** pointing at the real one — e.g. `webapp/static/bridge.js` containing only `// SEE: webapp/bridge.py BRIDGE_JS_TEMPLATE`. A fast session that globs the conventional path lands on the truth instead of "not found → confident guess."
+**The escape hatch when you must deviate.** For each off-convention location (such as a JS file served from a Python string template), **leave a stub at the conventional location** pointing at the real one — e.g. `webapp/static/bridge.js` containing only `// SEE: webapp/bridge.py BRIDGE_JS_TEMPLATE`. A fast session that globs the conventional path lands on the truth instead of "not found → confident guess." NEVER leave a comment-only stub at a path a tool loads by itself (`eslint.config.js`, `pytest.ini`): the tool takes it as the config and the real settings SILENTLY stop applying. Make that file a real forwarder (`module.exports = require("./config/eslint.config.js")`) or move the config there.
 
 **The fix-layer hierarchy**, ordered by **resistance to the model skipping the relevant investigation step** (validated against fast Haiku sessions):
 
@@ -48,7 +48,7 @@ Every CLAUDE.md you write — root or chapter — is read by future fast session
 
 Don't dump operational detail into CLAUDE.md so it auto-loads every session: it bloats context, buries the always-needed bits, and trains future sessions to skim. Extract chapter-shaped content and leave a validated one-line summary plus a pointer. The memory docs suggest keeping each CLAUDE.md under ~200 lines; `@path` imports do NOT cut cost (they load with the importer), while a subdirectory `CLAUDE.md` or a `.claude/rules/*.md` with `paths:` frontmatter loads on demand. Exact loading rules: [`references/evidence-and-loading.md`](references/evidence-and-loading.md#what-claude-code-loads-from-its-memory-docs).
 
-**Self-protecting discipline.** When you add, rename, or significantly change a chapter file, re-walk the CLAUDE.md summary that points at it — index entries rot the moment the file changes. Bake this as a checklist item into the project's contribution / extension rules.
+**Self-protecting discipline.** When you add, rename, or significantly change a chapter file, re-walk the CLAUDE.md summary that points at it — an index entry rots once the file no longer matches it. Bake this as a checklist item into the project's contribution / extension rules.
 
 Adopt for any project whose CLAUDE.md is auto-loaded by fast inference (measured on one restructure: fabricated paths in 1/3 cold-start Haiku sessions before, 5/5 stress tests passed after).
 

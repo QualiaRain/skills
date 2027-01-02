@@ -5,7 +5,7 @@ description: Measure and cut what a session or a scheduled routine re-bills on E
 
 # Token-efficiency sweep
 
-This skill accumulates. Every session that uses it adds what it measured to the Findings ledger at the bottom, so the next session starts from a number instead of a guess. If you finish a sweep and write nothing back, the skill got worse, not better.
+This skill accumulates. Every session that uses it adds what it measured to the findings ledger (`references/findings-ledger.md`), so the next session starts from a number instead of a guess. If you finish a sweep and write nothing back, the skill got worse, not better.
 
 ## The one thing to understand first
 
@@ -26,7 +26,8 @@ Two levers: **shorter chats, and fewer standing instructions.** Shorter chats is
 Claude Code writes **several `.jsonl` records per API response** — one for the thinking block, one for text, one for each tool_use — and **every one of them carries the same `usage` object**. Summing usage per record triple-counts. This exact mistake once made a routine look 2.5x more expensive than it was ("12.0M read over 77 turns"; deduped, 4.7M over 30 calls).
 
 ```python
-# Real per-session cost. Run from ~/.claude/projects/<slug>/
+# Real cost per transcript. Each subagent is its own row (<session-id>/subagents/).
+# Run from ~/.claude/projects/<slug>/
 import json
 def measure(f):
     seen = {}
@@ -44,7 +45,7 @@ def measure(f):
     return calls, out, cc, read, read // max(calls, 1)
 
 import glob
-for f in sorted(glob.glob("*.jsonl")):
+for f in sorted(glob.glob("**/*.jsonl", recursive=True)):
     print(f, "calls=%d out=%d cache_create=%d read=%d read_per_call=%d" % measure(f))
 ```
 
@@ -62,13 +63,13 @@ Parser snippets, the attachment table, the binary grep, the startup census comma
 
 ### Census an instruction file before editing it
 
-Split on `## ` headings and count characters. The fat is reliably somewhere you did not expect:
+Split on headings and count characters. The fat is reliably somewhere you did not expect:
 
 ```bash
-awk '/^#/{if(h!=""){printf "%6d  %s\n", c, h} h=$0; c=0} {c+=length($0)+1} END{printf "%6d  %s\n", c, h}' FILE
+awk -v h='(before first heading)' 'match($(0),/^ *(```+|~~~+)/){s=substr($(0),1,RLENGTH);gsub(/ /,"",s);f=f?(index(s,f)?"":f):s} !f&&/^#+ /{if(c)printf "%6d  %s\n", c, h; h=$(0); c=0} {c+=length($(0))+1} END{printf "%6d  %s\n", c, h}' FILE
 ```
 
-Long unwrapped lines make `wc -l` useless here (rendered prose is one line per paragraph on purpose), so count chars, and map a section's lines with `awk 'NR>=A && NR<=B {printf "%3d %5d %s\n", NR, length($0), substr($0,1,95)}'` before deciding what moves.
+Long unwrapped lines make `wc -l` useless here (rendered prose is one line per paragraph on purpose), so count chars, and map a section's lines with `awk -v A=10 -v B=40 'NR>=A && NR<=B {printf "%3d %5d %s\n", NR, length($(0)), substr($(0),1,95)}' FILE` before deciding what moves.
 
 ## The levers, cheapest first
 
@@ -77,7 +78,7 @@ Long unwrapped lines make `wc -l` useless here (rendered prose is one line per p
 **1. Cap the skill listing where descriptions do nothing (routines only).** Descriptions exist to make a skill *auto-trigger*. A scheduled routine follows a fixed SKILL.md and names the skill it wants, so every description is dead weight re-read on every call. Settings, scoped per directory in `.claude/settings.local.json` (full key table in `references/startup-census.md`):
 
 - `"skillListingBudgetFraction": 0.0005` — fraction of the context window (in characters) reserved for the listing; over budget, descriptions are dropped (lowest-priority skills first) to fit. Default 0.01.
-- `env.SLASH_COMMAND_TOOL_CHAR_BUDGET: "1000"` — the same budget as a hard char number, and it overrides the fraction. (A generous user-level value such as 100000 keeps interactive chats from silently losing descriptions; the budget is a ceiling, not a fill target — control cost through description content.)
+- `env.SLASH_COMMAND_TOOL_CHAR_BUDGET: "1000"` — the same budget as a hard char number, and it overrides the fraction, so where it is set at user level, a routine must set it too. (A generous user-level value such as 100000 keeps interactive chats from silently losing descriptions; the budget is a ceiling, not a fill target — control cost through description content.)
 - `"skillOverrides": {"<skill>": "name-only"}` — the surgical form: `on` | `name-only` | `user-invocable-only` | `off`. `name-only` lists the skill without its description, so `Skill(<name>)` still resolves. Use this instead of a budget in any **interactive** project: a tight budget silences skills you cannot choose (over budget, the harness silently degrades the lowest-priority skills to bare names, so they stop auto-triggering).
 
 **Names stay listed at any budget.** That is what makes this safe: nothing loses the ability to be invoked, only the ability to fire on its own. Before applying it anywhere, grep the routine's SKILL.md for skill names it calls, and confirm none of them depends on description-triggering.

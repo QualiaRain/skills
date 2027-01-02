@@ -82,9 +82,11 @@ $strict = New-Object Text.UTF8Encoding $false, $true  # throws at a byte that is
 $hits = @()
 try {
     foreach ($f in $files) {
-        # Select-String takes a file without a byte order mark for UTF-8. In another encoding it misses a name with an accent.
-        try { $null = [IO.File]::ReadAllText($f.FullName, $strict) }
-        catch { $hits += "{0}: not checked, because it cannot be read as UTF-8. {1}" -f $f.FullName.Replace($Dest, '.'), $_.Exception.GetBaseException().Message }
+        # Select-String finds no marker in a file whose encoding it does not recognise, so each has to be UTF-8. Checked on
+        # the bytes: ReadAllText lets wrong ones pass behind a byte order mark and, in 5.1, at the end of the file.
+        try {
+            if ($strict.GetString([IO.File]::ReadAllBytes($f.FullName)).Contains([string][char]0)) { throw 'It has NUL characters, as UTF-16 text has.' }
+        } catch { $hits += "{0}: not checked, save it as UTF-8 text first. {1}" -f $f.FullName.Replace($Dest, '.'), $_.Exception.GetBaseException().Message }
         foreach ($m in $all) {
             $h = foreach ($c in $cultures) {
                 $thread.CurrentCulture = $c

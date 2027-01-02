@@ -47,7 +47,7 @@ if ($same) {
 $exclude = @('baseline.md', '__pycache__', '.git', 'tools', '.gitignore')
 Get-ChildItem $Dest -Force | Where-Object { $_.Name -notin @('.git', 'tools', 'install.ps1', 'LICENSE') } | Remove-Item -Recurse -Force
 Get-ChildItem $Source -Force | Where-Object { $_.Name -notin $exclude } | ForEach-Object {
-    Copy-Item $_.FullName -Destination $Dest -Recurse -Force
+    Copy-Item -LiteralPath $_.FullName -Destination $Dest -Recurse -Force   # -Path would take [ ] in a name for a wildcard
 }
 Get-ChildItem $Dest -Recurse -Directory -Filter '__pycache__' | Remove-Item -Recurse -Force
 
@@ -72,13 +72,13 @@ baseline.md
 # a placeholder such as <you> or %USERNAME% passes.
 $builtin = @('[\\/]Users[\\/]+[^\\/\s<>%"'']', 'Z:\\', 'D:\\', '(^|[\s"''(=])\\\\[A-Za-z0-9][A-Za-z0-9.-]*\\[A-Za-z0-9$-]+', '@gmail', '@outlook', 'Users\\[A-Za-z]+\\', 'DESKTOP-[A-Z0-9]{7}')
 $all = $builtin + $Markers
-# The repo's own .git and tools only: the repo itself may sit below a folder named tools.
-$files = @(Get-ChildItem $Dest -Recurse -File | Where-Object { $_.FullName.Substring($to.Length) -notmatch '^(\.git|tools)[\\/]' })
+# The repo's own .git (a file in a linked worktree) and tools only: the repo itself may sit below a folder named tools.
+$files = @(Get-ChildItem $Dest -Recurse -File -Force | Where-Object { $_.FullName.Substring($to.Length) -notmatch '^(\.git|tools)([\\/]|$)' })
 if ($files.Count -eq 0) { "SCRUB GATE FAIL: found no file to scan in $Dest"; exit 1 }
 $hits = @()
 foreach ($f in $files) {
     foreach ($m in $all) {
-        $h = Select-String -Path $f.FullName -Pattern $m -CaseSensitive:$false -ErrorAction SilentlyContinue
+        $h = Select-String -LiteralPath $f.FullName -Pattern $m -CaseSensitive:$false -ErrorAction Stop
         if ($h) { $hits += $h | ForEach-Object { "{0}:{1} [{2}] {3}" -f $_.Path.Replace($Dest, '.'), $_.LineNumber, $m, $_.Line.Trim().Substring(0, [Math]::Min(100, $_.Line.Trim().Length)) } }
     }
 }

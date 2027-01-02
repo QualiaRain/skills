@@ -42,14 +42,17 @@ Describe 'Expand-ListArg (pwsh -File passes a,b as one string)' {
     }
 
     It 'splits in front of a variable too: <Second>' -ForEach @(
-        @{ Second = '%OneDrive%/Taxes' }, @{ Second = '$env:OneDrive/Taxes' }  # the last one is refused later, which needs the split
+        @{ Second = '%OneDrive%/Taxes' }, @{ Second = '%7ZIP_HOME%/x' }, @{ Second = '%CD%/x' },  # the last two begin almost like %7A and %CD%8A
+        @{ Second = '$env:OneDrive/Taxes' }  # is refused later, which needs the split
     ) {
         Expand-ListArg "D:/Private,$Second" -Paths | Should -Be @('D:/Private', $Second)
         Expand-ListArg "'D:/Private', '$Second'" -Paths | Should -Be @('D:/Private', $Second)
     }
 
     It 'keeps a folder whose name contains a comma as one folder' {
-        foreach ($name in 'D:/Clients/Smith, Jones and Co', 'D:/Clients/Smith, 50% Co') { Expand-ListArg $name -Paths | Should -Be $name }
+        foreach ($name in 'D:/Clients/Smith, Jones and Co', 'D:/Clients/Smith, 50% Co', 'D:/M%C3%BCller,%20S%C3%B6hne', 'D:/Smith,%C3%96zil') {
+            Expand-ListArg $name -Paths | Should -Be $name
+        }
     }
 }
 
@@ -228,8 +231,13 @@ Describe 'Redact: built-in layer (profile path, user, host, domain)' {
         $out | Should -Be 'on [HOST] now'
     }
 
+    It 'replaces a name behind an encoded character, such as %5C for a backslash' {
+        $text = 'viewer?file=C%3A%5CUsers%5Cjdoe%5CMy%20jdoe.jpg&share=%2F%2Fjdoe-desktop%2Fx'
+        Redact $text $rules | Should -Be 'viewer?file=C%3A%5CUsers%5C[USER]%5CMy%20[USER].jpg&share=%2F%2F[HOST]%2Fx'
+    }
+
     It 'leaves a name inside a longer word alone' {
-        Redact 'jdoesmith and corporate' $rules | Should -Be 'jdoesmith and corporate'
+        Redact 'jdoesmith and corporate, 5Cjdoe' $rules | Should -Be 'jdoesmith and corporate, 5Cjdoe'
     }
 
     It 'does not redact a 2-letter user name as a bare word, but still redacts the profile path' {
@@ -370,6 +378,7 @@ Describe 'Redact: fenced folders (-RedactDirs and fenced_dirs)' {
         @{ Json = '{"fenced_dirs": ["taxes"]}' }, @{ Json = '{"fenced_dirs": ["%NOT_SET_HERE%"]}' }, @{ Json = '{"fenced_dirs": ["$env:OneDrive"]}' },
         @{ Json = '{"fenced_dirs": ["D:/Clients/%NOT_SET_HERE%"]}' }, @{ Json = '{"fenced_dirs": ["D:/$env:NOT_SET_HERE/x"]}' },
         @{ Json = '{"fenced_dirs": ["D:/%AB%"]}' }, @{ Json = '{"fenced_dirs": ["D:/%DATA_NOT_SET%2025"]}' },  # begin like an encoded letter
+        @{ Json = '{"fenced_dirs": ["D:/Tax;E:/Private"]}' },  # two folders in one
         @{ Json = '{"fenced_dirs": [":OneDrive"]}' }, @{ Json = '{"fenced_dirs": ["/"]}' }  # what bash makes of "$env:OneDrive"; no folder at all
     ) {
         { New-TestRules -Config ($Json | ConvertFrom-Json) } | Should -Throw '*refusing to run*'
@@ -388,6 +397,7 @@ Describe 'Redact: fenced folders (-RedactDirs and fenced_dirs)' {
         foreach ($name in 'M%C3%BCller', 'My%20Private%20Files', '%E6%97%A5%E6%9C%AC') {  # encoded, as SKILL.md says to list them
             Redact "`"file:///D:/$name/x.html`"" (New-TestRules -RedactDirs "D:/$name") | Should -Be '"file:///[FENCED]"'
         }
+        Redact 'x.exe --open=D%3A%5CPrivate%5Cplan.pdf' (New-TestRules -RedactDirs '/D%3A%5CPrivate') | Should -Be 'x.exe --open=[FENCED]'
         Redact 'open \\srv\share\Tax\x.pdf' (New-TestRules -RedactDirs '\\srv\share\Tax') | Should -Be 'open \\[FENCED]'
         Redact 'open /mnt/d/Tax/x.pdf' (New-TestRules -RedactDirs '/mnt/d/Tax') | Should -Be 'open /[FENCED]'
     }

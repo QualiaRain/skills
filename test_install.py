@@ -317,6 +317,13 @@ class BashInstallerTest(Scenarios, unittest.TestCase):
         self.assertInstalled(None)
         self.assertTrue(os.path.islink(os.path.join(self.skills, ".installing", self.replaced()[0], "mouse-dpi")))
 
+    def test_run_that_stops_after_the_last_skill_says_where_replaced_folders_are(self):
+        self.installed_with("1600 dpi")
+        r = subprocess.run(["bash", "-c", 'exec bash "$0" >&-', os.path.join(self.pack, "install.sh")],  # it can't print
+                           env=dict(os.environ, HOME=self.home, FORCE="1"), capture_output=True, text=True)
+        self.assertInstalled("1600 dpi")
+        self.assertIn(self.replaced()[0], r.stderr)
+
     def test_runs_as_the_readme_says(self):
         r = subprocess.run(["./install.sh"], cwd=self.pack, env=dict(os.environ, HOME=self.home), capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)

@@ -17,7 +17,7 @@ This skill owns the elevation step and verifying system changes. How to write th
 - Before retrying, write to a known log file from inside the elevated script and read that log — silent ≠ declined.
 - Never loop `-Verb RunAs` more than once without a log-based diagnosis. A re-prompt the user can't tie to the original work gets dismissed.
 - After two indistinguishable failures, stop and hand off a one-liner for a shell the user has opened as administrator: `powershell -NoProfile -ExecutionPolicy Bypass -File "C:\full\path\task.ps1"`.
-- Prefer `.ps1` with `#Requires -RunAsAdministrator` over `.bat` for elevated work. `cmd.exe`'s parser has landmines that have burned whole retry cycles: `::` comments inside parens silently fail (use `REM`), unescaped `(` / `)` in `echo` text breaks parsing, and `pause` blocks `-Verb RunAs -Wait`.
+- Prefer `.ps1` with `#Requires -RunAsAdministrator` over `.bat` for elevated work. `cmd.exe`'s parser has landmines that have burned whole retry cycles: a `::` comment inside parens can stop the whole script with a syntax error (use `REM`), an unescaped `)` in `echo` text ends the block there, so the rest of it runs whatever the condition was (write `^)`), and `pause` blocks `-Verb RunAs -Wait`.
 - Remote sessions (the owner driving Claude from another device) cannot be detected from inside the transcript — treat any UAC prompt as potentially un-clickable.
 - **Bundle.** If multiple elevated operations are needed in a session, drive them from a SINGLE wrapper that does all the work under one UAC, instead of firing N prompts.
 
@@ -30,7 +30,7 @@ Start-Transcript -Path "$PSScriptRoot\task.log" -Force
 # ... all elevated work here, absolute paths only ...
 # after each native tool (reg, bcdedit): if ($LASTEXITCODE -ne 0) { throw "exit $LASTEXITCODE" }
 Write-Output "TASK-DONE"
-Stop-Transcript
+# No Stop-Transcript: it closes the log before PowerShell has printed a table, and loses all that follows too.
 ```
 
 Launch and check (from the non-elevated shell, after the owner's "go"):

@@ -45,7 +45,7 @@ printf '%s\n' 'a\\b'
 ```
 
 Output `a\b` = the bug is active, follow this section. Output `a\\b` = your version does not halve: skip to
-[the next section](#grep--i-with-multiple--e-aborts-and-looks-like-zero-matches).
+[the next section](#grep--i-with-multiple--e-can-abort-and-looks-like-zero-matches).
 
 ### The rule
 
@@ -118,12 +118,12 @@ equal to the terminator, such as a fenced heredoc example, ends any heredoc earl
 as shell. If you are authoring a file's CONTENT, Write is the tool; Bash is for the file OPERATIONS
 around it (`ls`, `md5sum`, `git add`).
 
-## `grep -i` with multiple `-e` aborts, and looks like zero matches
+## `grep -i` with multiple `-e` can abort, and looks like zero matches
 
-Git for Windows' GNU grep (3.0 when measured; check `grep --version`) crashes with SIGABRT, `rc=134`
-and no output when `-i` is combined with **two or more `-e`** patterns. With the habitual
-`2>/dev/null`, the `Aborted` message is swallowed and the result reads exactly like an honest "no
-matches".
+GNU grep 3.0, which older Git for Windows versions ship, crashes with SIGABRT, `rc=134` and no output
+when `-i` is combined with **two or more `-e`** patterns; 3.12 does not (check `grep --version`). With
+the habitual `2>/dev/null`, the `Aborted` message is swallowed and the result reads exactly like an
+honest "no matches".
 
 - **Use `-E` with an alternation:** `grep -riE "foo|bar" .`
 - If you must keep `-e`, drop `2>/dev/null` and check the exit code: `134` means the search never ran.
@@ -179,11 +179,15 @@ by its exit status.
 
 ## Git Bash path interop
 
-- **Git Bash paths are `/c/Users/...` mounts.** Native `C:\` paths need translation as arguments.
-- **The reverse fails silently: a `/c/Users/...` path handed to a native `.exe` does not resolve.**
-  `python script.py /c/Users/...` sees a missing file, takes its "not found" branch and may exit 0
-  with no output, which looks like a broken program. **Write paths as `C:/Users/...`** (drive letter,
-  forward slashes): Git Bash builtins, MSYS coreutils and native programs all accept it.
+- **Write paths as `C:/Users/...`** (drive letter, forward slashes): Git Bash builtins, MSYS coreutils
+  and native programs all accept it. Git Bash's own form, `/c/Users/...`, reaches a native `.exe`
+  only when it is a plain argument, because Git Bash translates those. **Inside code, JSON, a config
+  file or stdin nothing translates it**: the program sees a missing file, takes its "not found" branch
+  and may exit 0 with no output, which looks like a broken program.
+- **The same translation garbles an argument that merely starts with `/`.** `taskkill /PID 12 /F`
+  arrives as `C:/Program Files/Git/PID 12 F:/`; `reg query KEY /v NAME` and `gh api /repos/...` break
+  the same way. Double the slash of a switch (`//PID`, `//F`, `//v`), leave it off in an API path
+  (`gh api repos/...`), or put `MSYS_NO_PATHCONV=1` before the command.
 - **Windows-native queries** (CIM/WMI, registry, services, .NET) need `reg.exe` and text parsing from
   Bash. The PowerShell tool does them in-process with native paths and objects.
 

@@ -30,10 +30,6 @@ def skill(name):
         return fh.read()
 
 
-def note(*words):
-    print("   measured:", *words, file=sys.stderr, flush=True)
-
-
 class FactCase(unittest.TestCase):
     def setUp(self):
         top = tempfile.mkdtemp()
@@ -80,29 +76,32 @@ class GitBash(FactCase):
             test -e C:/Windows/win.ini && echo builtin
             ls C:/Windows/win.ini"""), ["True", "True", "False", "False", "True", "builtin", "C:/Windows/win.ini"])
 
-    def test_what_happens_to_arguments_with_a_slash(self):
-        self.write("argv.py", "import sys\nprint(sys.argv[1:])\n")
-        for line in self.bash("""
-            "$PY" argv.py /PID 12 /F //F /v //v /repos/o/r repos/o/r /tmp/x --out=/c/x "open('/c/x')" 'p="/c/x"' '{"p":"/c/x"}'
-            MSYS_NO_PATHCONV=1 "$PY" argv.py /PID 12 /F /repos/o/r /c/x
-            reg query 'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion' /v ProductName; echo rc=$?
-            reg query 'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion' //v ProductName; echo rc=$?
-            reg query 'HKLM/SOFTWARE/Microsoft/Windows NT/CurrentVersion' //v ProductName; echo rc=$?"""):
-            note(line)
+    def test_argument_that_starts_with_a_slash_is_taken_for_a_path(self):
+        self.write("argv.py", "import json, sys\nprint(json.dumps(sys.argv[1:]))\n")
+        converted, doubled, asked, *reg = self.bash("""
+            "$PY" argv.py /PID /F /v /repos/o/r
+            "$PY" argv.py //PID //F //v repos/o/r
+            MSYS_NO_PATHCONV=1 "$PY" argv.py /PID /F /v /repos/o/r
+            key='HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion'
+            reg query "$key" /v ProductName > /dev/null 2>&1; echo rc=$?
+            reg query "$key" //v ProductName > /dev/null 2>&1; echo rc=$?""")
+        git = os.path.dirname(os.path.dirname(os.path.dirname(BASH))).replace("\\", "/")
+        self.assertEqual(json.loads(converted), [git + "/PID", "F:/", "V:/", git + "/repos/o/r"])
+        self.assertEqual(json.loads(doubled), ["/PID", "/F", "/v", "repos/o/r"])
+        self.assertEqual(json.loads(asked), ["/PID", "/F", "/v", "/repos/o/r"])
+        self.assertEqual(reg, ["rc=1", "rc=0"])
 
-    def test_grep_i_with_several_patterns(self):
-        out = self.bash("""grep --version | head -1; printf 'one\\nTWO\\nthree\\n' > t.txt
-            for form in '-ci -e ONE -e two' '-cil -e ONE -e two' '-ci -e ONE' '-c -e one -e TWO' '-ciE ONE|two'; do
-              echo "$form: $(grep $form t.txt 2>&1 | head -2 | tr '\\n' ' ') rc=${PIPESTATUS[0]}"; grep $form t.txt > /dev/null 2>&1; echo "  rc=$?"
-            done""")
-        for line in out:
-            note(line)
+    def test_grep_i_with_several_patterns(self):  # GNU grep 3.0 aborted here, with exit code 134
+        version, *out = self.bash("""grep --version | head -1; printf 'one\\nTWO\\n' > t.txt
+            grep -ci -e ONE -e two t.txt 2> /dev/null; echo rc=$?; grep -ciE 'ONE|two' t.txt; echo rc=$?""")
+        self.assertEqual(out, ["2", "rc=0"] * 2, version)
 
     def test_git_output_read_without_an_encoding(self):
         self.write("f", '[x]\n\ty = "%s"\n' % EM_DASH)
         command = ["git", "config", "--file", "f", "x.y"]
-        plain = subprocess.run(command, cwd=self.dir, capture_output=True, text=True).stdout.strip()
-        note("Python", sys.version.split()[0], "text=True gives", ascii(plain))
+        if sys.version_info < (3, 15):  # from 3.15 on, UTF-8 is the default
+            self.assertEqual(subprocess.run(command, cwd=self.dir, capture_output=True, text=True).stdout.strip(),
+                             EM_DASH.encode("utf-8").decode("cp1252"))
         self.assertEqual(subprocess.run(command, cwd=self.dir, capture_output=True, text=True,
                                         encoding="utf-8").stdout.strip(), EM_DASH)
 
@@ -135,9 +134,10 @@ class PowerShell(FactCase):
 
     def test_csv_that_import_csv_cannot_read(self):
         for shell in SHELLS:
-            for encoding in ("utf-8", "utf-8-sig", "cp1252", "utf-16"):
-                self.write("in.csv", "x\r\n%s\r\n" % E_ACUTE, encoding)
-                note(shell, "Import-Csv", encoding, self.ps(shell, "@((Import-Csv in.csv).x.ToCharArray() | % { [int]$_ }) -join ' '"))
+            for encoding, code in (("utf-8", 0xE9), ("utf-8-sig", 0xE9), ("utf-16", 0xE9), ("cp1252", 0xFFFD)):
+                with self.subTest(shell=shell, encoding=encoding):
+                    self.write("in.csv", "x\r\n%s\r\n" % E_ACUTE, encoding)
+                    self.assertEqual(self.ps(shell, "[int][char](Import-Csv in.csv).x"), str(code))
 
     def test_snippet_that_writes_without_a_bom(self):
         blocks = re.findall(r"```powershell\n(.*?)```", skill("powershell-scripting-encoding"), re.S)
@@ -181,25 +181,48 @@ class Elevation(FactCase):
         check = "if ($LASTEXITCODE -ne 0) { throw \"exit $LASTEXITCODE\" }"
         self.assertIn(slot, task)
         self.assertIn(check, task)
+        table = "[pscustomobject]@{ A = 'some'; B = 'thing' }\n"  # PowerShell holds a table back for a moment
         for shell in SHELLS:
-            for work, done in (("cmd /c exit 0", True), ("cmd /c exit 3", False), ("Get-Item C:\\nope", False)):
+            for work, log in (("cmd /c echo native\n" + table + "'text'\ncmd /c exit 0", ["native", "some", "thing", "text", "TASK-DONE"]),
+                              ("cmd /c exit 3", ["exit 3"]), ("Get-Item C:\\nope", ["C:\\nope"])):
                 with self.subTest(shell=shell, work=work):
-                    self.write("task.ps1", task.replace(slot, "Get-Location\n%s\n%s\n" % (work, check)), "ascii")
+                    self.write("task.ps1", task.replace(slot, "%s\n%s\n" % (work, check)), "ascii")
                     self.write("launch.ps1", launch, "ascii")
                     out = self.run_in(shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "launch.ps1")[1]
-                    if shell == SHELLS[0]:
-                        note(work, "\n" + out)
-                    self.assertEqual("TASK-DONE" in out, done, out)
-                    if not done:
-                        self.assertRegex(out, "exit 3|C:.nope")
+                    for text in log:
+                        self.assertIn(text, out)
+                    self.assertEqual("TASK-DONE" in out, "TASK-DONE" in log, out)
+
+    @unittest.skipUnless(os.environ.get("GITHUB_ACTIONS") == "true", "would raise a UAC prompt")
+    def test_temporary_which_ending_keeps_all_output(self):
+        _, launch = re.findall(r"```powershell\n(.*?)```", skill("windows-elevation-uac"), re.S)
+        self.write("launch.ps1", launch, "ascii")
+        start = "$ErrorActionPreference = 'Stop'\nStart-Transcript -Path \"$PSScriptRoot\\task.log\" -Force\n"
+        endings = {"Write-Output + Stop": "%s\nWrite-Output TASK-DONE\nStop-Transcript\n", "Write-Host + Stop": "%s\nWrite-Host TASK-DONE\nStop-Transcript\n",
+                   "Write-Output, no Stop": "%s\nWrite-Output TASK-DONE\n", "block | Out-Host + Stop": "& {\n%s\n} | Out-Host\nWrite-Host TASK-DONE\nStop-Transcript\n"}
+        works = {"text": ("'mark'", "mark"), "location": ("Get-Location", "Path"), "object": ("[pscustomobject]@{ A = 'mark'; B = 2 }", "mark"),
+                 "service": ("Get-Service wuauserv", "wuauserv"), "registry": ("Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion'", "ProductName"),
+                 "native": ("cmd /c echo mark", "mark")}
+        for ending, text in endings.items():
+            row = []
+            for name, (work, mark) in works.items():
+                self.write("task.ps1", start + text % work, "ascii")
+                out = self.run_in("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "launch.ps1")[1]
+                body = out.split("Transcript started", 1)[-1].split("\n", 1)[-1]
+                row.append("%s: output %s, done %s" % (name, "yes" if mark in body else "NO", "yes" if "TASK-DONE" in body else "NO"))
+            print("   measured:", ending, "|", "; ".join(row), file=sys.stderr, flush=True)
 
     def test_comments_and_parentheses_in_a_batch_block(self):
-        blocks = {":: first": "  :: note\n  echo inside", ":: last": "  echo inside\n  :: note", ":: twice": "  :: note\n  :: note\n  echo inside",
-                  ":: alone": "  :: note", "REM last": "  echo inside\n  REM note", "echo with parentheses": "  echo inside (really)\n  echo more",
-                  "echo with escaped ones": "  echo inside ^(really^)\n  echo more"}
-        for name, body in blocks.items():
-            self.write("t.bat", "@echo off\nif 1==1 (\n%s\n)\necho after\n".replace("\n", "\r\n") % body.replace("\n", "\r\n"), "ascii")
-            note(name, "->", self.run_in("cmd", "/c", "t.bat"))
+        for body, rc, out in (("rem note\n  echo in", 0, "in\nafter"), ("echo in\n  rem note", 0, "in\nafter"),
+                              (":: note\n  echo in", 0, "in\nafter"),
+                              ("echo in\n  :: note", 255, ") was unexpected at this time."),
+                              (":: note\n  :: note\n  echo in", 0, "The system cannot find the drive specified.\nin\nafter"),
+                              ("echo in (a)\n  echo b", 0, "in (a\nb\nafter"), ("echo in ^(a^)\n  echo b", 0, "in (a)\nb\nafter")):
+            with self.subTest(body=body):
+                self.write("t.bat", ("@echo off\nif 1==1 (\n  %s\n)\necho after\n" % body).replace("\n", "\r\n"), "ascii")
+                self.assertEqual(self.run_in("cmd", "/c", "t.bat"), (rc, out))
+        self.write("t.bat", "@echo off\r\nif 1==2 (\r\n  echo a (b)\r\n  echo c\r\n)\r\n", "ascii")
+        self.assertEqual(self.run_in("cmd", "/c", "t.bat"), (0, "c"))  # the ) of (b) ended the block
 
 
 if __name__ == "__main__":

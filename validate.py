@@ -14,6 +14,7 @@ Errors, per skills/<name>/SKILL.md:
     ignored, where it is certain that they are code)
   - a `scripts/...`, `references/...` (etc.) file path the SKILL.md names exists in the skill
     (or in the pack skill named just before it)
+  - the body has no bare `$` before a digit: after "/skill-name a b", Claude Code puts "a" where it says $0
   - no bundled .md shows a home folder with a person's name in it
   - the body has a "Feedback" heading (the README promises every skill ends with one; a topic such
     as "Feedback loops" is none)
@@ -806,6 +807,11 @@ for name in names:
             continue
         line = offset + 1 + body.count("\n", 0, m.start())
         err(f"{where}:{line}", f"names {ref!r}, which is not in the skill")
+    for i, row in enumerate(body.split("\n"), offset + 1):
+        found = re.findall(r"(?<!(?<!\\)\\)\$\d", row)
+        if found:
+            err(f"{where}:{i}", " ".join(found) + ": replaced by the words typed after /skill-name, if there are any; write 8 USD, "
+                "${1} in shell code, $(1) in awk, or a backslash before the $")
 
     for dirpath, _, files in os.walk(folder):
         for f in files:
@@ -943,7 +949,7 @@ if os.path.isdir(wf_dir):
         text = read(f".github/workflows/{f}") or ""
         if yaml is None:  # only an estimate: a list item with a command in it, started in any folder the file names
             text = SHELL_COMMENT.sub("", text)
-            steps += [(text, item) for item in re.split(r"(?m)^\s*- ", text) if "run:" in item]
+            steps += [(text, " ".join(item.split())) for item in re.split(r"(?m)^\s*- ", text) if "run:" in item]
             continue
         try:
             workflow = yaml.safe_load(text)
@@ -956,7 +962,8 @@ if os.path.isdir(wf_dir):
                 folder = (at(step, "working-directory") or at(job, "defaults", "run", "working-directory")
                           or at(workflow, "defaults", "run", "working-directory"))
                 commands = SHELL_COMMENT.sub("", str(at(step, "run") or ""))
-                steps.append((str(folder or ""), re.sub(r"[\\`]\n", " ", commands)))  # \ or ` joins two lines
+                # A folder can come from the matrix. A \ or ` at a line's end joins two lines.
+                steps.append((f"{folder or ''} {at(job, 'strategy', 'matrix') or ''}", re.sub(r"[\\`]\n", " ", commands)))
     all_commands = "\n".join(commands for _, commands in steps)
 
     def named(word, text=all_commands):

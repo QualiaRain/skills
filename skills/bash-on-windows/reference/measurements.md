@@ -91,7 +91,8 @@ clean, and a `grep -i -e heredoc -e "Write tool"` check of this skill's own file
 absent that was present in seven places, nearly producing a duplicate edit. Both were caught only by
 reading the file directly.
 
-Not re-measured since. Newer Claude Code builds can answer some read-only Bash commands (such as
+Re-measured 2027-01-02 on GNU grep 3.12 (Git for Windows 2.56.1): the same forms with two patterns all
+work, rc=0 and the right counts. Newer Claude Code builds can answer some read-only Bash commands (such as
 `cat notes.txt | grep TODO`) inside Claude Code without starting the programs they name (see the
 tools reference: https://code.claude.com/docs/en/tools-reference), so whether a given `grep` call
 reaches MSYS grep at all now depends on the command. The `-E` alternation is safe either way.
@@ -105,5 +106,6 @@ reaches MSYS grep at all now depends on the command. The `-E` alternation is saf
   failed instantly, the loop's last command was an `echo`, and the background-task notification said
   success.
 - **MSYS paths to native programs (2026-08-21).** A hook under test, given a `/c/Users/...`
-  transcript path, correctly took its "file missing" branch and printed nothing, which looked like a
-  broken hook.
+  transcript path in its JSON input, correctly took its "file missing" branch and printed nothing,
+  which looked like a broken hook. Re-measured 2027-01-02: as a plain argument the same form arrives
+  as `C:/Users/...`; inside JSON or a `python -c` string it arrives unchanged.

@@ -603,6 +603,7 @@ def range_text(smin, smax) -> str:
 
 
 def out_of_range(s, smin, smax) -> bool:
+    s = float(f"{s:.9g}")  # a solved setting can miss the end of the slider by a rounding error
     if smin is not None and s < smin:
         return True
     return smax is not None and s > smax

@@ -23,6 +23,7 @@ import queue
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -345,6 +346,9 @@ def main():
     ap.add_argument("--timeout", type=int, default=70)
     ap.add_argument("--only-id", type=int, default=None, help="run just one eval (1-based index)")
     args = ap.parse_args()
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):  # a query with a letter that a cp1252 console lacks must not lose the results
+            stream.reconfigure(errors="backslashreplace")
 
     if args.runs < 1 or args.workers < 1:
         raise SystemExit("--runs and --workers must be at least 1")

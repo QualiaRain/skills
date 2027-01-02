@@ -71,19 +71,21 @@ jobs:
       - name: trigger_probe tests (a real claude.cmd shim that hangs)
         run: python -m unittest -v test_trigger_probe
         working-directory: skills/skill-execution-hardening/scripts
-  # Pester 5 unit tests for the pack's PowerShell scripts (tests/powershell/*.Tests.ps1). Display,
-  # registry, CIM and P/Invoke calls are all mocked or faked, so nothing touches the runner's system
-  # state. run-pester.ps1 prints per-test results plus a RESULT count line and exits 1 on any failure.
+  # Pester 5 tests for the pack's PowerShell scripts (tests/powershell/*.Tests.ps1). Display, registry,
+  # CIM and P/Invoke calls are mocked or faked, and the one full sweep of collect.ps1 only reads, so
+  # nothing changes the runner's system state. run-pester.ps1 prints per-test results plus a RESULT
+  # count line and exits 1 on any failure.
   pester-windows:
     runs-on: windows-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [powershell, pwsh]  # Windows PowerShell 5.1 and PowerShell 7
     steps:
       - uses: actions/checkout@v5
-      - name: Pester tests under Windows PowerShell 5.1
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File tests/powershell/run-pester.ps1
-      - name: Pester tests under PowerShell 7
-        if: ${{ !cancelled() }}
-        run: pwsh -NoProfile -File tests/powershell/run-pester.ps1
+      - name: Pester tests
+        run: ${{ matrix.shell }} -NoProfile -ExecutionPolicy Bypass -File tests/powershell/run-pester.ps1
   watcher-windows:
     runs-on: windows-latest
     timeout-minutes: 15

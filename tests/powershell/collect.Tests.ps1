@@ -96,19 +96,14 @@ Describe 'collect.ps1: a full sweep of this machine' {
             -RedactConfig (Join-Path $TestDrive 'none.json') 2>&1 | Out-String -Width 500
         $LASTEXITCODE | Should -Be 0 -Because $text
         $index = @(Get-Content -LiteralPath (Join-Path $dir '_index.txt'))
-        Write-Host ($index -join "`n")
-        foreach ($f in Get-ChildItem -LiteralPath $dir) {
-            $t = Get-Content -LiteralPath $f.FullName -Raw
-            Write-Host ("{0}: {1} characters, {2} wider than 220" -f $f.Name, $t.Length, @($t -split "`r?`n" | Where-Object { $_.TrimEnd().Length -gt 220 }).Count)
-            foreach ($m in [regex]::Matches($t, '(?im)^.*(?:~\d\\|cannot|is not recognized|valid|not supported|exception).*$')) { Write-Host ("    " + $m.Value.Trim()) }
-        }
+        Write-Host ($index -join "`n")  # what each section costs, for the CI log
+        Write-Host ((Get-ChildItem -LiteralPath $dir | ForEach-Object { '{0}={1}' -f $_.Name.Substring(0, 2), (Get-Content -LiteralPath $_.FullName -Raw).Length }) -join ' ')
         $index.Count | Should -Be $sectionNames.Count
         $index -match 'SECTION ERROR' | Should -BeNullOrEmpty
+        $private = @($env:USERNAME, $env:COMPUTERNAME, 'C:\Program Files' | ForEach-Object { [regex]::Escape($_) }) + 'C:\\PROGRA~1', 'C:\\Users\\[^\\\r\n]*~\d'
         foreach ($f in Get-ChildItem -LiteralPath $dir) {
             $t = Get-Content -LiteralPath $f.FullName -Raw
-            foreach ($private in $env:USERNAME, $env:COMPUTERNAME, 'C:\Program Files', 'C:/Program Files') {
-                $t | Should -Not -Match ('(?i)' + [regex]::Escape($private)) -Because $f.Name
-            }
+            foreach ($p in $private) { $t | Should -Not -Match $p -Because $f.Name }
         }
     }
 }
@@ -224,6 +219,18 @@ Describe 'Redact: fenced folders (-RedactDirs and fenced_dirs)' {
         # How Defender names a file inside an archive.
         Redact 'file:_D:\Clients\mail.zip->Acme plan\viewer.exe' $r | Should -Be 'file:_[FENCED]'
         Redact '<Path>D:\Clients\a-b</Path>' $r | Should -Be '<Path>[FENCED]</Path>'
+    }
+
+    It 'also replaces a folder written with the 8.3 names that Windows gives long names' {
+        $dir = (New-Item -ItemType Directory -Path (Join-Path $TestDrive 'Tax Returns 2025\old letters')).FullName
+        $fso = New-Object -ComObject Scripting.FileSystemObject
+        $parent, $leaf = (Split-Path $dir | ForEach-Object { $fso.GetFolder($_).ShortPath }), $fso.GetFolder($dir).ShortName
+        "$parent\$leaf" | Should -Match '~\d\\\S+~\d$' -Because 'the test needs a volume with 8.3 names'
+        $r = New-TestRules -RedactDirs $dir
+        foreach ($p in "$parent\$leaf", "$parent\old letters", (Join-Path (Split-Path $dir) $leaf), $dir) {
+            Redact "$p\bank statement.pdf" $r | Should -Be '[FENCED]' -Because $p
+        }
+        Redact "$parent\other.pdf" $r | Should -Be "$parent\other.pdf"
     }
 
     It 'does not reach into the next line, or touch an unfenced path with spaces' {

@@ -561,15 +561,15 @@ print(%r)
 class FakeCliTests(EvalFileCase):
     """The whole script against a fake `claude` that is first on PATH; the real CLI is never reached."""
 
-    def start(self, lines, sleep=0, stderr=0, runs=3):
+    def start(self, lines, sleep=0, stderr=0, runs=3, query="q%d", **env_extra):
         fake = os.path.join(self.folder, "claude")
         with open(fake, "w") as fh:
             fh.write(FAKE_CLAUDE % (sys.executable, "\n".join(lines)))
         os.chmod(fake, 0o755)
         self.log = os.path.join(self.folder, "log")
         env = dict(os.environ, PATH=self.folder + os.pathsep + os.environ.get("PATH", ""),
-                   TMPDIR=self.folder, FAKE_LOG=self.log, FAKE_SLEEP=str(sleep), FAKE_STDERR=str(stderr))
-        path = self.eval_file([{"query": "q%d" % i, "should_trigger": False} for i in range(4)])
+                   TMPDIR=self.folder, FAKE_LOG=self.log, FAKE_SLEEP=str(sleep), FAKE_STDERR=str(stderr), **env_extra)
+        path = self.eval_file([{"query": query % i, "should_trigger": False} for i in range(4)])
         script = os.path.abspath(trigger_probe.__file__)
         proc = subprocess.Popen(
             [sys.executable, script, "--eval-set", path, "--skill-name", "hook-engineering",
@@ -595,6 +595,13 @@ class FakeCliTests(EvalFileCase):
         self.assertIn("Results: 4/4 passed", out)
         self.assertIn('"valid": true', out)
         self.assertEqual(self.launches(), 13)  # 1 preflight + 4 x 3
+
+    def test_results_are_printed_on_a_terminal_that_lacks_a_letter(self):
+        proc = self.start(PROSE_ANSWER, runs=1, query="q%d \u2192", PYTHONIOENCODING="ascii", PYTHONUTF8="0")
+        out, _ = proc.communicate(timeout=60)
+        self.assertEqual(proc.returncode, 0, out)
+        self.assertIn("q3 \\u2192", out)
+        self.assertIn("Results: 4/4 passed", out)
 
     def test_ctrl_c_stops_running_and_queued_probes(self):
         proc = self.start(PROSE_ANSWER, sleep=7)

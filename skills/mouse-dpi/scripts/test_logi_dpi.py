@@ -440,9 +440,9 @@ class _Desk:
         return m
 
 
-def second_receiver(mouse):
+def second_receiver(mouse, pid=0xC541):
     return _StubReceiver(mouse, infos=[
-        {"product_id": 0xC541, "interface_number": 2, "usage_page": 0xFF00,
+        {"product_id": pid, "interface_number": 2, "usage_page": 0xFF00,
          "usage": u, "path": p, "product_string": "Other Receiver"}
         for u, p in ((1, b"kb-short"), (2, b"kb-long"))])
 
@@ -509,6 +509,20 @@ class ProbeTests(unittest.TestCase):
         payload = json.loads(out.splitlines()[0])
         self.assertEqual((payload["dpi"], payload["device"]["pid"]), (1600, "0xC547"))
         self.assertEqual((kb.closed, rx.closed), (2, 2))  # both, used or not
+
+    def test_two_receivers_of_one_model(self):
+        for what, other in (("keyboard", FakeMouse(features={})), ("no device", Slots({}))):
+            for mouse_first in (True, False):
+                for by_usage in (False, True):  # listed receiver by receiver, or all short collections first
+                    with self.subTest(other=what, mouse_first=mouse_first, by_usage=by_usage):
+                        rx = _StubReceiver(FakeMouse(dpi=1600))
+                        twin = second_receiver(other, pid=0xC547)
+                        desk = _Desk(rx, twin) if mouse_first else _Desk(twin, rx)
+                        if by_usage:
+                            desk.infos.sort(key=lambda i: i["usage"])
+                        rc, out = run_main(["read"], desk)
+                        self.assertEqual(rc, 0, out)
+                        self.assertTrue(out.strip().splitlines()[-1].startswith("VERDICT: 1600 DPI"), out)
 
     def test_keyboard_alone_still_fails_and_closes_its_handles(self):
         kb = second_receiver(FakeMouse(features={}))

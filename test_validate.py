@@ -195,7 +195,9 @@ class ValidateTest(unittest.TestCase):
         other = os.path.join(".github", "workflows", "other.yml")
         self.write(WORKFLOW, before.encode("utf-8"))
         for text in ("defaults:\n  run:\n    working-directory: %s\njobs:\n  a:\n    steps:\n      - run: python3 -m unittest test_watch_issue\n" % folder,
-                     "jobs:\n  a:\n    steps:\n      - run: |\n          cd %s\n          python3 -m unittest \\\n            test_watch_issue\n" % folder):
+                     "jobs:\n  a:\n    steps:\n      - run: |\n          cd %s\n          python3 -m unittest \\\n            test_watch_issue\n" % folder,
+                     "jobs:\n  a:\n    strategy:\n      matrix:\n        dir: [%s]\n    steps:\n      - run: python3 -m unittest test_watch_issue\n"
+                     "        working-directory: ${{ matrix.dir }}\n" % folder):
             with self.subTest(text=text):
                 self.write(other, text.encode("utf-8"))
                 self.assertPasses()
@@ -319,6 +321,17 @@ class InputFormsTest(unittest.TestCase):
         # Every skill needs a Feedback heading; put it first so it is outside any fence in `body`.
         self.write("skills/demo/SKILL.md", "---\n" + fm + "\n---\n" + ("## Feedback\n" if feedback else "") + body)
         return lint(self.root, pyyaml)[1].replace(NO_PYYAML, "")
+
+    def test_dollar_and_digit_in_the_body(self):
+        # Claude Code puts the words typed after /demo there.
+        for body, line, found in (("Fable costs $8/$40.", 6, "$8 $4"), ("| $0.10 |", 6, "$0"), ("It said $4,225.", 6, "$4"),
+                                  ("```\nawk '{print $1}'\n```", 7, "$1"), ("`$1`", 6, "$1"), ("\\\\$1", 6, "$1")):
+            with self.subTest(body=body):
+                self.assertIn("SKILL.md:%d: %s: " % (line, found), self.verdict(body=body))
+        self.write("skills/demo/references/prices.md", "Fable costs $8.")  # not a body: nothing is replaced in it
+        for body in ("Fable costs \\$8.", "8 USD", "awk '{print $(1)}'", "echo ${1} $_ $? $x1", "[a](references/prices.md)"):
+            with self.subTest(body=body):
+                self.assertEqual(self.verdict(body=body), "OK: 1 skills valid.\n")
 
     def test_valid_frontmatter(self):
         for fm in ("name: demo # must match the folder\ndescription: Watch.",
@@ -691,6 +704,16 @@ class InputFormsTest(unittest.TestCase):
             out = self.verdict()
         self.assertIn("skills/demo/broken.sh: syntax check failed", out)
         self.assertNotIn("ok.sh: syntax", out)
+
+    def test_step_with_its_command_on_several_lines(self):
+        self.write("skills/demo/scripts/test_a.py", "")
+        for step in ("|\n          cd skills/demo/scripts\n          python3 -m unittest \\\n            %s\n",
+                     ">-\n          python3 -m unittest\n          %s\n        working-directory: skills/demo/scripts\n"):
+            for pyyaml in (True, False):
+                for name, wanted in (("test_a", "OK: 1 skills valid.\n"), ("test_b", "test_a.py: not run by any workflow")):
+                    with self.subTest(step=step, pyyaml=pyyaml, name=name):
+                        self.write(".github/workflows/ci.yml", "on: push\njobs:\n  a:\n    steps:\n      - run: " + step % name)
+                        self.assertIn(wanted, self.verdict(pyyaml=pyyaml))
 
     def test_messages_use_forward_slashes_on_windows(self):
         self.write("skills/demo/references/r.md", "[x](no.md)")

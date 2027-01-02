@@ -32,6 +32,18 @@ class SolverTests(unittest.TestCase):
                 rc, output = sens_calc.run_capture(["--dpi", advised, *argv])
                 self.assertEqual(rc, 0, output)
 
+    def test_target_exactly_at_an_end_of_the_slider(self):
+        for game, (fn, _, _, ends, _) in sens_calc.FORMULAS.items():
+            for end in ends:
+                if not end or fn(end) <= 0:
+                    continue
+                for dpi in range(400, 6401, 300):
+                    with self.subTest(game=game, end=end, dpi=dpi):
+                        target = sens_calc.cm360(dpi, fn(end))
+                        rc, out = sens_calc.run_capture(["--game", game, "--dpi", str(dpi), "--target-cm360", repr(target)])
+                        self.assertEqual(rc, 0, out)
+                        self.assertNotIn("outside", out)
+
     def test_dpi_advised_for_a_target_outside_the_slider_works(self):
         for game, dpi, target in (("arc", "400", "25"), ("arc", "400", "24.7"), ("arc", "3200", "4000")):
             with self.subTest(game=game, target=target):

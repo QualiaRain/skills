@@ -24,7 +24,7 @@ on_exit() {
     rm -rf "$stage"
   fi
   rmdir "$replaced" 2>/dev/null || true
-  if [ -n "$doing" ] && [ -d "$replaced" ]; then echo "install: the folders this run replaced before it are in $replaced" >&2; fi
+  if [ -d "$replaced" ]; then echo "The folders this run replaced are in $replaced (delete it once you have copied over anything you added to them)" >&2; fi
   rmdir "$work" 2>/dev/null || true  # only if nothing is left in it
 }
 trap on_exit EXIT
@@ -76,5 +76,4 @@ for d in "$src"/*/; do
   done
 done
 echo "Installed $n skill(s) into $dst"
-if [ -d "$replaced" ]; then echo "The folders they replaced are in $replaced (delete it once you have copied over anything you added to them)"; fi
 if [ "${#skipped[@]}" -gt 0 ]; then echo "Skipped (already present, FORCE=1 to replace): ${skipped[*]}"; fi

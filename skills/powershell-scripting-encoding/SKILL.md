@@ -48,7 +48,7 @@ Use a full path for `$path`: .NET resolves relative paths against the process di
 
 ## Chaining Bash → pwsh — single-quote the PS snippet
 
-`$_`, `$1`, `$?` are special in **both** bash and PowerShell. When you invoke a pwsh snippet from the Bash tool, single-quote it so bash doesn't expand `$_` (etc.) before pwsh ever sees it:
+`$_` and `$?` are special in **both** bash and PowerShell. When you invoke a pwsh snippet from the Bash tool, single-quote it so bash doesn't expand `$_` (etc.) before pwsh ever sees it:
 
 ```bash
 pwsh -NoProfile -c 'Get-ChildItem | ForEach-Object { $_.Name }'   # single quotes: $_ reaches pwsh intact

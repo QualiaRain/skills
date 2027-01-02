@@ -497,7 +497,10 @@ def open_channel(backend: HidBackend, verbose: bool, max_index: int = 6):
         # separate endpoints rather than mixed into one transport.
         key = (info.get("product_id"), info.get("interface_number"),
                info.get("usage_page"))
-        groups.setdefault(key, []).append(info)
+        # Two receivers of one model differ in their path only, and the system lists both kinds of
+        # collection in the same order: the second short one belongs to the second long one.
+        nth = sum(i.get("usage") == info.get("usage") for k, g in groups.items() if k[:3] == key for i in g)
+        groups.setdefault((*key, nth), []).append(info)
 
     tried = []
     fallback = None  # (ch, desc, pong) of the first device with no DPI feature

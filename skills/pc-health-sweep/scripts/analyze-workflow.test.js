@@ -274,10 +274,31 @@ test('critic gaps are capped at four and bare file names get DIR prefixed', asyn
   assert.equal(calls.length, 25)
 })
 
+test('a report writer that returns nothing ends the run with the findings, not with a report on nothing', async () => {
+  const { result, calls, logs } = await runWorkflow({
+    respond: label => (label === 'synthesize' || label === 'judge:network' ? null : undefined),
+  })
+  assert.equal(result.report, null)
+  assert.ok(!calls.some(c => ['critic', 'final'].includes(c.opts.label)))
+  assert.ok(logs.some(l => /synthesize returned nothing/.test(l)))
+  assert.equal(result.kept.length, 15)
+  assert.deepEqual(result.unverified.map(f => f.title), ['network A', 'network B', 'network C'])
+  assert.equal(result.kept_count, 15)
+  assert.equal(result.coverage.length, 6)
+})
+
 test('a missing critic does not break the final revision', async () => {
-  const { result } = await runWorkflow({ respond: label => (label === 'critic' ? null : undefined) })
+  const { result, logs } = await runWorkflow({ respond: label => (label === 'critic' ? null : undefined) })
   assert.deepEqual(result.addenda, [])
   assert.equal(result.report, 'final text')
+  assert.ok(logs.some(l => /critic returned nothing/.test(l)))
+})
+
+test('a failed final revision is reported, and the draft stays a draft', async () => {
+  const { result, logs } = await runWorkflow({ respond: label => (label === 'final' ? null : undefined) })
+  assert.equal(result.report, null)
+  assert.equal(result.draft, 'synthesize text')
+  assert.ok(logs.some(l => /final returned nothing/.test(l)))
 })
 
 test('a verifier that returns nothing sends that lens to UNVERIFIED, not VERIFIED', async () => {

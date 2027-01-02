@@ -28,7 +28,7 @@ And for every script of the pack, in a skill or not:
 And pack-wide: every folder under skills/ has a SKILL.md, in exactly that spelling; README skill
 count and the issue-template dropdown match the folders; no query is a should-trigger case in two
 skills' eval sets; and every test file is run by a workflow under .github/workflows/: a test_*.py
-or *.test.js by name, a *.Tests.ps1 by name or through a Pester runner (.ps1 calling Invoke-Pester)
+or *.test.js by its name and folder in one step, a *.Tests.ps1 by name or through a Pester runner (.ps1 calling Invoke-Pester)
 in its folder or one above that a workflow names by path.
 
 Warnings, per SKILL.md:
@@ -67,8 +67,9 @@ KNOWN_KEYS = {
 TEXT_KEYS = ("name", "description", "when_to_use", "compatibility")  # the fields that are read as text
 MAX_LINES = 500  # "Keep SKILL.md under 500 lines" (Claude Code docs and the Agent Skills spec)
 LISTING_CAP = 1536  # Claude Code truncates description + when_to_use here in the skill listing
-# A bundled file named in SKILL.md prose or code: `scripts/x.py`, `references/y.md`, ...
-BUNDLED_REF = re.compile(r"(?<![\w./~$%-])((?:scripts|references|reference|assets|tools)/[\w./-]*\w"
+# A bundled file named in SKILL.md prose or code: `scripts/x.py`, `references/y.md`, ..., which
+# "./" or "${CLAUDE_SKILL_DIR}/" before it does not change.
+BUNDLED_REF = re.compile(r"(?<![\w./~$%-])(?:\./|\$\{?CLAUDE_SKILL_DIR\}?/)?((?:scripts|references|reference|assets|tools)/[\w./-]*\w"
                          r"\.(?:py|sh|ps1|psm1|js|cjs|mjs|md|json|txt))\b")
 
 # A link's target, in <...> or without white space and with its ( ) in pairs, and a title behind it:
@@ -679,7 +680,7 @@ def check_trigger_evals(rel, data):
         if st is True and key not in seen_claim:
             seen_claim.add(key)
             eval_claims.setdefault(key, []).append((rel, i))
-    kinds = {c.get("should_trigger") for c in data if isinstance(c, dict)}
+    kinds = [c.get("should_trigger") for c in data if isinstance(c, dict)]
     for want, label in ((True, "should-trigger"), (False, "should-not-trigger")):
         if want not in kinds:
             err(rel, f"no {label} case; a trigger-eval set needs both")
@@ -843,6 +844,10 @@ for n in re.findall(r"\b(\d+) (?:Claude Code )?skills\b", readme or ""):
 for name in names:
     if readme is not None and f"`{name}`" not in readme:
         err("README.md", f"skill {name!r} not listed")
+m = re.search(r"^## The \d+ skills\n(.*?)(?=^## |\Z)", readme or "", re.M | re.S)
+for listed in re.findall(r"^- `([a-z0-9-]+)`", m.group(1) if m else "", re.M):
+    if listed not in names:
+        err("README.md", f"lists {listed!r}, which is no skill of this pack")
 
 tmpl = os.path.join(ROOT, ".github", "ISSUE_TEMPLATE", "skill-report.yml")
 if os.path.exists(tmpl):
@@ -851,6 +856,9 @@ if os.path.exists(tmpl):
     for name in names:
         if name not in listed:
             err(".github/ISSUE_TEMPLATE/skill-report.yml", f"dropdown missing {name!r}")
+    for o in sorted(listed):
+        if NAME_RE.match(o) and o not in names + ["other"]:
+            err(".github/ISSUE_TEMPLATE/skill-report.yml", f"dropdown lists {o!r}, which is no skill of this pack")
 
 # The pack's own files: third-party ones in hidden, build and virtualenv folders are not.
 pack_files = []
@@ -872,8 +880,9 @@ for key, owners in sorted(eval_claims.items()):
         err(owners[1][0], f"case {owners[1][1]}: {owners[0][0].split('/')[1]} also says this query "
                           "should trigger it; one query cannot route to two skills")
 
-# A test file nobody runs protects nothing. A workflow under .github/workflows/ must name every
-# test_*.py (Python unittest) and every *.test.js (node --test). A *.Tests.ps1 (Pester) counts as
+# A test file nobody runs protects nothing. A step of a workflow under .github/workflows/ must name
+# every test_*.py (Python unittest) and every *.test.js (node --test), and its folder, since two
+# skills may have test files of the same name. A *.Tests.ps1 (Pester) counts as
 # run when a workflow names it, or names a .ps1 runner in its folder or a folder above it (Pester
 # finds tests under the path it is given, subfolders included).
 wf_dir = os.path.join(ROOT, ".github", "workflows")
@@ -882,8 +891,14 @@ if os.path.isdir(wf_dir):
                         if f.endswith((".yml", ".yaml")))
     workflows = re.sub(r"(?m)(?:^|(?<=[ \t]))#.*$", "", workflows)  # a step in a comment runs nothing
 
-    def named(word):
-        return re.search(r"(?<![\w-])" + re.escape(word) + r"(?![\w-])", workflows) is not None
+    steps = re.split(r"(?m)^\s*- ", workflows)
+
+    def named(word, text=workflows):
+        return re.search(r"(?<![\w-])" + re.escape(word) + r"(?![\w/-])", text) is not None
+
+    def run_by_a_step(rel, *words):
+        folder = os.path.dirname(rel)
+        return any((not folder or named(folder, step)) and any(named(w, step) for w in words) for step in steps)
 
     def pester_runner_named(dirpath):
         # A runner is a .ps1 that calls Invoke-Pester and that a workflow names by its path. The
@@ -903,11 +918,11 @@ if os.path.isdir(wf_dir):
     for dirpath, f, rel in pack_files:
         if re.fullmatch(r"test_\w+\.py", f):
             test_files.append(rel)
-            if not named(f[:-3]) and not named(f):
+            if not run_by_a_step(rel, f[:-3], f):
                 err(rel, "not run by any workflow in .github/workflows/")
         elif f.endswith(".test.js"):
             test_files.append(rel)
-            if not named(f):
+            if not run_by_a_step(rel, f):
                 err(rel, "not run by any workflow in .github/workflows/ (name it after node --test)")
         elif f.endswith(".Tests.ps1"):
             test_files.append(rel)

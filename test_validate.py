@@ -173,6 +173,21 @@ class ValidateTest(unittest.TestCase):
         self.write(os.path.join("skills", "mouse-dpi", "scripts", "orphan.Tests.ps1"), b"")
         self.assertFails("skills/mouse-dpi/scripts/orphan.Tests.ps1: not run by any workflow")
 
+    def test_step_must_enter_the_folder_of_the_test(self):
+        # A step runs test_watch_issue, but the one in gh-comment-watch.
+        self.write(os.path.join("skills", "pc-health-sweep", "scripts", "test_watch_issue.py"), b"")
+        self.assertFails("skills/pc-health-sweep/scripts/test_watch_issue.py: not run by any workflow")
+        self.append(WORKFLOW, "      - run: python3 -m unittest test_watch_issue\n"
+                              "        working-directory: skills/pc-health-sweep/scripts\n")
+        self.assertPasses()
+
+    def test_name_that_is_no_longer_a_skill(self):
+        self.edit("README.md", "- `mouse-dpi`", "- `old-skill` - renamed.\n- `mouse-dpi`")
+        self.assertFails("README.md: lists 'old-skill'")
+        self.edit("README.md", "- `old-skill` - renamed.\n", "")
+        self.edit(os.path.join(".github", "ISSUE_TEMPLATE", "skill-report.yml"), "mouse-dpi,", "mouse-dpi, old-skill,")
+        self.assertFails("skill-report.yml: dropdown lists 'old-skill'")
+
     def test_commented_out_step_does_not_count(self):
         step = "run: python3 -m unittest test_trigger_probe\n"
         self.edit(WORKFLOW, step, step[:-1] + "  # preflight\n")
@@ -222,10 +237,17 @@ class ValidateTest(unittest.TestCase):
 
     EVALS = os.path.join("skills", "gh-comment-watch", "evals", "trigger-evals.json")
 
-    def test_every_skill_ships_trigger_evals(self):
-        for name in os.listdir(os.path.join(HERE, "skills")):
-            if os.path.isfile(os.path.join(HERE, "skills", name, "SKILL.md")):
-                self.assertTrue(os.path.isfile(os.path.join(HERE, "skills", name, "evals", "trigger-evals.json")), name)
+    def test_every_skill_keeps_to_the_pack_rules(self):
+        # CLAUDE.md is stricter than the linter: only the two keys that every upload takes, the
+        # Feedback section last, and trigger evals.
+        for name in sorted(os.listdir(os.path.join(HERE, "skills"))):
+            with self.subTest(skill=name):
+                with open(os.path.join(HERE, "skills", name, "SKILL.md"), encoding="utf-8") as fh:
+                    _, front, body = fh.read().split("---\n", 2)
+                self.assertEqual(re.findall(r"^([\w-]+):", front, re.M), ["name", "description"])
+                headings = re.findall(r"^#{1,6} .*", re.sub(r"^(```|~~~).*?^\1", "", body, flags=re.M | re.S), re.M)
+                self.assertRegex(headings[-1], "^## Feedback")
+                self.assertTrue(os.path.isfile(os.path.join(HERE, "skills", name, "evals", "trigger-evals.json")))
 
 
 class InputFormsTest(unittest.TestCase):
@@ -577,11 +599,12 @@ class InputFormsTest(unittest.TestCase):
         self.write("README.md", "`demo` `other`")
         for body in ("Run `python scripts/run.py`.\n", "```\npython scripts/run.py --x\n```\n",
                      "Use `other`'s `scripts/probe.py`.\n", "See ~/.claude/scripts/x.py and $HOME/scripts/y.sh.\n",
-                     "Keep references/applies short.\n"):
+                     "Keep references/applies short.\n", "Run ./scripts/run.py or \"$CLAUDE_SKILL_DIR/scripts/run.py\".\n"):
             with self.subTest(body=body):
                 self.assertEqual(self.verdict(body=body), "OK: 2 skills valid.\n")
         for body in ("Run scripts/gone.py.\n", "```\npwsh scripts/gone.ps1\n```\n", "Read `references/gone.md`.\n",
-                     "Use `scripts/probe.py`.\n", "Use `another`'s `scripts/probe.py`.\n"):
+                     "Use `scripts/probe.py`.\n", "Use `another`'s `scripts/probe.py`.\n",
+                     "Run ./scripts/gone.py.\n", "Run `python ${CLAUDE_SKILL_DIR}/scripts/gone.py`.\n"):
             with self.subTest(body=body):
                 self.assertIn("which is not in the skill", self.verdict(body=body))
 
@@ -874,6 +897,7 @@ class InputFormsTest(unittest.TestCase):
                 (json.dumps([pos, {"prompt": "x", "should_trigger": False}]), "case 2: 'query' must be"),
                 (json.dumps([pos, {"query": "x", "should_trigger": "false"}]), "case 2: 'should_trigger' must be"),
                 (json.dumps([pos, {"query": "x", "expected": False}]), "case 2: 'should_trigger' must be"),
+                (json.dumps([pos, neg, {"query": "x", "should_trigger": []}]), "case 3: 'should_trigger' must be"),
                 (json.dumps([pos, {"query": "  ", "should_trigger": False}]), "case 2: 'query' must be"),
                 (json.dumps([pos]), "no should-not-trigger case"),
                 (json.dumps([neg]), "no should-trigger case"),

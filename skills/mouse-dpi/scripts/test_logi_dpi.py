@@ -9,7 +9,12 @@ mouse paired in slot 1, so frame building, reply matching, DPI decoding and the
 import contextlib
 import io
 import json
+import os
+import re
+import subprocess
 import sys
+import tempfile
+import time
 import types
 import unittest
 from unittest import mock
@@ -75,6 +80,68 @@ class FakeMouse:
         return bytes((head + list(body) + [0] * 20)[:20])
 
 
+class LossyMouse(FakeMouse):
+    """A healthy mouse whose Nth replies (1 = the first) never arrive."""
+
+    def __init__(self, lose=(), **kw):
+        super().__init__(**kw)
+        self.lose = set(lose)
+        self.answered = 0
+
+    def reply(self, frame):
+        out = super().reply(frame)
+        if frame[1] == 1:
+            self.answered += 1
+            if self.answered in self.lose:
+                return b""
+        return out
+
+
+class StubbornMouse(FakeMouse):
+    """Answers the 0x2202 fn6 write in one of the ways a write can go wrong."""
+
+    def __init__(self, how, **kw):
+        super().__init__(**kw)
+        self.how = how
+
+    def reply(self, frame):
+        if frame[2] == 0x09 and frame[3] >> 4 == 6:
+            if self.how == "ack lost":
+                super().reply(frame)  # the write lands, its answer does not arrive
+                return bytes([0x11, 1, 0x04, 0x00]) + bytes(16)
+            self.writes.append(bytes(frame))
+            if self.how == "rejected":
+                return self._long(frame[1], 0xFF, frame[2], [frame[3], 0x02])
+            if self.how == "ignored":  # acknowledged, but the old DPI stays
+                return self._long(frame[1], frame[2], frame[3], list(frame[4:10]))
+            return b""  # "silent": neither applied nor answered
+        return super().reply(frame)
+
+    @property
+    def set_frames(self):
+        return [w for w in self.writes if w[2] == 0x09 and w[3] >> 4 == 6]
+
+
+class Slots:
+    """One receiver with several paired devices, as {device index: FakeMouse}."""
+
+    def __init__(self, devices, empty="error"):
+        self.devices = devices
+        self.empty = empty
+        self.pinged = []
+
+    def reply(self, frame):
+        dev = frame[1]
+        if frame[2] == 0x00 and frame[3] >> 4 == 1:
+            self.pinged.append(dev)
+        if dev in self.devices:
+            out = self.devices[dev].reply(bytes([frame[0], 1]) + bytes(frame[2:]))
+            return out[:1] + bytes([dev]) + out[2:] if out else out
+        if self.empty == "silent":
+            return b""
+        return bytes([0x10, dev, 0x8F, frame[2], frame[3], 0x08, 0])
+
+
 class FakeTransport:
     """Stands in for L.Transport: answers each write with a queued reply."""
 
@@ -133,7 +200,7 @@ class RequestTests(unittest.TestCase):
     def test_unrelated_reports_are_skipped(self):
         noise = [b"\x02\x00\x01\x00\x00",          # mouse motion report
                  b"\x11\x01",                        # runt
-                 bytes([0x11, 0x03, 0x09, 0x51]) + bytes(16),  # other device
+                 bytes([0x11, 0x03, 0x00, 0x11, 9, 9, 0x5A]) + bytes(13),  # other device
                  bytes([0x11, 0x01, 0x04, 0x00]) + bytes(16)]  # notification
         ch, _ = channel(noise=noise)
         self.assertEqual(list(ch.ping()[:3]), [4, 2, 0x5A])
@@ -165,6 +232,25 @@ class RequestTests(unittest.TestCase):
         with self.assertRaises(TimeoutError):
             L.HidppChannel(t, 1, timeout_ms=30).ping()
 
+    def test_late_reply_is_not_taken_for_the_next_answer(self):
+        # the first getFeature(0x2201) reply arrives only after it was asked again:
+        # it must not become the answer to the getFeature(0x2202) that follows
+        ch, mouse = channel(FakeMouse(features={0x2201: 0x07, 0x2202: 0x09}))
+        late = []
+        real = mouse.reply
+
+        def reply(frame):
+            out = real(frame)
+            if not late:
+                late.append(out)
+                return b""
+            ch.dev.queue += late[:1] if len(late) == 1 else []
+            late.append(None)
+            return out
+        mouse.reply = reply
+        self.assertEqual(ch.get_feature_index(0x2201), 0x07)
+        self.assertEqual(ch.get_feature_index(0x2202), 0x09)
+
     def test_get_feature_index_missing_feature_is_zero(self):
         ch, _ = channel()
         self.assertEqual(ch.get_feature_index(0x2202), 0x09)
@@ -191,6 +277,16 @@ class ReadDpiTests(unittest.TestCase):
         r = L.read_dpi(ch)
         self.assertEqual((r["dpi"], r["default_dpi"], r["lift_off_distance"]), (400, 400, 1))
 
+    def test_2202_decodes_each_axis_from_its_own_bytes(self):
+        raw = bytes.fromhex("11 01 09 51 00 06 40 01 90 03 20 04 B0 02 00 00 00 00 00 00")
+        ch = L.HidppChannel(None, 1)
+        ch.get_feature_index = lambda fid: {0x2202: 0x09}.get(fid, 0)
+        ch.request = lambda *a, **k: (setattr(ch, "last_raw", raw), raw[4:])[1]
+        r = L.read_dpi(ch)
+        self.assertEqual((r["dpi_x"], r["dpi_y"], r["default_dpi"], r["default_dpi_y"]),
+                         (1600, 800, 400, 1200))
+        self.assertTrue(r["dpi_y_independent"])
+
     def test_stage_list_stops_at_zero_terminator(self):
         raw = bytes.fromhex("11 01 09 31 00 00 03 20 04 B0 00 00 09 60 00 00 00 00 00 00")
         ch = L.HidppChannel(None, 1)
@@ -208,9 +304,12 @@ class ReadDpiTests(unittest.TestCase):
         self.assertTrue(any("0x2202 fn5" in e for e in r["errors"]))
 
     def test_2201_preferred_when_present(self):
-        ch, _ = channel(FakeMouse(features={0x2201: 0x07}, dpi=800))
-        r = L.read_dpi(ch)
-        self.assertEqual((r["answered_by"], r["dpi"], r["default_dpi"]), ("0x2201", 800, 800))
+        for features in ({0x2201: 0x07}, {0x2201: 0x07, 0x2202: 0x09}):
+            with self.subTest(features=features):
+                ch, _ = channel(FakeMouse(features=features, dpi=800))
+                r = L.read_dpi(ch)
+                self.assertEqual((r["answered_by"], r["dpi"], r["default_dpi"]),
+                                 ("0x2201", 800, 800))
 
     def test_no_dpi_feature_gives_none(self):
         ch, _ = channel(FakeMouse(features={}))
@@ -317,13 +416,185 @@ class _StubReceiver:
         return m
 
 
+class _Desk:
+    """Several receivers on one PC, keyed by the first byte of their device path."""
+
+    def __init__(self, *receivers):
+        self.receivers = {bytes([r.infos[0]["path"][0]]): r for r in receivers}
+        self.infos = [i for r in receivers for i in r.infos]
+
+    def module(self):
+        desk = self
+
+        class Device:
+            def open_path(self, path):
+                self.dev = _StubDevice(desk.receivers[path[:1]])
+                self.dev.open_path(path)
+
+            def __getattr__(self, name):
+                return getattr(self.dev, name)
+
+        m = types.ModuleType("hid")
+        m.enumerate = lambda vid=0, pid=0: [dict(i) for i in self.infos]
+        m.device = Device
+        return m
+
+
+def second_receiver(mouse):
+    return _StubReceiver(mouse, infos=[
+        {"product_id": 0xC541, "interface_number": 2, "usage_page": 0xFF00,
+         "usage": u, "path": p, "product_string": "Other Receiver"}
+        for u, p in ((1, b"kb-short"), (2, b"kb-long"))])
+
+
 def run_main(argv, receiver):
     out = io.StringIO()
     with mock.patch.dict(sys.modules, {"hid": receiver.module()}), \
+            mock.patch.object(L.HidppChannel.__init__, "__defaults__", (40,)), \
             mock.patch.object(sys, "argv", ["logi_dpi.py", *argv]), \
             contextlib.redirect_stdout(out):
         rc = L.main()
     return rc, out.getvalue()
+
+
+class _BlockingHandle:
+    """A collection whose read() really waits, like hidapi's, and logs the wait."""
+
+    def __init__(self, reports=()):
+        self.reports = list(reports)
+        self.waited_ms = 0
+
+    def read(self, _size, timeout_ms):
+        if self.reports:
+            return self.reports.pop(0)
+        self.waited_ms += timeout_ms
+        time.sleep(timeout_ms / 1000.0)
+        return b""
+
+
+class TransportReadTests(unittest.TestCase):
+    def test_reply_is_not_delayed_by_the_other_collection(self):
+        for reply_on in ("long", "short"):
+            with self.subTest(reply_on=reply_on):
+                short = _BlockingHandle([b"\x10abc"] if reply_on == "short" else [])
+                long_ = _BlockingHandle([b"\x11abc"] if reply_on == "long" else [])
+                t = L.Transport([(L.USAGE_SHORT, short), (L.USAGE_LONG, long_)])
+                self.assertEqual(t.read(500)[1:], b"abc")
+                self.assertLessEqual(short.waited_ms + long_.waited_ms, 5)
+
+    def test_silence_still_waits_out_the_timeout(self):
+        t = L.Transport([(L.USAGE_SHORT, _BlockingHandle()), (L.USAGE_LONG, _BlockingHandle())])
+        t0 = time.monotonic()
+        self.assertEqual(t.read(60), b"")
+        self.assertGreaterEqual(time.monotonic() - t0, 0.06)
+
+
+class ProbeTests(unittest.TestCase):
+    """Which device the script settles on, and how long it keeps asking."""
+
+    def test_keyboard_in_slot_1_does_not_hide_mouse_in_slot_2(self):
+        r = _StubReceiver(Slots({1: FakeMouse(features={}), 2: FakeMouse(dpi=1600)}))
+        rc, out = run_main(["read"], r)
+        self.assertEqual(rc, 0, out)
+        payload = json.loads(out.splitlines()[0])
+        self.assertEqual((payload["dpi"], payload["device_index"]), (1600, 2))
+        self.assertTrue(out.strip().splitlines()[-1].startswith("VERDICT: 1600 DPI"))
+        self.assertEqual(r.closed, 2)
+
+    def test_keyboard_receiver_enumerated_first(self):
+        kb = second_receiver(FakeMouse(features={}))
+        rx = _StubReceiver(FakeMouse(dpi=1600))
+        rc, out = run_main(["read"], _Desk(kb, rx))
+        self.assertEqual(rc, 0, out)
+        payload = json.loads(out.splitlines()[0])
+        self.assertEqual((payload["dpi"], payload["device"]["pid"]), (1600, "0xC547"))
+        self.assertEqual((kb.closed, rx.closed), (2, 2))  # both, used or not
+
+    def test_keyboard_alone_still_fails_and_closes_its_handles(self):
+        kb = second_receiver(FakeMouse(features={}))
+        empty = _StubReceiver(Slots({}))
+        rc, out = run_main(["read"], _Desk(kb, empty))
+        self.assertEqual(rc, 2)
+        self.assertTrue(out.strip().splitlines()[-1].startswith("VERDICT: FAIL"))
+        self.assertEqual((kb.closed, empty.closed), (2, 2))
+
+    def test_one_lost_reply_is_asked_again(self):
+        for n, what in ((1, "ping"), (3, "getFeature(0x2202)"), (4, "fn5")):
+            with self.subTest(lost=what):
+                rc, out = run_main(["read"], _StubReceiver(LossyMouse(lose={n}, dpi=1600)))
+                self.assertEqual(rc, 0, out)
+                self.assertTrue(out.strip().splitlines()[-1].startswith("VERDICT: 1600 DPI"))
+
+    def test_unanswered_feature_lookup_is_an_error_not_a_missing_feature(self):
+        mouse = LossyMouse(lose=range(2, 99), dpi=1600)  # answers the ping, then goes quiet
+        rc, out = run_main(["read"], _StubReceiver(mouse))
+        self.assertEqual(rc, 2)
+        self.assertRegex(out.strip().splitlines()[-1], r"^VERDICT: FAIL .*no reply")
+
+    def test_empty_receiver_is_pinged_once_per_index(self):
+        slots = Slots({})
+        rc, out = run_main(["read"], _StubReceiver(slots))
+        self.assertEqual(rc, 2)
+        self.assertTrue(out.strip().splitlines()[-1].startswith("VERDICT: SKIP"))
+        self.assertEqual(slots.pinged, [1, 2, 3, 4, 5, 6, 0xFF])
+
+    def test_silent_interface_is_not_asked_again(self):
+        slots = Slots({}, empty="silent")
+        rc, _out = run_main(["read"], _StubReceiver(slots))
+        self.assertEqual(rc, 2)
+        self.assertEqual(len(slots.pinged), 7)
+
+    def test_direct_connected_device_answers_at_0xff(self):
+        rc, out = run_main(["read"], _StubReceiver(Slots({0xFF: FakeMouse(dpi=1600)})))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(json.loads(out.splitlines()[0])["device_index"], 0xFF)
+        self.assertTrue(out.strip().splitlines()[-1].startswith("VERDICT: 1600 DPI"))
+
+    def test_interface_that_refuses_writes_does_not_end_the_probe(self):
+        class Refuses:
+            def reply(self, _frame):
+                raise OSError("The parameter is incorrect")
+        bad = second_receiver(Refuses())
+        rc, out = run_main(["read"], _Desk(bad, _StubReceiver(FakeMouse(dpi=800))))
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(out.strip().splitlines()[-1].startswith("VERDICT: 800 DPI"))
+        self.assertEqual(bad.closed, 2)
+
+
+class PrintedCommandTests(unittest.TestCase):
+    def test_rerun_command_points_at_this_script_from_any_folder(self):
+        script = os.path.abspath(L.__file__)
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "hid.py"), "w") as f:  # "not installed"
+                f.write("raise ImportError('no hid')\n")
+            for cwd in (tmp, os.path.dirname(script), os.path.dirname(os.path.dirname(script))):
+                with self.subTest(cwd=cwd):
+                    r = subprocess.run([sys.executable, script, "read"], cwd=cwd,
+                                       env={**os.environ, "PYTHONPATH": tmp},
+                                       capture_output=True, text=True)
+                    self.assertEqual(r.returncode, 1)
+                    last = r.stderr.strip().splitlines()[-1]
+                    self.assertTrue(last.startswith("VERDICT: FAIL"))
+                    command = re.search(r"`(uv run [^`]*)`", last).group(1)
+                    quoted = re.search(r'"([^"]*logi_dpi\.py)"', command).group(1)
+                    self.assertTrue(os.path.samefile(os.path.join(cwd, quoted), script))
+
+    def test_every_uv_run_stays_out_of_the_callers_project(self):
+        # without --no-project, uv creates .venv and uv.lock in the project it is run from
+        skill = os.path.dirname(os.path.dirname(os.path.abspath(L.__file__)))
+        found, bad = 0, []
+        for folder, _dirs, files in os.walk(skill):
+            for name in files:
+                if name.startswith("test_") or not name.endswith((".md", ".py", ".ps1")):
+                    continue
+                with open(os.path.join(folder, name), encoding="utf-8-sig") as f:
+                    for n, line in enumerate(f, 1):
+                        if re.search(r"uv run .*--with|'run',.*'--with'", line):
+                            found += 1
+                            if "--no-project" not in line:
+                                bad.append(f"{name}:{n}")
+        self.assertGreater(found, 5)
+        self.assertEqual(bad, [])
 
 
 class EnumerationTests(unittest.TestCase):
@@ -409,6 +680,62 @@ class MainTests(unittest.TestCase):
         self.assertIn("AFTER:  dpi=1600", out)
         self.assertEqual(mouse.dpi, 1600)
         self.assertTrue(out.strip().splitlines()[-1].startswith("VERDICT: 1600 DPI"))
+
+    def assertSetNotConfirmed(self, mouse, asked, reported, receiver=None):
+        rc, out = run_main(["--set", str(asked), "--yes"], receiver or _StubReceiver(mouse))
+        self.assertEqual(rc, 4, out)
+        self.assertIn("BEFORE: dpi=400", out)
+        self.assertIn(f"AFTER:  dpi={reported}", out)
+        last = out.strip().splitlines()[-1]
+        self.assertTrue(last.startswith("VERDICT: FAIL"), last)
+        self.assertIn(str(asked), last)
+        self.assertIn(f"reports {reported} DPI", last)
+        self.assertEqual(len(mouse.set_frames), 1)
+        return last
+
+    def test_set_rejected_by_mouse_reads_back_and_fails(self):
+        r = _StubReceiver(StubbornMouse("rejected", dpi=400))
+        last = self.assertSetNotConfirmed(r.mouse, 1600, 400, r)
+        self.assertIn("invalid_argument", last)
+        self.assertEqual(r.closed, 2)
+
+    def test_set_unanswered_and_not_applied_is_sent_once_and_fails(self):
+        self.assertSetNotConfirmed(StubbornMouse("silent", dpi=400), 1600, 400)
+
+    def test_set_acknowledged_but_not_applied_fails(self):
+        self.assertSetNotConfirmed(StubbornMouse("ignored", dpi=400), 1600, 400)
+
+    def test_set_whose_answer_is_lost_reports_what_the_mouse_now_says(self):
+        mouse = StubbornMouse("ack lost", dpi=400)
+        rc, out = run_main(["--set", "1600", "--yes"], _StubReceiver(mouse))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("AFTER:  dpi=1600", out)
+        self.assertIn("no reply", out)
+        self.assertTrue(out.strip().splitlines()[-1].startswith("VERDICT: 1600 DPI"))
+        self.assertEqual(len(mouse.set_frames), 1)
+
+    def test_set_then_unplugged_claims_nothing_about_the_write(self):
+        mouse = StubbornMouse("silent", dpi=400)
+        alive = mouse.reply
+
+        def reply(frame):
+            if mouse.set_frames:
+                raise OSError("device not connected")
+            return alive(frame)
+        mouse.reply = reply
+        rc, out = run_main(["--set", "1600", "--yes"], _StubReceiver(mouse))
+        self.assertEqual(rc, 4)
+        last = out.strip().splitlines()[-1]
+        self.assertTrue(last.startswith("VERDICT: FAIL"), last)
+        self.assertIn("unknown", last)
+
+    def test_set_without_a_dpi_feature_sends_nothing(self):
+        mouse = FakeMouse(features={})
+        rc, out = run_main(["--set", "1600", "--yes"], _StubReceiver(mouse))
+        self.assertEqual(rc, 2)
+        last = out.strip().splitlines()[-1]
+        self.assertTrue(last.startswith("VERDICT: FAIL - cannot write"), last)
+        self.assertFalse([w for w in mouse.writes if w[2] != 0])
 
     def test_no_device_is_skip_exit_2(self):
         rc, out = run_main([], _StubReceiver(FakeMouse(), infos=[]))

@@ -63,12 +63,15 @@ $scriptDir = $PSScriptRoot
 $results = New-Object System.Collections.Generic.List[object]
 
 function Get-PythonExe {
-    foreach ($c in @('python', 'python3')) {
+    # Run each candidate: on Windows the name can resolve to a stub that only
+    # opens the Microsoft Store, while `py` works.
+    foreach ($c in @('python', 'python3', 'py')) {
         $p = Get-Command $c -ErrorAction SilentlyContinue
-        if ($p) { return $p.Source }
+        if (-not $p) { continue }
+        $global:LASTEXITCODE = 1   # stays 1 if the stub cannot even start
+        $null = & $p.Source -c 'import sys' 2>$null
+        if ($LASTEXITCODE -eq 0) { return $p.Source }
     }
-    $py = Get-Command 'py' -ErrorAction SilentlyContinue
-    if ($py) { return $py.Source }
     return $null
 }
 
@@ -83,7 +86,7 @@ function Invoke-Capture([string]$exe, [string[]]$argv) {
 }
 
 function Get-LastLine([string]$text, [string]$match) {
-    $lines = ($text -split "`r?`n") | Where-Object { $_.Trim() -ne '' }
+    $lines = @(($text -split "`r?`n") | Where-Object { $_.Trim() -ne '' })
     if ($match) {
         $hit = $lines | Where-Object { $_ -match $match } | Select-Object -Last 1
         if ($hit) { return $hit.Trim() }
@@ -162,13 +165,14 @@ $uv = Get-Command 'uv' -ErrorAction SilentlyContinue
 if (-not $uv) {
     Add-Result 'SKIP' 'logi_dpi read (HID++)' 'no `uv` on PATH - see README.md for the one-line install'
 } else {
-    $r = Invoke-Capture $uv.Source @('run', '--with', 'hidapi', 'python',
+    $r = Invoke-Capture $uv.Source @('run', '--no-project', '--with', 'hidapi', 'python',
         (Join-Path $scriptDir 'logi_dpi.py'), 'read')
     $verdict = Get-LastLine $r.Out 'VERDICT'
     if ($r.Code -eq 0) {
         Add-Result 'PASS' 'logi_dpi read (HID++)' $verdict
-    } elseif ($r.Code -eq 2) {
-        Add-Result 'SKIP' 'logi_dpi read (HID++)' 'no Logitech HID++ device answered - expected on other brands'
+    } elseif ($r.Code -eq 2 -and $verdict -match '^VERDICT: SKIP|has no DPI feature') {
+        # Exit 2 is also a mouse that answered and then failed the DPI read: that is a FAIL.
+        Add-Result 'SKIP' 'logi_dpi read (HID++)' 'no Logitech HID++ mouse answered - expected on other brands'
     } else {
         Add-Result 'FAIL' 'logi_dpi read (HID++)' $verdict
     }
@@ -184,9 +188,9 @@ if ($r.Code -eq 0 -and $r.Out -match 'nothing injected') {
 }
 
 # ------------------------------------------------------------------ summary
-$pass = ($results | Where-Object { $_.State -eq 'PASS' }).Count
-$fail = ($results | Where-Object { $_.State -eq 'FAIL' }).Count
-$skip = ($results | Where-Object { $_.State -eq 'SKIP' }).Count
+$pass = @($results | Where-Object { $_.State -eq 'PASS' }).Count
+$fail = @($results | Where-Object { $_.State -eq 'FAIL' }).Count
+$skip = @($results | Where-Object { $_.State -eq 'SKIP' }).Count
 Write-Output ''
 Write-Output ("SUMMARY: {0} pass, {1} fail, {2} skip" -f $pass, $fail, $skip)
 if ($fail -eq 0) {

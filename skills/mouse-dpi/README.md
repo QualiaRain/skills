@@ -70,7 +70,7 @@ when installed as a Claude Code skill): `cd` there first, or prefix the path.
 ```
 pwsh -NoProfile -File scripts/smoke.ps1                 # does it work here?
 pwsh -NoProfile -File scripts/windows_pointer_check.ps1 # is Windows 1:1?
-uv run --with hidapi python scripts/logi_dpi.py read    # real DPI (Logitech)
+uv run --no-project --with hidapi python scripts/logi_dpi.py read    # real DPI (Logitech)
 python scripts/sens_calc.py --dpi 800 --game source --target-cm360 30
 ```
 

@@ -6,11 +6,12 @@ interface. Does NOT need G HUB, LGS, or any Logitech background agent running --
 which is the whole point: G HUB's settings DB is only "software intent", while
 the mouse itself reports what it is actually running right now.
 
-Run it with an ephemeral env so nothing is installed into an existing venv:
+Run it from the skill folder, with an ephemeral env so nothing is installed into
+an existing venv or project:
 
-    uv run --with hidapi python logi_dpi.py
-    uv run --with hidapi python logi_dpi.py --verbose
-    uv run --with hidapi python logi_dpi.py --set 1600 --yes    # NOT read-only
+    uv run --no-project --with hidapi python scripts/logi_dpi.py
+    uv run --no-project --with hidapi python scripts/logi_dpi.py --verbose
+    uv run --no-project --with hidapi python scripts/logi_dpi.py --set 1600 --yes    # NOT read-only
 
 If the `hidapi` wheel will not build/install, `--with hid` is the fallback, but
 that package is only ctypes bindings: it needs a hidapi.dll on PATH (or next to
@@ -36,15 +37,16 @@ one that came off the device, never the one that was sent.
 
 Usage
 -----
-  uv run --with hidapi python logi_dpi.py read        # the answer
-  uv run --with hidapi python logi_dpi.py --verbose   # every probe attempt
-  uv run --with hidapi python logi_dpi.py --set 1600 --yes   # WRITE
+  uv run --no-project --with hidapi python scripts/logi_dpi.py read        # the answer
+  uv run --no-project --with hidapi python scripts/logi_dpi.py --verbose   # every probe attempt
+  uv run --no-project --with hidapi python scripts/logi_dpi.py --set 1600 --yes   # WRITE
 
 Exit codes: 0 read a DPI, 2 no HID++ device answered (or the DPI features did
-not reply), 3 a --set was refused or out of range.
+not reply), 3 a --set was refused or out of range (nothing sent), 4 a --set was
+sent but the DPI read back afterwards is not the one asked for.
 
 Smoke test (read-only):
-  uv run --with hidapi python logi_dpi.py read
+  uv run --no-project --with hidapi python scripts/logi_dpi.py read
 
 --------------------------------------------------------------------------
 HID++ 2.0 wire format (documented here so the next reader can verify the bytes)
@@ -56,11 +58,14 @@ or 0xFF43 on the devices that use that page) and the reply comes back as an
   report 0x10 "short" = 7 bytes total: [0x10, dev_idx, feat_idx, fn_sw, p0,p1,p2]
   report 0x11 "long"  = 20 bytes total: [0x11, dev_idx, feat_idx, fn_sw, p0..p15]
 
-  dev_idx  0x01 = first device paired to the receiver, 0xFF = the receiver itself
+  dev_idx  0x01 = first device paired to the receiver, 0xFF = the receiver itself,
+           or a device with no receiver in between (Solaar's default; UNTESTED here)
   feat_idx index of the feature IN THIS DEVICE's feature table (NOT the 16-bit
            feature ID) -- you look it up first via the Root feature
   fn_sw    (function_id << 4) | software_id ; software_id must be non-zero,
-           we use 0x1, and the device echoes it back so replies can be matched
+           we use 0x1, and the device echoes it back so replies can be matched;
+           after a lost reply we move to the next id, so that one arriving late
+           is not taken for the answer to a later request
 
   Root feature is ALWAYS at feature index 0x00.
     Root fn 0 = getFeature(featID_hi, featID_lo) -> [featIdx, featType, featVer]
@@ -116,6 +121,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 
@@ -147,6 +153,9 @@ REPORT_SHORT = 0x10
 REPORT_LONG = 0x11
 LEN_SHORT = 7
 LEN_LONG = 20
+
+# How long one collection may hold up the other while waiting for a reply.
+READ_SLICE_MS = 5
 
 SOFTWARE_ID = 0x01
 ROOT_FEATURE_INDEX = 0x00
@@ -213,12 +222,14 @@ class HidBackend:
         try:
             import hid  # noqa: PLC0415
         except ImportError as exc:  # pragma: no cover - environment problem
+            rerun = ("uv run --no-project --with hidapi python "
+                     f'"{os.path.abspath(__file__)}" read')
             raise SystemExit(
                 "no python hid module. run this via:\n"
-                "  uv run --with hidapi python logi_dpi.py\n"
+                f"  {rerun}\n"
                 "or, if that wheel fails, `--with hid` plus a hidapi.dll on PATH\n"
                 "VERDICT: FAIL - no python hid module here; re-run through "
-                "`uv run --with hidapi python logi_dpi.py`"
+                f"`{rerun}`"
             ) from exc
         self.hid = hid
         # `hidapi` exposes hid.device(); `hid` exposes hid.Device().
@@ -284,6 +295,10 @@ class Transport:
         # handles: list of (usage, opened device)
         self.handles = handles
         self.by_usage = {usage: dev for usage, dev in handles}
+        # Read order: the long collection first (the mouse answers there), then
+        # whichever one last produced a report.
+        self.read_order = [d for _, d in sorted(
+            handles, key=lambda h: h[0] != USAGE_LONG)]
 
     def write(self, frame: bytes) -> None:
         want = USAGE_LONG if frame[0] == REPORT_LONG else USAGE_SHORT
@@ -301,14 +316,16 @@ class Transport:
     def read(self, timeout_ms: int) -> bytes:
         """Poll every collection until one yields a report or time runs out."""
         deadline = time.monotonic() + timeout_ms / 1000.0
-        slice_ms = max(20, timeout_ms // (4 * max(1, len(self.handles))))
         while time.monotonic() < deadline:
-            for _, dev in self.handles:
+            for dev in self.read_order:
                 try:
-                    data = dev.read(LEN_LONG, slice_ms)
+                    data = dev.read(LEN_LONG, READ_SLICE_MS)
                 except Exception:
                     continue
                 if data:
+                    if dev is not self.read_order[0]:
+                        self.read_order.remove(dev)
+                        self.read_order.insert(0, dev)
                     return bytes(data)
         return b""
 
@@ -326,6 +343,8 @@ class HidppChannel:
         self.device_index = device_index
         self.timeout_ms = timeout_ms
         self.last_raw = b""
+        self.software_id = SOFTWARE_ID
+        self._feature_index: dict[int, int] = {}
 
     def _frame(self, feature_index: int, function_id: int, params: bytes, long: bool):
         rid = REPORT_LONG if long else REPORT_SHORT
@@ -335,7 +354,7 @@ class HidppChannel:
                 rid,
                 self.device_index,
                 feature_index,
-                ((function_id & 0x0F) << 4) | SOFTWARE_ID,
+                ((function_id & 0x0F) << 4) | self.software_id,
             ]
         )
         body = bytes(params)[: size - len(head)]
@@ -353,7 +372,7 @@ class HidppChannel:
         Raises HidppError on a device-reported error, TimeoutError on silence.
         Unrelated input reports (button/battery/wheel notifications) are skipped.
         """
-        fn_sw = ((function_id & 0x0F) << 4) | SOFTWARE_ID
+        fn_sw = ((function_id & 0x0F) << 4) | self.software_id
         # a request needing >3 param bytes cannot fit a short report
         if len(params) > 3:
             long = True
@@ -382,22 +401,50 @@ class HidppChannel:
                 continue
             if reply[2] == feature_index and reply[3] == fn_sw:
                 return reply[4:]
+        self.software_id = self.software_id % 0x0F + 1  # never 0
         raise TimeoutError(
             f"no reply for feature_index=0x{feature_index:02X} fn={function_id}"
         )
+
+    def ask(self, feature_index: int, function_id: int, params: bytes = b"") -> bytes:
+        """request() for READS: a lost reply is asked for again, up to 3 times.
+
+        A receiver busy with motion drops replies. Never send a write through
+        here: a write whose reply was lost may have landed.
+        """
+        for _ in range(2):
+            try:
+                return self.request(feature_index, function_id, params)
+            except TimeoutError:
+                pass
+        return self.request(feature_index, function_id, params)
 
     def ping(self) -> bytes:
         """Root getProtocolVersion; the 3rd param byte is echoed back."""
         return self.request(ROOT_FEATURE_INDEX, ROOT_FN_PING, bytes([0x00, 0x00, 0x5A]))
 
     def get_feature_index(self, feature_id: int) -> int:
-        """Root getFeature. Returns 0 when the device lacks the feature."""
+        """Root getFeature. Returns 0 when the device lacks the feature.
+
+        Raises TimeoutError when it never answers, which is not the same thing.
+        """
+        if feature_id in self._feature_index:
+            return self._feature_index[feature_id]
         params = bytes([(feature_id >> 8) & 0xFF, feature_id & 0xFF, 0x00])
         try:
-            res = self.request(ROOT_FEATURE_INDEX, ROOT_FN_GET_FEATURE, params)
-        except (HidppError, TimeoutError):
+            res = self.ask(ROOT_FEATURE_INDEX, ROOT_FN_GET_FEATURE, params)
+        except HidppError:
             return 0
-        return res[0] if res else 0
+        self._feature_index[feature_id] = res[0]
+        return res[0]
+
+    def may_have_dpi(self) -> bool:
+        """False only for a device that says it has no DPI feature (a keyboard)."""
+        try:
+            return bool(self.get_feature_index(FEAT_ADJUSTABLE_DPI)
+                        or self.get_feature_index(FEAT_EXT_ADJUSTABLE_DPI))
+        except OSError:  # no answer: let read_dpi report it
+            return True
 
 
 def hexs(b: bytes) -> str:
@@ -434,7 +481,11 @@ def describe(info: dict) -> dict:
 
 
 def open_channel(backend: HidBackend, verbose: bool, max_index: int = 6):
-    """Find the vendor interface that a paired device actually answers on.
+    """Find the vendor interface that a paired mouse actually answers on.
+
+    The first device with a DPI feature wins. One without (a keyboard can sit in
+    an earlier slot or on an earlier receiver) is returned only if nothing else
+    answers.
 
     Both 0xFF00 collections of one physical interface are opened together and
     treated as a single endpoint (see USAGE_SHORT/USAGE_LONG note above).
@@ -449,6 +500,7 @@ def open_channel(backend: HidBackend, verbose: bool, max_index: int = 6):
         groups.setdefault(key, []).append(info)
 
     tried = []
+    fallback = None  # (ch, desc, pong) of the first device with no DPI feature
     for key, infos in groups.items():
         desc = describe(infos[0])
         desc["collections"] = [f"0x{i.get('usage', 0):04X}" for i in infos]
@@ -461,26 +513,51 @@ def open_channel(backend: HidBackend, verbose: bool, max_index: int = 6):
         if not handles:
             continue
         transport = Transport(handles)
-        for dev_index in range(1, max_index + 1):
-            ch = HidppChannel(transport, dev_index)
-            try:
-                pong = ch.ping()
-            except (HidppError, TimeoutError) as exc:
-                if verbose:
-                    tried.append({**desc, "device_index": dev_index, "result": str(exc)})
-                continue
-            tried.append(
-                {
-                    **desc,
-                    "device_index": dev_index,
-                    "result": f"HID++ {pong[0]}.{pong[1]}",
-                }
-            )
-            return ch, desc, pong, tried
+        # Receiver slots first, then 0xFF for a mouse with no receiver in between.
+        channels = [HidppChannel(transport, i) for i in (*range(1, max_index + 1), 0xFF)]
+        answered = False
+        for _attempt in range(3):
+            silent = []
+            for ch in channels:
+                try:
+                    pong = ch.ping()
+                except (HidppError, TimeoutError) as exc:
+                    if isinstance(exc, TimeoutError):
+                        silent.append(ch)
+                    else:
+                        answered = True
+                    if verbose:
+                        tried.append({**desc, "device_index": ch.device_index,
+                                      "result": str(exc)})
+                    continue
+                except OSError as exc:  # this interface takes no HID++ writes
+                    tried.append({**desc, "result": str(exc)})
+                    silent = []
+                    break
+                answered = True
+                tried.append(
+                    {
+                        **desc,
+                        "device_index": ch.device_index,
+                        "result": f"HID++ {pong[0]}.{pong[1]}",
+                    }
+                )
+                if ch.may_have_dpi():
+                    if fallback and fallback[0].dev is not transport:
+                        fallback[0].dev.close()
+                    return ch, desc, pong, tried
+                fallback = fallback or (ch, desc, pong)
+            # Ask the silent slots again only where something answers at all: a
+            # wholly silent interface already cost a full timeout per index.
+            if not (answered and silent):
+                break
+            channels = silent
+        if fallback and fallback[0].dev is transport:
+            continue  # still needed if no mouse turns up
         transport.close()
         if not verbose:
             tried.append({**desc, "result": "no device answered"})
-    return None, None, None, tried
+    return (*(fallback or (None, None, None)), tried)
 
 
 # --------------------------------------------------------------------------
@@ -488,8 +565,15 @@ def open_channel(backend: HidBackend, verbose: bool, max_index: int = 6):
 # --------------------------------------------------------------------------
 def read_dpi(ch: HidppChannel) -> dict:
     """Try 0x2201 first, then 0x2202. Returns a dict incl. the raw reply."""
-    idx_2201 = ch.get_feature_index(FEAT_ADJUSTABLE_DPI)
-    idx_2202 = ch.get_feature_index(FEAT_EXT_ADJUSTABLE_DPI)
+    errors = []
+    idx = {}
+    for fid in (FEAT_ADJUSTABLE_DPI, FEAT_EXT_ADJUSTABLE_DPI):
+        try:
+            idx[fid] = ch.get_feature_index(fid)
+        except OSError as exc:
+            idx[fid] = 0
+            errors.append(f"0x{fid:04X} lookup: {exc}")
+    idx_2201, idx_2202 = idx[FEAT_ADJUSTABLE_DPI], idx[FEAT_EXT_ADJUSTABLE_DPI]
 
     result = {
         "feature_0x2201_index": idx_2201,
@@ -500,14 +584,14 @@ def read_dpi(ch: HidppChannel) -> dict:
         "default_dpi": None,
         "answered_by": None,
         "raw": None,
-        "errors": [],
+        "errors": errors,
     }
 
     if idx_2201:
         try:
             # 0x2201 fn2 getSensorDpi(sensorIdx=0)
             #   -> [sensor, dpi_hi, dpi_lo, default_hi, default_lo]
-            res = ch.request(idx_2201, 2, bytes([0x00]))
+            res = ch.ask(idx_2201, 2, bytes([0x00]))
             result.update(
                 answered_by="0x2201",
                 raw=hexs(ch.last_raw),
@@ -517,14 +601,14 @@ def read_dpi(ch: HidppChannel) -> dict:
                 default_dpi=(res[3] << 8) | res[4],
             )
             return result
-        except (HidppError, TimeoutError, IndexError) as exc:
+        except (HidppError, OSError, IndexError) as exc:
             result["errors"].append(f"0x2201 fn2: {exc}")
 
     if idx_2202:
         try:
             # fn5 getSensorDpiParameters(sensorIdx=0)
             #  -> [sensor, dpiX(2), defX(2), dpiY(2), defY(2), lod, ...]
-            res = ch.request(idx_2202, 5, bytes([0x00]))
+            res = ch.ask(idx_2202, 5, bytes([0x00]))
             dpi_x = (res[1] << 8) | res[2]
             dpi_y = (res[5] << 8) | res[6]
             result.update(
@@ -538,12 +622,12 @@ def read_dpi(ch: HidppChannel) -> dict:
                 default_dpi_y=(res[7] << 8) | res[8],
                 lift_off_distance=res[9],
             )
-        except (HidppError, TimeoutError, IndexError) as exc:
+        except (HidppError, OSError, IndexError) as exc:
             result["errors"].append(f"0x2202 fn5: {exc}")
 
         # fn3 getSensorDpiList -- the selectable stages. Read-only, informative.
         try:
-            res = ch.request(idx_2202, 3, bytes([0x00, 0x00]))
+            res = ch.ask(idx_2202, 3, bytes([0x00, 0x00]))
             stages = []
             for i in range(2, len(res) - 1, 2):
                 val = (res[i] << 8) | res[i + 1]
@@ -552,7 +636,7 @@ def read_dpi(ch: HidppChannel) -> dict:
                 stages.append(val)
             result["dpi_stages"] = stages
             result["dpi_stages_raw"] = hexs(ch.last_raw)
-        except (HidppError, TimeoutError, IndexError) as exc:
+        except (HidppError, OSError, IndexError) as exc:
             result["errors"].append(f"0x2202 fn3 (list): {exc}")
 
     return result
@@ -568,7 +652,13 @@ def read_report_rate(ch: HidppChannel) -> dict:
         "report_rate_list_raw": None,
     }
 
-    idx_ext = ch.get_feature_index(FEAT_EXT_REPORT_RATE)
+    def feature_index(fid):
+        try:
+            return ch.get_feature_index(fid)
+        except OSError:
+            return 0
+
+    idx_ext = feature_index(FEAT_EXT_REPORT_RATE)
     if idx_ext:
         # fn1 getReportRateList(connectionType) -> [connectionType, bitmap]
         # (the connection type IS echoed in the first byte -- the bitmap is the
@@ -584,7 +674,7 @@ def read_report_rate(ch: HidppChannel) -> dict:
         for conn_type in (0x00, 0x01):  # 0 = wired, 1 = wireless
             try:
                 res = ch.request(idx_ext, 1, bytes([conn_type]))
-            except (HidppError, TimeoutError, IndexError):
+            except (HidppError, OSError, IndexError):
                 continue
             bitmap = res[1] if len(res) > 1 else 0
             key = "wired" if conn_type == 0 else "wireless"
@@ -599,7 +689,7 @@ def read_report_rate(ch: HidppChannel) -> dict:
         for conn_type in (0x01, 0x00):  # wireless first, then wired
             try:
                 res = ch.request(idx_ext, 2, bytes([conn_type]))
-            except (HidppError, TimeoutError):
+            except (HidppError, OSError):
                 continue
             idx = res[0]
             hz = EXT_RATE_HZ.get(idx)
@@ -616,7 +706,7 @@ def read_report_rate(ch: HidppChannel) -> dict:
                 )
                 return out
 
-    idx_std = ch.get_feature_index(FEAT_REPORT_RATE)
+    idx_std = feature_index(FEAT_REPORT_RATE)
     if idx_std:
         try:
             res = ch.request(idx_std, 1, b"")
@@ -627,7 +717,7 @@ def read_report_rate(ch: HidppChannel) -> dict:
                     report_rate_source="0x8060 fn1 (period_ms, inferred)",
                     raw=hexs(ch.last_raw),
                 )
-        except (HidppError, TimeoutError, ZeroDivisionError, IndexError):
+        except (HidppError, OSError, ZeroDivisionError, IndexError):
             pass
     return out
 
@@ -707,6 +797,7 @@ def main() -> int:
         rate_info = read_report_rate(ch)
 
         wrote = None
+        confirmed = True
         if args.set is not None:
             if not args.yes:
                 print(json.dumps({"ok": False, "error": "--set requires --yes"}))
@@ -720,11 +811,24 @@ def main() -> int:
                 print(f"VERDICT: refusing to write - {args.set} DPI is outside "
                       "the sane range 50-32000")
                 return 3
+            if dpi_info["answered_by"] is None:
+                print(json.dumps({"ok": False, "error": "no DPI feature to write to",
+                                  "errors": dpi_info["errors"]}))
+                print("VERDICT: FAIL - cannot write: no DPI feature answered the "
+                      "read, so nothing was sent")
+                return 2
             print(f"BEFORE: dpi={dpi_info['dpi']} raw=[{dpi_info['raw']}]")
-            wrote = set_dpi(ch, args.set, dpi_info)
+            try:
+                wrote = set_dpi(ch, args.set, dpi_info)
+            except (HidppError, OSError) as exc:
+                # Not sent again: a lost reply does not say whether the write
+                # landed. Only the re-read below does.
+                wrote = {"error": str(exc)}
+                print(f"WRITE:  no confirmation from the mouse ({exc})")
             after = read_dpi(ch)
             print(f"AFTER:  dpi={after['dpi']} raw=[{after['raw']}]")
-            if after["dpi"] != args.set:
+            confirmed = after["dpi"] == args.set
+            if not confirmed and after["dpi"] is not None:
                 print(f"WARNING: asked for {args.set} but the mouse reports "
                       f"{after['dpi']}. The value above is what the device says "
                       "and is the one to believe. If G HUB's agent is running it "
@@ -734,7 +838,7 @@ def main() -> int:
             dpi_info = after
 
         payload = {
-            "ok": dpi_info["dpi"] is not None,
+            "ok": dpi_info["dpi"] is not None and confirmed,
             "device": desc,
             "hidpp_version": f"{pong[0]}.{pong[1]}",
             "device_index": ch.device_index,
@@ -746,9 +850,21 @@ def main() -> int:
             payload["write"] = wrote
         print(json.dumps(payload))
 
+        if not confirmed:
+            now = (f"the mouse now reports {dpi_info['dpi']} DPI"
+                   if dpi_info["dpi"] is not None else
+                   "the re-read got no answer either, so its DPI is unknown")
+            why = f" ({wrote['error']})" if "error" in wrote else ""
+            print(f"VERDICT: FAIL - asked for {args.set} DPI, {now}{why}")
+            return 4
+
         if dpi_info["dpi"] is None:
-            print("VERDICT: FAIL - a HID++ device answered but no DPI feature "
-                  "replied. Errors: " + "; ".join(dpi_info["errors"]))
+            if dpi_info["errors"]:
+                print("VERDICT: FAIL - a HID++ device answered but no DPI feature "
+                      "replied. Errors: " + "; ".join(dpi_info["errors"]))
+            else:
+                print("VERDICT: FAIL - a HID++ device answered but it has no DPI "
+                      "feature (a keyboard, say), and no Logitech mouse did")
             return 2
 
         xy = ""

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Offline solver regressions: python -m unittest discover -s this-directory."""
+import re
 import subprocess
 import sys
 import unittest
@@ -16,7 +17,25 @@ class SolverTests(unittest.TestCase):
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn("VERDICT: SET", result.stdout)
-        self.assertIn("no positive setting reaches", result.stderr)
+        self.assertIn("VERDICT: OUT OF RANGE", result.stdout)
+
+    def test_minecraft_target_slower_than_slider_minimum_names_a_dpi_that_works(self):
+        for dpi, target, want in (("3200", "30", "3175"), ("1600", "60", "1587")):
+            with self.subTest(dpi=dpi, target=target):
+                argv = ["--game", "minecraft", "--target-cm360", target]
+                rc, output = sens_calc.run_capture(["--dpi", dpi, *argv])
+                self.assertEqual(rc, 3)
+                last = output.strip().splitlines()[-1]
+                self.assertTrue(last.startswith("VERDICT: OUT OF RANGE"), last)
+                advised = re.search(r"DPI to about (\d+)", last).group(1)
+                self.assertEqual(advised, want)
+                rc, output = sens_calc.run_capture(["--dpi", advised, *argv])
+                self.assertEqual(rc, 0, output)
+
+    def test_builtin_selftest_passes(self):
+        rc, output = sens_calc.run_capture(["--selftest"])
+        self.assertEqual(rc, 0, output)
+        self.assertIn("VERDICT: SELFTEST PASS", output)
 
     def test_custom_formula_cannot_silently_return_an_unsolved_target(self):
         # 914.4 / (914.4 * (s + 1)) is at most 1 for nonnegative s.
@@ -25,13 +44,15 @@ class SolverTests(unittest.TestCase):
 
     def test_minecraft_minimum_setting_remains_reachable(self):
         formula = sens_calc.FORMULAS["minecraft"][0]
-        target = sens_calc.cm360(800, formula(0))
-        rc, output = sens_calc.run_capture(
-            ["--dpi", "800", "--game", "minecraft",
-             "--target-cm360", str(target)]
-        )
-        self.assertEqual(rc, 0)
-        self.assertIn("VERDICT: SET s = 0 ", output)
+        for dpi in (800, 1750):  # at 1750 the wanted deg/count rounds just below s = 0
+            with self.subTest(dpi=dpi):
+                target = sens_calc.cm360(dpi, formula(0))
+                rc, output = sens_calc.run_capture(
+                    ["--dpi", str(dpi), "--game", "minecraft",
+                     "--target-cm360", str(target)]
+                )
+                self.assertEqual(rc, 0)
+                self.assertIn("VERDICT: SET s = 0 ", output)
 
     def test_custom_zero_endpoints_remain_reachable(self):
         for expression, target in (("s + 0.001", "1000"), ("1000*s + 1", "1")):

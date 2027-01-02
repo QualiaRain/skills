@@ -153,6 +153,14 @@ FORMULAS = {
     ),
 }
 
+# Built-ins whose game runs a kernel-level anti-cheat driver: spin_test.py refuses
+# these, because injected input there puts the player's account at risk.
+NO_SPIN = {
+    "valorant": "Vanguard",
+    # https://www.arcraiders.com/news/ensuring-fair-play (2026-05-07)
+    "arcraiders": "Easy Anti-Cheat",
+}
+
 ALIASES = {
     "arc": "arcraiders",
     "arc-raiders": "arcraiders",
@@ -521,7 +529,23 @@ def main(argv=None) -> int:
 
     rc = 0
     if target is not None:
-        s = solve_setting(fn, a.dpi, target)
+        try:
+            s = solve_setting(fn, a.dpi, target)
+        except SystemExit:
+            # A curve that does not start at 0 (Minecraft) has a slowest turn. Past
+            # it there is no s to report, only the DPI that would get there.
+            slowest = fn(smin) if range_verified and smin is not None else 0.0
+            if slowest <= 0 or target <= 0:
+                raise
+            need_dpi = TURN_CM_NUMERATOR / (target * slowest)
+            if a.dpi <= need_dpi:
+                raise
+            print(f"VERDICT: OUT OF RANGE - {fmt(target, 2)} cm/360 at "
+                  f"{fmt(a.dpi, 0)} DPI is slower than this game's lowest setting "
+                  f"(s={fmt(smin)}). Change the DPI to about "
+                  f"{math.floor(need_dpi + 1e-6)}, or pick a target the slider can "
+                  "reach.")
+            return 3
         dpc = fn(s)
         got = cm360(a.dpi, dpc)
         print(

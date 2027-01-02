@@ -28,7 +28,8 @@ Procedure to hand to the owner
      accurate, since a 2 mm placement error over 10 cm is 2% and over 30 cm is
      0.7%.
   3. Lift the mouse onto the start mark, start this, then slide it in ONE
-     straight stroke to the end mark without lifting, and stop.
+     straight stroke to the end mark without lifting, and stop. Any direction
+     and any grip angle will do, as long as the mouse does not turn on the way.
   4. Repeat 3 times and compare. A real 1600 DPI mouse lands within a few percent
      each time. Wide scatter means the stroke wandered or the mouse lifted, not
      that the mouse is broken.
@@ -48,6 +49,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import math
 import sys
 import time
 from ctypes import wintypes
@@ -256,11 +258,13 @@ def main(argv=None) -> int:
 
     inches = a.distance_in if a.distance_in is not None else a.distance_cm / 2.54
     hwnd = make_window()
-    register_raw_mouse(hwnd)
 
     for i in range(int(a.countdown), 0, -1):
         print(f"starting in {i}...", flush=True)
         time.sleep(1)
+    # Armed only now: counts from getting onto the start mark would queue up
+    # during the countdown and be added to the stroke.
+    register_raw_mouse(hwnd)
     print(f"GO - slide {inches * 2.54:.1f} cm ({inches:.2f} in) in one straight "
           f"stroke. Capturing {a.seconds:.0f}s.", flush=True)
 
@@ -272,13 +276,16 @@ def main(argv=None) -> int:
         return 1
 
     print()
-    total = 0
-    for dev, d in sorted(devices.items(), key=lambda kv: -abs(kv[1]["x"])):
+
+    def travel(d):  # length of the stroke, whatever angle the sensor was held at
+        return math.hypot(d["x"], d["y"])
+
+    total = max(travel(d) for d in devices.values())
+    for dev, d in sorted(devices.items(), key=lambda kv: -travel(kv[1])):
         print(f"device 0x{dev:x}: dx={d['x']:+d} counts  dy={d['y']:+d} counts  "
               f"packets={d['packets']}")
-        total = max(total, abs(d["x"]))
     if len(devices) > 1:
-        print("more than one pointing device reported - the biggest dx is used below; "
+        print("more than one pointing device reported - the longest stroke is used below; "
               "confirm that is the mouse you measured.")
     if res["absolute_seen"]:
         print("WARNING: absolute-coordinate packets seen (tablet, RDP, or a VM). "
@@ -286,7 +293,7 @@ def main(argv=None) -> int:
 
     dpi = total / inches if inches else 0
     print()
-    print(f"counts       {total} horizontal counts over {inches:.3f} in "
+    print(f"counts       {total:.0f} counts along the stroke over {inches:.3f} in "
           f"({inches * 2.54:.2f} cm)")
     print(f"implied DPI  {dpi:.0f}")
     common = [400, 800, 1000, 1200, 1600, 1800, 2000, 2400, 3200]
@@ -298,7 +305,7 @@ def main(argv=None) -> int:
               f"({err:.1f}% away). One run is not a measurement: repeat the "
               "stroke twice more and compare before quoting it.")
     else:
-        print("VERDICT: FAIL - no horizontal movement to divide by.")
+        print("VERDICT: FAIL - no net movement to divide by.")
         return 1
     return 0
 

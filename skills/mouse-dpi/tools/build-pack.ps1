@@ -21,8 +21,27 @@ param(
     [string[]]$Markers = @()
 )
 $ErrorActionPreference = 'Stop'
+# `pwsh -File ... -Markers a,b,c` arrives as the one string 'a,b,c'.
+$Markers = @($Markers | ForEach-Object { "$_" -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 $Dest = Split-Path -Parent $PSScriptRoot   # repo root
 if (-not (Test-Path (Join-Path $Source 'SKILL.md'))) { throw "no SKILL.md under $Source" }
+
+# Step 1 empties $Dest. The pack installers copy this file into the installed
+# skill, where $Dest IS the default $Source, so stop before anything is deleted.
+$sep = [IO.Path]::DirectorySeparatorChar
+$from = [IO.Path]::GetFullPath((Resolve-Path $Source).ProviderPath).TrimEnd('\', '/') + $sep
+$to = [IO.Path]::GetFullPath($Dest).TrimEnd('\', '/') + $sep
+$same = $from.StartsWith($to, [StringComparison]::OrdinalIgnoreCase) -or $to.StartsWith($from, [StringComparison]::OrdinalIgnoreCase)
+if (-not $same) {
+    # A junction or symlink gives one folder two paths: does a file made in one show up in the other?
+    $probe = ".same-folder-check-$PID"
+    New-Item -ItemType File -Force -Path (Join-Path $PSScriptRoot $probe) | Out-Null
+    try { $same = Test-Path -LiteralPath (Join-Path (Join-Path $from 'tools') $probe) }
+    finally { Remove-Item -LiteralPath (Join-Path $PSScriptRoot $probe) -Force }
+}
+if ($same) {
+    throw "source and destination are the same folder, or one is inside the other ($from -> $to); nothing was changed. Run the build-pack.ps1 of a separate clone, or pass -Source."
+}
 
 # 1. copy, excluding personal + generated files
 $exclude = @('baseline.md', '__pycache__', '.git', 'tools', '.gitignore')
@@ -49,7 +68,9 @@ baseline.md
 # UNC marker matches a real network share path (double backslash, host, share), not Python's escaped backslashes in strings
 # Generic markers only. Names, usernames, emails and the machine name go in
 # -Markers on the command line so this file never carries them.
-$builtin = @('C:\\Users\\', 'Z:\\', 'D:\\', '(^|[\s"''(])\\\\[A-Za-z0-9-]+\\[A-Za-z0-9$-]+', '@gmail', '@outlook', 'Users\\[A-Za-z]+\\', 'DESKTOP-[A-Z0-9]{7}')
+# The first marker is a home folder with either slash, doubled or not (C:/Users/x, "C:\\Users\\x", /c/Users/x);
+# a placeholder such as <you> or %USERNAME% passes.
+$builtin = @('[\\/]Users[\\/]+[^\\/\s<>%"'']', 'Z:\\', 'D:\\', '(^|[\s"''(=])\\\\[A-Za-z0-9][A-Za-z0-9.-]*\\[A-Za-z0-9$-]+', '@gmail', '@outlook', 'Users\\[A-Za-z]+\\', 'DESKTOP-[A-Z0-9]{7}')
 $all = $builtin + $Markers
 $files = Get-ChildItem $Dest -Recurse -File | Where-Object { $_.FullName -notmatch '\\\.git\\' -and $_.FullName -notmatch '\\tools\\' }
 $hits = @()
@@ -64,35 +85,34 @@ if ($hits) { "SCRUB GATE FAIL:"; $hits | ForEach-Object { "  $_" }; exit 1 } els
 # 3. frontmatter gate (real YAML parser via uv, PYTHONUTF8 so dashes never crash it)
 $env:PYTHONUTF8 = '1'
 $py = @'
-import sys, yaml, pathlib
+import re, sys, yaml, pathlib
 p = pathlib.Path(sys.argv[1])
 text = p.read_text(encoding="utf-8")
-assert text.startswith("---"), "no frontmatter"
-block = text.split("---", 2)[1]
+m = re.match(r"---[ \t]*\n(.*?\n)---[ \t]*\n", text, re.S)
+assert m, "no frontmatter"
+block = m.group(1)
 fm = yaml.safe_load(block)
 name, desc = fm.get("name"), fm.get("description")
 assert name == "mouse-dpi", f"name parsed as {name!r}"
 assert isinstance(desc, str) and len(desc) > 200, f"description parsed short/empty: {desc!r}"
 # the parser must have kept the whole description: rebuild the raw text (plain
-# scalar, quoted scalar, or a > / | block with indented continuation lines) and
-# compare with whitespace folded, so a stray ': ' or ' #' cannot hide a cut
+# scalar or a > / | block, with indented continuation lines) and compare with
+# whitespace folded, so a stray ': ' or ' #' cannot hide a cut. A quoted scalar
+# needs no check: YAML rejects stray text after the closing quote.
 lines = block.splitlines()
 i = next(n for n, l in enumerate(lines) if l.startswith("description:"))
 first = lines[i].split(":", 1)[1].strip()
-if first[:1] in (">", "|"):
-    body = []
-    for l in lines[i + 1:]:
-        if l.strip() == "" or l.startswith((" ", "\t")):
-            body.append(l.strip())
-        else:
-            break
-    raw = " ".join(x for x in body if x)
-else:
-    raw = first.strip('"').strip("'")
+body = [] if first[:1] in (">", "|") else [first]
+for l in lines[i + 1:]:
+    if l.strip() == "" or l.startswith((" ", "\t")):
+        body.append(l.strip())
+    else:
+        break
+raw = desc if first[:1] in ('"', "'") else " ".join(body)
 norm = lambda s: " ".join(s.split())
 assert norm(desc) == norm(raw), f"description truncated by YAML parsing: parsed {len(norm(desc))} vs raw {len(norm(raw))} chars"
 print(f"FRONTMATTER GATE PASS: name={name} description={len(desc)} chars")
 '@
-$py | uv run --with pyyaml python - (Join-Path $Dest 'SKILL.md')
+$py | uv run --no-project --with pyyaml python - (Join-Path $Dest 'SKILL.md')
 if ($LASTEXITCODE -ne 0) { "FRONTMATTER GATE FAIL"; exit 1 }
 "pack built at $Dest"

@@ -10,7 +10,10 @@ import hashlib
 import io
 import json
 import os
+import re
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -154,6 +157,66 @@ class MainTests(Base):
                          "VERDICT: G HUB intends 3200 DPI (X/Y; the stale `dpi` label "
                          "says 1600) - agent running, so this is probably live. INTENT ONLY.")
 
+    def two_profiles(self, second_dpi):
+        blob = sample_blob(active="1")  # 800 DPI
+        blob["profiles"]["profiles"].append({"name": "Game", "assignments": [
+            {"slotId": "g_pro_wireless_mouse_sensitivity", "cardId": "sens-2"}]})
+        blob["cards"]["cards"] += [
+            {"id": "sens-2", "mouseSensitivity": {"activeDpiIndex": "1", "presetId": "preset-2"}},
+            {"id": "preset-2", "mouseSettings": {"advancedDpiTable": {"entries": {
+                "1": {"dpi": second_dpi, "dpiX": second_dpi, "dpiY": second_dpi}}}}}]
+        make_db(self.db, blob)
+        return run(["--db", self.db])
+
+    def test_two_profiles_with_different_dpi_are_both_named(self):
+        rc, out = self.two_profiles(1600)
+        self.assertEqual(rc, 0)
+        self.assertRegex(last_line(out), r"^VERDICT: .*\b800\b.*\b1600\b.*INTENT ONLY")
+        self.assertNotIn("G HUB intends", last_line(out))
+
+    def test_two_profiles_that_agree_keep_the_plain_verdict(self):
+        rc, out = self.two_profiles(800)
+        self.assertEqual(rc, 0)
+        self.assertTrue(last_line(out).startswith("VERDICT: G HUB intends 800 DPI - "))
+
+    def test_printed_read_command_works_from_any_folder(self):
+        make_db(self.db, sample_blob())
+        missing = os.path.join(self.tmp.name, "nope.db")
+        with open(os.path.join(self.tmp.name, "junk.db"), "wb") as f:
+            f.write(b"not sqlite" * 100)
+        here = os.getcwd()
+        self.addCleanup(os.chdir, here)
+        os.chdir(self.tmp.name)
+        for argv in (["--db", self.db], ["--db", self.db, "--json"], ["--db", missing],
+                     ["--db", "junk.db"]):
+            with self.subTest(argv=argv[1:]):
+                _rc, out = run(argv)
+                found = re.findall(r'uv run .*?"([^"]*logi_dpi\.py)\\?" read', out.replace('\\"', '"'))
+                self.assertTrue(found, out)
+                for path in found:
+                    self.assertTrue(os.path.isfile(path), path)
+        os.chdir(here)
+
+    def test_non_ansi_names_still_end_in_a_verdict_on_an_ansi_pipe(self):
+        blob = sample_blob(active="1")
+        blob["cards"]["cards"][1]["name"] = "\u30d7\u30ed \u2192 1"
+        make_db(self.db, blob)
+        missing = os.path.join(self.tmp.name, "\u65e5\u672c", "missing.db")
+        for encoding, db, rc, start in (
+                ("cp1252", self.db, 0, "VERDICT: G HUB intends 800 DPI"),
+                ("cp1252", missing, 2, "VERDICT: SKIP"),
+                ("utf-8", self.db, 0, "VERDICT: G HUB intends 800 DPI")):
+            with self.subTest(encoding=encoding, rc=rc):
+                r = subprocess.run([sys.executable, G.__file__, "--db", db],
+                                   env={**os.environ, "PYTHONIOENCODING": encoding,
+                                        "PYTHONUTF8": "0"},
+                                   capture_output=True)
+                out = r.stdout.decode(encoding)
+                self.assertEqual(r.returncode, rc, r.stderr)
+                self.assertTrue(last_line(out).startswith(start), out)
+                if encoding == "utf-8":
+                    self.assertIn("name='\u30d7\u30ed \u2192 1'", out)
+
     def test_agent_not_running_verdict(self):
         make_db(self.db, sample_blob(active="1"))
         rc, out = run(["--db", self.db], running=False)
@@ -245,12 +308,21 @@ class AgentProbeTests(unittest.TestCase):
             self.assertIsNone(G.agent_running())
 
     def test_tasklist_output_parsed(self):
-        hit = mock.Mock(stdout="lghub_agent.exe   1234 Console  1  50,000 K")
-        miss = mock.Mock(stdout="INFO: No tasks are running which match")
+        hit = mock.Mock(returncode=0, stdout="lghub_agent.exe   1234 Console  1  50,000 K")
+        miss = mock.Mock(returncode=0, stdout="INFO: No tasks are running which match")
         with mock.patch.object(G.subprocess, "run", return_value=hit):
-            self.assertTrue(G.agent_running())
+            self.assertIs(G.agent_running(), True)
         with mock.patch.object(G.subprocess, "run", return_value=miss):
-            self.assertFalse(G.agent_running())
+            self.assertIs(G.agent_running(), False)
+
+    def test_tasklist_error_exit_is_unknown(self):
+        failed = mock.Mock(returncode=1, stdout="", stderr="ERROR: The RPC server is unavailable.")
+        with mock.patch.object(G.subprocess, "run", return_value=failed):
+            self.assertIsNone(G.agent_running())
+
+    @unittest.skipUnless(sys.platform == "win32", "needs the real tasklist")
+    def test_real_tasklist_gives_a_definite_answer(self):
+        self.assertIn(G.agent_running(), (True, False))
 
 
 if __name__ == "__main__":

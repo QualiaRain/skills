@@ -65,6 +65,8 @@ jobs:
       # Without PyYAML, as on most contributors' machines.
       - name: Lint the skill pack on Windows
         run: python validate.py
+      - name: validate.py regression tests on Windows
+        run: python -m unittest test_validate
       - name: mouse-dpi G HUB agent probe against the real tasklist
         run: python -m unittest -v test_ghub_dpi.AgentProbeTests
         working-directory: skills/mouse-dpi/scripts

@@ -177,6 +177,7 @@ class ValidateTest(unittest.TestCase):
         self.write(os.path.join("skills", "mouse-dpi", "scripts", "orphan.Tests.ps1"), b"")
         self.assertFails("skills/mouse-dpi/scripts/orphan.Tests.ps1: not run by any workflow")
 
+    @unittest.skipUnless("yaml" in sys.modules, "without PyYAML the linter only estimates this")
     def test_step_must_enter_the_folder_of_the_test(self):
         # A step runs test_watch_issue, but the one in gh-comment-watch. InputFormsTest has the ways to run a test.
         self.write(os.path.join("skills", "pc-health-sweep", "scripts", "test_watch_issue.py"), b"")
@@ -305,6 +306,7 @@ class InputFormsTest(unittest.TestCase):
         steps = "jobs:\n  a:\n    steps:\n"
         lines = steps + "      - run: |\n          "
         unit = "      - run: python3 -m unittest test_a\n"
+        by_name = "      - run: python3 -m unittest $TEST\n        working-directory: " + folder + "\n"
         defaults = "%sdefaults:\n%s  run:\n%s    working-directory: " + folder + "\n"
         matrix = "jobs:\n  a:\n    strategy:\n      matrix:\n        dir: [" + folder + "]\n"
         runs = (
@@ -321,30 +323,54 @@ class InputFormsTest(unittest.TestCase):
             matrix + "    steps:\n" + unit + "        working-directory: ${{ matrix.dir }}\n",
             matrix + "    steps:\n      - run: cd \"$DIR\" && python3 -m unittest test_a\n        env: {DIR: \"${{ matrix.dir }}\"}\n",
             matrix + "    env: {DIR: \"${{ matrix.dir }}\"}\n    steps:\n" + unit + "        working-directory: ${{ env.DIR }}\n",
-            # from env alone: the workflow's, the job's or the step's
+            # from env: the folder, or the name of the test, for the workflow, the job or the step
             "env: {DIR: " + folder + "}\n" + steps + unit + "        working-directory: ${{ env.DIR }}\n",
-            "jobs:\n  a:\n    env: {DIR: " + folder + "}\n    steps:\n" + unit + "        working-directory: ${{ env.DIR }}\n",
             steps + "      - run: cd \"$DIR\" && python3 -m unittest test_a\n        env: {DIR: " + folder + "}\n",
+            steps + "      - run: cd $env:DIR; python -m unittest test_a\n        env: {DIR: " + folder + "}\n",
+            steps + "      - run: cd %DIR% && python -m unittest test_a\n        env: {DIR: " + folder + "}\n",
+            "env: {TEST: test_a}\n" + steps + by_name,
+            "jobs:\n  a:\n    env: {TEST: test_a}\n    steps:\n" + by_name,
+            "jobs:\n  a:\n    strategy: {matrix: {test: [test_a]}}\n    steps:\n" + by_name.replace("$TEST", "${{ matrix.test }}"),
+            steps + by_name + "        env: {TEST: test_a}\n",
+            # the folder in two parts
+            "jobs:\n  a:\n    strategy: {matrix: {skill: [demo, two]}}\n    steps:\n" + unit + "        working-directory: skills/${{ matrix.skill }}/scripts\n",
+            steps + "      - run: cd scripts && python3 -m unittest test_a\n        working-directory: skills/demo\n",
+            lines + "(cd skills/two && ls)\n          pushd skills/demo\n          cd scripts\n          python3 -m unittest test_a\n",
+            lines + "Set-Location -LiteralPath '" + folder + "'\n          python -m unittest test_a\n",
+            # other ways to write its path, and other programs that run it
+            steps + "      - run: python skills\\demo\\scripts\\test_a.py\n",
+            steps + unit + "        working-directory: .\\skills\\demo\\scripts\n",
+            steps + "      - run: python3 ../../demo/scripts/test_a.py\n        working-directory: skills/two/scripts\n",
+            steps + "      - run: python3 skills/{demo,two}/scripts/test_a.py\n",
+            steps + "      - run: python3 skills/*/scripts/test_a.py\n",
+            steps + "      - run: python3 -m unittest scripts.test_a\n        working-directory: skills/demo\n",
+            steps + "      - run: python3 -m unittest discover -s " + folder + " -p test_a.py\n",
+            *(steps + "      - run: " + program + " " + folder + "/test_a.py\n" for program in (
+                "py -3", "pytest -q", "uv run", "coverage run", "$EXE -m unittest", "${{ matrix.python }}", "${{ steps.a.outputs.python-path }}")),
+            steps + "      - uses: some/retry@v1\n        with:\n          command: python3 " + folder + "/test_a.py\n",
             # in quotes, a # starts no comment
             lines + "echo \"step # 4\"; python3 " + folder + "/test_a.py\n",
             lines + "echo 'step # 4'; python3 " + folder + "/test_a.py\n")
         does_not = (
             "on:\n  push:\n    paths:\n      - " + folder + "/test_a.py\njobs: {}\n",  # named, but not run
-            steps + "      - run: ruff check " + folder + "/test_a.py\n",
+            steps + "      - run: ruff check python/ my-python " + folder + "/test_a.py\n",
+            lines + "cat TEST\n          python3 x.py; cat TEST && python3 x.py || cat TEST\n".replace("TEST", folder + "/test_a.py"),
+            lines + "python3 $DIR/my-test_a.py\n          python3 $DIR/test_ab.py\n        env: {DIR: " + folder + "}\n",
             lines + "cd " + folder + "\n          # python3 -m unittest test_a\n",
             lines + "echo \"step 4\"  # python3 " + folder + "/test_a.py\n",
             lines + "echo it\\'s 4  # it's python3 " + folder + "/test_a.py\n",
             # another step is in its folder; the rest of its path, but from another skill
             "jobs:\n  a:\n" + defaults % (("    ",) * 3) + "    steps:\n      - run: ls\n",
-            steps + "      - run: python3 scripts/test_a.py\n        working-directory: skills/two\n")
-        elsewhere = (  # the file names the folder, which is enough without PyYAML, but the step is not in it
+            steps + "      - run: python3 scripts/test_a.py\n        working-directory: skills/two\n",
+            # the step, the job or the file names the folder, but what it runs is the other test
+            lines + "python3 -m compileall -q skills/demo\n          python3 skills/two/scripts/test_a.py\n",
+            lines + "ls " + folder + "\n          python3 skills/two/scripts/test_a.py\n",
             matrix + "    steps:\n      - run: shellcheck ${{ matrix.dir }}/*.sh\n" + unit + "        working-directory: skills/two/scripts\n",
-            "jobs:\n  a:\n    env: {DIR: " + folder + "}\n    steps:\n" + unit + "        working-directory: skills/two/scripts\n")
-        for text in runs + does_not + elsewhere:
+            "env: {DIR: " + folder + "}\n" + lines + "cd skills/two/scripts\n          python3 -m unittest test_a | tee $LOG\n"
+            "          python3 -m unittest test_a > $LOG\n")
+        for text in runs + does_not:
             self.write(".github/workflows/other.yml", text)
             for reader, pyyaml in self.readers.items():
-                if text in elsewhere and not (pyyaml and "yaml" in sys.modules):
-                    continue
                 with self.subTest(text=text, reader=reader):
                     out = self.verdict(pyyaml=pyyaml)
                     if text in runs:
@@ -1035,7 +1061,7 @@ class InputFormsTest(unittest.TestCase):
                    + "://" * 60000 + "\n\n" + "[^" * 90000 + "\n\n" + "> " + "1.   " * 20000 + "x\n" + "\nx\n" * 20000)
         r = subprocess.run([sys.executable, os.path.join(HERE, "validate.py"), self.root],
                            capture_output=True, text=True, timeout=60)
-        self.assertEqual(r.stdout, "OK: 1 skills valid.\n")
+        self.assertEqual(r.stdout.replace(NO_PYYAML, ""), "OK: 1 skills valid.\n")
 
     def test_unshipped_name_that_is_also_a_word(self):
         self.assertIn("OK", self.verdict(body="Write a handoff.\n"))
@@ -1122,9 +1148,9 @@ class CommandLineTest(unittest.TestCase):
         with open(os.path.join(self.root, "README.md"), "w") as fh:
             fh.write("`demo`")
 
-    def run_program(self, description, encoding):
+    def run_program(self, description, encoding, body=""):
         with open(os.path.join(self.root, "skills", "demo", "SKILL.md"), "w", encoding="utf-8") as fh:
-            fh.write("---\nname: demo\ndescription: %s\n---\n## Feedback\n" % description)
+            fh.write("---\nname: demo\ndescription: %s\n---\n## Feedback\n%s" % (description, body))
         r = subprocess.run([sys.executable, VALIDATE, self.root], capture_output=True,
                            env=dict(os.environ, PYTHONIOENCODING=encoding))
         self.assertEqual(r.stderr, b"")
@@ -1136,9 +1162,9 @@ class CommandLineTest(unittest.TestCase):
 
     def test_report_survives_a_pipe_that_cannot_show_a_character(self):
         # Windows gives a pipe the ANSI code page, which has no arrow.
-        for encoding, shown in (("cp1252", "DPI \\u2192 cm/360"), ("utf-8", "DPI \u2192 cm/360")):
+        for encoding, shown in (("cp1252", "dpi\\u2192cm.md"), ("utf-8", "dpi\u2192cm.md")):
             with self.subTest(encoding=encoding):
-                code, out = self.run_program("Converts DPI \u2192 cm/360. Use when: asked.", encoding)
+                code, out = self.run_program("Watch.", encoding, "[a](dpi\u2192cm.md)\n")
                 self.assertEqual(code, 1)
                 self.assertIn(shown, out)
                 self.assertIn("1 problem(s)", out)

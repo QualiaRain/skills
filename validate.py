@@ -42,7 +42,7 @@ And pack-wide: a .py/.sh/.ps1/.js script in a skill that no test file names.
 
 Usage: python3 validate.py [pack-root]
 """
-import difflib, json, os, re, shutil, subprocess, sys, tempfile
+import difflib, json, os, posixpath, re, shutil, subprocess, sys, tempfile
 from urllib.parse import unquote as unquote_url
 from warnings import catch_warnings, simplefilter
 
@@ -925,18 +925,20 @@ for key, owners in sorted(eval_claims.items()):
                           "should trigger it; one query cannot route to two skills")
 
 # A test file nobody runs protects nothing. Some step of a workflow under .github/workflows/ must run
-# every test_*.py (Python unittest) and every *.test.js (node --test): one line of its commands names
-# the program and the file, by its path from the root or from the folder the step is in (but no path with
-# ../ in it), since two skills may have test files of the same name. A *.Tests.ps1 (Pester) counts as run
-# when a step names it, or names a .ps1 runner in its folder or a folder above it (Pester finds tests under
-# the path it is given, subfolders included).
-RUNS_TESTS = re.compile(r"(?<![\w.-])(?:python[\d.]*|py|pytest|unittest|node)(?![\w/-])", re.I)
+# every test_*.py (Python unittest) and every *.test.js (node --test): a command names it and a program that
+# runs tests, by a path that leads there from a folder the step is in, since two skills may have test files
+# of the same name. Where a variable or a wildcard is part of that, the name is enough.
+# A *.Tests.ps1 (Pester) counts as run when a step names it, or names a .ps1 runner in its folder or a
+# folder above it (Pester finds tests under the path it is given, subfolders included).
+RUNS_TESTS = re.compile(r"(?<![\w-])(?:python[\w.-]*|(?<!\.)(?:py|pytest|unittest|node|(?:uv|coverage)\s+run))(?![\w/-])", re.I)
+ENTERS = re.compile(r"(?<![\w./-])(?:cd|pushd|(?:Set|Push)-Location)(?:\s+-[\w-]*)*\s+[\"']?([^\s\"'),}]+)", re.I)
 # Or, in group 1, what may hold a # or a quote and starts no comment: a quoted string, or a character behind a \.
 SHELL_COMMENT = re.compile(r"""(?m)(\\.|"(?:\\.|[^"\\\n])*"|'[^'\n]*')|(?:^|(?<=[ \t]))#.*$""")
 
 
-def uncomment(text):
-    return SHELL_COMMENT.sub(lambda m: m.group(1) or "", text)
+def shell(text):
+    """Commands without their comments and with / in paths. A \\ or ` at the end of a line joins it to the next."""
+    return re.sub(r"[\\`]\n", " ", SHELL_COMMENT.sub(lambda m: m.group(1) or "", text)).replace("\\", "/")
 
 
 def at(node, *keys):
@@ -948,17 +950,17 @@ def at(node, *keys):
 
 wf_dir = os.path.join(ROOT, ".github", "workflows")
 if os.path.isdir(wf_dir):
-    steps = []  # (the folder it starts in, its commands)
+    steps = []  # (the folders it may start in, its commands, what its variables may hold)
     for f in sorted(os.listdir(wf_dir)):
         if not f.endswith((".yml", ".yaml")):
             continue
         text = read(f".github/workflows/{f}") or ""
-        if yaml is None:  # only an estimate: a list item with a command in it, started in any folder the file names
-            text = uncomment(text)
-            for item in re.split(r"(?m)^\s*- ", text):
-                if "run:" in item:  # its title runs nothing, and its lines are one unless a | keeps them apart
-                    item = re.sub(r"(?m)^\s*name:.*", "", item)
-                    steps.append((text, re.sub(r"[\\`]\n", " ", item) if re.search(r"run: *\|", item) else " ".join(item.split())))
+        if yaml is None:  # only an estimate: each list item is a step, and starts in any working-directory of the file
+            text = shell(text)
+            folders = {"", *re.findall(r"working-directory:\s*[\"']?([^\s\"'),}]+)", text)}
+            for item in re.split(r"(?m)^\s*- ", text):  # its title runs nothing, and its lines are one unless a | keeps them apart
+                item = re.sub(r"(?m)^\s*name:.*", "", item)
+                steps.append((folders, item if re.search(r": *\|", item) else " ".join(item.split()), text))
             continue
         try:
             workflow = yaml.safe_load(text)
@@ -969,29 +971,37 @@ if os.path.isdir(wf_dir):
         for job in jobs.values() if isinstance(jobs, dict) else []:
             for step in at(job, "steps") if isinstance(at(job, "steps"), list) else []:
                 folder = (at(step, "working-directory") or at(job, "defaults", "run", "working-directory")
-                          or at(workflow, "defaults", "run", "working-directory"))
-                commands = uncomment(str(at(step, "run") or ""))
-                # A folder can come from env, or from the matrix, also by way of env. A \ or ` at a line's end joins two lines.
-                env = [at(level, "env") for level in (workflow, job, step)] if "$" in f"{folder} {commands}" else ""
-                matrix = at(job, "strategy", "matrix") if "matrix" in f"{folder} {step} {at(job, 'env')}" else ""
-                steps.append((f"{folder or ''} {env} {matrix or ''}", re.sub(r"[\\`]\n", " ", commands)))
-    all_commands = "\n".join(commands for _, commands in steps)
+                          or at(workflow, "defaults", "run", "working-directory") or "")
+                inputs = at(step, "with")  # an action can be given a command too
+                commands = "\n".join(map(str, [at(step, "run") or "", *(inputs.values() if isinstance(inputs, dict) else ())]))
+                values = [at(workflow, "env"), at(job, "env"), at(step, "env"), at(job, "strategy")]
+                steps.append(({shell(str(folder))}, shell(commands), str(values)))
+    all_commands = "\n".join(commands for _, commands, _ in steps)
 
     def named(word, text=all_commands):
         return re.search(r"(?<![\w-])" + re.escape(word) + r"(?![\w/-])", text) is not None
 
-    def run_by_a_step(rel, *words):
-        # A step may name it by its path, in its folder by its name, and in a folder above by the rest of its path.
-        parts = rel.split("/")
-        names = {"/".join(parts[:n]): ["/".join(parts[n:])] for n in range(1, len(parts) - 1)}
-        names["/".join(parts[:-1])] = words
-        for start, commands in steps:
-            lines = [line for line in commands.split("\n") if RUNS_TESTS.search(line)]
-            where = start + "\n" + commands
-            for folder, known_as in names.items() if lines else ():
-                inside = not folder or named(folder, where) or named(folder + "/", where)
-                if any(named(w, line) for line in lines for w in (rel, *(known_as if inside else ()))):
+    def run_by_a_step(rel, *names):
+        """Does a step run the file, which its folder knows by these names (test_x, test_x.py)?"""
+        folder = posixpath.normpath(posixpath.dirname(rel))
+        name = re.compile(r"(?<![\w-])(?:%s)(?![\w/-])" % "|".join(map(re.escape, names)))
+        for starts, commands, values in steps:
+            places, last = set(starts), set()
+            for to in ENTERS.findall(commands):  # from where the step starts, or from where the cd before it led
+                last = {posixpath.join(p, to) for p in starts | last}
+                places |= last
+            for command in re.split(r"\n|;|&&|\|\|", commands):
+                if not RUNS_TESTS.search(command):
+                    continue
+                if re.search(r"[$%*{]", "".join(places) + re.split("[|>]", command)[0]) and name.search(commands + values):
                     return True
+                words = set(re.findall(r"[\w./-]+", command))
+                for word in filter(name.search, words):
+                    path, slash, module = word[:name.search(word).start()].rpartition("/")
+                    path += slash + module.replace(".", "/")  # python3 -m unittest scripts.test_x
+                    # Another word can be a folder to start from: discover -s scripts -p test_x.py
+                    if any(posixpath.normpath(posixpath.join(p, w, path)) == folder for p in places for w in ("", *words)):
+                        return True
         return False
 
     def pester_runner_named(dirpath):

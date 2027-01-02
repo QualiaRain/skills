@@ -18,7 +18,7 @@ Minimal wiring (every hook: JSON event on stdin, optional JSON on stdout):
 ]}}
 ```
 
-In Python, read the event with `json.load(sys.stdin.buffer)` and a rules file of the hook with `json.load(open(path, "rb"))`. Both are UTF-8, but on Windows Python before 3.15 decodes `sys.stdin` and `open(path)` with the system's code page. Then one side says `D:/Müller` and the other `D:/MÃ¼ller`, and the fence lets the call through. On a Japanese or Chinese system many events crash the hook.
+In Python, read the event with `json.load(sys.stdin.buffer)` and a rules file of the hook with `json.load(open(path, "rb"))`. Both are UTF-8, but on Windows Python before 3.15 decodes `sys.stdin` and `open(path)` with the system's code page. If only one of the two is read that way, one side says `D:/Müller` and the other `D:/MÃ¼ller`, and the fence lets the call through, so change both. On a Japanese or Chinese system many events crash the hook.
 
 `matcher` syntax: `"*"`, `""` or omitted matches everything; a value of only letters, digits, `_`, `-`, spaces, `,` and `|` is an exact name or a list (`"Edit|Write"`); anything else is an unanchored JavaScript regex. On the tool events (`PreToolUse`, `PostToolUse`, ...) it matches the tool name; on `SessionStart` it matches how the session started (`startup`, `resume`, `clear`, `compact`, `fork`). `UserPromptSubmit`, `Stop` and some others have no matcher support and **silently ignore** one, so a matcher there is not a filter. Merge into the existing `"hooks"` object rather than replacing it. Run `/hooks` (a read-only browser) to confirm the hook is registered.
 

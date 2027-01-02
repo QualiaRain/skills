@@ -55,9 +55,10 @@ function Write-RedactionBanner([string]$Path, $Config, [string[]]$RedactDirs, [h
     else { Write-Host "Redaction: built-in only (profile path, user, host, domain). Add private folders with -RedactDirs or a config file at $shown." }
 }
 # 'pwsh -File' passes a,b as ONE string (quotes included when typed in a PowerShell host), so split it
-# here. With -Paths a comma splits only where a new path starts: 'D:/Smith, Jones and Co' is one folder.
+# here. With -Paths a comma splits only where a new path starts: 'D:/Smith, Jones and Co' is one folder, and
+# so is D:/Smith,%20Jones: %20, or %C3 with another byte behind it, begins no %VARIABLE%.
 function Expand-ListArg([string[]]$Value, [switch]$Paths) {
-    $separator = if ($Paths) { ',(?=\s*[''"]?(?:[A-Za-z]:|[~%$\\/]))' } else { ',' }
+    $separator = if ($Paths) { ',(?=\s*[''"]?(?:[A-Za-z]:|[~$\\/]|%(?![2-7][0-9a-f]|[c-f][0-9a-f]%[89ab][0-9a-f])))' } else { ',' }
     $Value | Where-Object { $_ } | ForEach-Object { $_ -split $separator } | ForEach-Object { $_.Trim().Trim("'", '"').Trim() } | Where-Object { $_ }
 }
 # The path as Windows has it: without \..\, or a dot or space at its end. Windows gives a long name an 8.3 name
@@ -107,8 +108,8 @@ function New-RedactionRules {
         # None of these would match the folder it was meant to name: "D:\taxes" in JSON is D:<TAB>axes, a file
         # that is not UTF-8 gives U+FFFD for each accented letter, D:\taxes without quotes in Git Bash arrives
         # as D:taxes, a * stands for nothing here, nor does $env:X, nor %X% when X is not set. %20, %C3%BC
-        # and the like in an encoded name are no %X%.
-        if ($_ -isnot [string] -or $_ -match '[\x00-\x1f\ufffd*?"<>|]' -or $dir -match '(?<!%[0-9a-f]{2})%(?!\d|[0-9a-f]{2}%[89ab][0-9a-f])\w+%|\$\{?env:' -or $dir -notmatch '^(?:[A-Za-z]:?$|[A-Za-z]:/|/.)') {
+        # and the like in an encoded name are no %X%. And D:/a;E:/b is two folders.
+        if ($_ -isnot [string] -or $_ -match '[\x00-\x1f\ufffd*?"<>|]' -or $dir -match '(?<!%[0-9a-f]{2})%(?!\d|[0-9a-f]{2}%[89ab][0-9a-f])\w+%|\$\{?env:' -or $dir -notmatch '^(?:[A-Za-z]:?$|[A-Za-z]:/[^:]*$|/.)') {
             throw "Redaction: the folder '$($_ -replace '[\x00-\x1f\ufffd]', '?')' is not a full path in plain text. Write D:/x, not D:\x, without a wildcard or a variable that is not set, and save the file as UTF-8 if it comes from the config - refusing to run."
         }
         $dir
@@ -153,7 +154,7 @@ function New-RedactionRules {
         if ($pair[0] -and $pair[0].Length -ge 3) {
             # Parenthesize the pattern: in PowerShell ',' binds tighter than '+', so @('a' + 'b', 'c')
             # is ONE string ('a' + ('b','c')), not a pattern/replacement pair, and redaction silently fails.
-            $builtin.Add(@(('(?i)(?<![A-Za-z0-9])' + [regex]::Escape($pair[0]) + '(?![A-Za-z0-9])'), $pair[1]))
+            $builtin.Add(@(('(?i)(?:(?<![A-Za-z0-9])|(?<=%[0-9a-f]{2}))' + [regex]::Escape($pair[0]) + '(?![A-Za-z0-9])'), $pair[1]))
         }
     }
     $excludedLetters = @()

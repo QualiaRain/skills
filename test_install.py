@@ -69,6 +69,14 @@ exit $LASTEXITCODE
 """
 
 
+def link_folder(link, folder):
+    os.makedirs(os.path.dirname(link), exist_ok=True)
+    if WINDOWS:  # a junction, because not everyone may make a symbolic link
+        subprocess.run(["cmd", "/c", "mklink", "/J", link, folder], check=True, capture_output=True)
+    else:
+        os.symlink(folder, link)
+
+
 class Scenarios:
     """The tests. Each subclass supplies run_installer()."""
 
@@ -282,6 +290,25 @@ class Scenarios:
         self.assertIn("so check it before you delete it", self.install())
         self.assertInstalled("800 dpi")
         self.assertEqual(self.all_baselines(), ["1600 dpi", "800 dpi", "800 dpi"])  # the last one in the replaced folder
+
+    def test_skills_folder_that_is_the_one_of_the_pack_is_left_alone(self):
+        # Whoever edits the skills may link the folder instead of installing it.
+        source = os.path.join(self.pack, "skills")
+        self.put(os.path.join(source, "mouse-dpi", "baseline.md"), "1600 dpi")
+        link_folder(self.skills, source)
+        for force in (True, False):
+            self.assertIn("nothing to install", self.install(force=force))
+            self.assertEqual(sorted(os.listdir(source)), ["alpha", "mouse-dpi", "zeta"])
+        self.assertEqual(self.read("mouse-dpi", "baseline.md"), "1600 dpi")
+
+    def test_skills_folder_that_is_a_link_to_another_folder(self):
+        other = os.path.join(self.tmp, "dotfiles")
+        os.mkdir(other)
+        link_folder(self.skills, other)
+        for _ in range(2):
+            self.assertIn("Installed 3 skill(s)", self.install())
+        self.assertEqual(self.read("mouse-dpi", "SKILL.md"), "new mouse-dpi")
+        self.assertEqual(sorted(os.listdir(other)), [".installing", "alpha", "mouse-dpi", "zeta"])
 
     def test_leftovers_of_the_previous_installer_version(self):
         self.known_leftovers = {".mouse-dpi.installing", ".mouse-dpi.installing.prev-20261231000000"}

@@ -312,21 +312,32 @@ Describe 'tools/build-pack.ps1' {
         $out | Should -Not -Match '\[nobody\]'
     }
 
-    It 'fails on a file that is not UTF-8, because a marker with an accent would not be found in it' {
-        $f = New-PackFixture 'ansi' ''
-        $ansi = [Text.Encoding]::GetEncoding(28591)
-        [IO.File]::WriteAllBytes((Join-Path $f.Src 'scripts\a.py'), $ansi.GetBytes("# M$([char]0xFC)ller"))
-        $out = & $f.Script -Source $f.Src -Markers "M$([char]0xFC)ller" | Out-String
+    It 'fails on a file that is not UTF-8, because a marker would not be found in it: <What>' -TestCases @(
+        @{ What = 'ANSI'; Start = @(); Page = 28591; Text = "# M$([char]0xFC)ller`n" }
+        @{ What = 'ANSI with the accent in the last byte'; Start = @(); Page = 28591; Text = "# by Jos$([char]0xE9)" }
+        @{ What = 'ANSI behind the byte order mark of UTF-8'; Start = 0xEF, 0xBB, 0xBF; Page = 28591; Text = "# M$([char]0xFC)ller`n" }
+        @{ What = 'UTF-16 without a byte order mark'; Start = @(); Page = 1200; Text = 'zq-handle-one' }
+        @{ What = 'UTF-16 added to ASCII text, as >> does in Windows PowerShell'; Start = 0x23, 0x20, 0x61, 0x0D, 0x0A; Page = 1200; Text = 'zq-handle-one' }
+    ) {
+        param($What, $Start, $Page, $Text)
+        $f = New-PackFixture 'notutf8' ''
+        [IO.File]::WriteAllBytes((Join-Path $f.Src 'scripts\a.py'), [byte[]](@($Start) + [Text.Encoding]::GetEncoding($Page).GetBytes($Text)))
+        $out = & $f.Script -Source $f.Src -Markers "M$([char]0xFC)ller", "Jos$([char]0xE9)", 'zq-handle-one' | Out-String
         $LASTEXITCODE | Should -Be 1
         $out | Should -Match 'SCRUB GATE FAIL'
-        $out | Should -Match 'a\.py'
-        # Each of these can be read: UTF-8 without a byte order mark, and the two that have one.
-        $encodings = (New-Object Text.UTF8Encoding $false), (New-Object Text.UTF8Encoding $true), [Text.Encoding]::Unicode
-        foreach ($e in $encodings) {
-            [IO.File]::WriteAllText((Join-Path $f.Src 'scripts\a.py'), "# M$([char]0xFC)ller", $e)
+        $out | Should -Match 'scripts.a\.py'
+    }
+
+    It 'reads a UTF-8 file with and without a byte order mark, and an empty one' {
+        $f = New-PackFixture 'utf8' ''
+        $py = Join-Path $f.Src 'scripts\a.py'
+        foreach ($mark in $false, $true) {
+            [IO.File]::WriteAllText($py, "# M$([char]0xFC)ller", (New-Object Text.UTF8Encoding $mark))
             & $f.Script -Source $f.Src -Markers 'nobody' | Out-String | Should -Match 'SCRUB GATE PASS'
             & $f.Script -Source $f.Src -Markers "M$([char]0xFC)LLER" | Out-String | Should -Match 'a\.py:1 \['
         }
+        [IO.File]::WriteAllBytes($py, [byte[]]@())
+        & $f.Script -Source $f.Src -Markers 'nobody' | Out-String | Should -Match 'SCRUB GATE PASS'
     }
 
     It 'passes the scrub gate when none of several markers is present' {

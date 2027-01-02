@@ -9,8 +9,8 @@ Errors, per skills/<name>/SKILL.md:
     `compatibility` at most 500 chars
   - the frontmatter description names no skill that is missing from this pack
   - body mentions of an unshipped skill carry "(not included in this pack)"
-  - relative links in every bundled .md resolve (a `#fragment` is stripped, not skipped; code
-    blocks and inline code are ignored)
+  - relative links in every bundled .md resolve (a `#fragment` is stripped, not skipped; fenced
+    code and inline code on one line are ignored, where it is certain that they are code)
   - a `scripts/...`, `references/...` (etc.) file path the SKILL.md names exists in the skill
     (or in the pack skill named just before it)
   - the body has a "Feedback" heading (the README promises every skill ends with one)
@@ -52,6 +52,7 @@ KNOWN_KEYS = {
     "user-invocable", "allowed-tools", "disallowed-tools", "model", "effort", "context", "agent",
     "background", "hooks", "paths", "shell", "metadata", "license", "compatibility", "dependencies",
 }
+TEXT_KEYS = ("name", "description", "when_to_use", "compatibility")  # the fields that are read as text
 MAX_LINES = 500  # "Keep SKILL.md under 500 lines" (Claude Code docs and the Agent Skills spec)
 LISTING_CAP = 1536  # Claude Code truncates description + when_to_use here in the skill listing
 # A bundled file named in SKILL.md prose or code: `scripts/x.py`, `references/y.md`, ...
@@ -92,14 +93,75 @@ except ImportError:
 
 NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 FRONTMATTER = re.compile(r"^---\r?\n(.*?)\r?\n---\r?\n", re.S)
-# For reading frontmatter without PyYAML. A trailing " # comment" is legal after the last two.
+# For reading frontmatter without PyYAML: a key, the header of a block scalar and a quoted value
+# (a comment may follow either), and what each \ escape between double quotes stands for.
 KEY = re.compile(r"(?!- )([^\s#].*?)\s*:(?:\s+(.*))?")
 BLOCK = re.compile(r"[>|](?:[-+]?[1-9]?|[1-9][-+])(?:\s+#.*)?")
-QUOTED = re.compile(r"""("(?:[^"\\]|\\(?:[0abtnvfre "/\\N_LP]|x[\da-fA-F]{2}|u[\da-fA-F]{4}|U[\da-fA-F]{8}))*"|'(?:[^']|'')*')(?:\s+#.*)?""")
-# A code fence, possibly in a quote or on the same line as a list marker.
-FENCE = re.compile(r"((?:[ \t>]|[-*+][ \t]|\d+[.)][ \t])*)(`{3,}|~{3,})(.*)")
-# Inline code can wrap onto the next line, but not into another block. \` does not open it.
-INLINE_CODE = re.compile(r"(?<![\\`])(`+)(?!`)(?:[^\n]|\n(?![ \t>]*(?:\n|\||[-*+][ \t]|#+[ \t]|\d+[.)][ \t])))+?(?<!`)\1(?!`)")
+QUOTED = re.compile(r"""("(?:[^"\\]|\\(?:[0abtnvfre\t "/\\N_LP]|x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}))*"|'(?:[^']|'')*')(?:\s*#.*)?""")
+ESCAPE = re.compile(r"\\(x..|u.{4}|U.{8}|.)")
+ESCAPES = dict(zip('0abtnvfre\t "/\\N_LP', '\0\a\b\t\n\v\f\r\x1b\t "/\\\x85\xa0\u2028\u2029'))
+# What may stand before a value: an anchor that an alias (*name) refers back to, and the tag for
+# text, in either order.
+PROPERTIES = re.compile(r"(?:&([\w-]+)(?:\s+|$)(?:!!str(?:\s+|$))?|!!str(?:\s+|$)(?:&([\w-]+)(?:\s+|$))?)?", re.A)
+ALIAS = re.compile(r"\*([\w-]+)(?:\s+#.*)?", re.A)
+# For reading Markdown, whose white space is the space (tabs are expanded first) and whose digits
+# are 0-9. A quote marker, a list marker, and the label of a footnote, which GitHub reads as the
+# start of a block that holds what is 4 columns in below it.
+QUOTE = re.compile(r" {0,3}> ?")
+BULLET = r"(?:[-*+]|[0-9]{1,9}[.)])"
+LABEL = r"\[\^[^\]]*\]:"
+# A line that may open a fenced code block, behind any such markers. The list markers that a
+# line starts with, each with text behind it. Markers of any kind. And, read from its end, a line
+# that ends in a rule such as "- - -", which starts no list item.
+FENCE = re.compile(r"((?:[ >]|%s |%s)*)(`{3,}|~{3,})(.*)" % (BULLET, LABEL))
+ITEMS = re.compile(r"(?:%s {1,4}(?! ))*" % BULLET)
+MARKERS = re.compile(r"(?:(?:>|%s(?: +|$)|%s) *)*" % (BULLET, LABEL))
+RULE = re.compile(r"([-*_])(?: *\1){2,}")
+# A line, tabs not yet expanded, with a tab behind two quote markers and one more marker:
+# markdown-it places what follows such a tab in another column than other parsers do.
+SPACED = r"(?:[ \t]|%s(?=[ \t]))" % BULLET
+TABBED = re.compile(r"(?:%s*>){2}[ \t]*(?:>|%s(?=[ \t]))(?:>|%s)*\t" % (SPACED, BULLET, SPACED))
+TICKS = re.compile(r"\\[\\`]|(`+)")
+# How an HTML block ends that starts like this. One that starts in any other way ends at a blank line.
+HTML_ENDS = (("<!--", "-->"), ("<?", "?>"), ("<![cdata[", "]]>"), ("<pre", "</pre>"), ("<script", "</script>"),
+             ("<style", "</style>"), ("<textarea", "</textarea>"), ("<!", ">"))
+# What else can start an HTML block, one that a blank line ends: a tag with one of these names,
+# and any one tag that has the line to itself. "source" is such a name for GitHub's parser,
+# "search" for markdown-it. An address like <https://e.x> or <a id="x"></a> starts none.
+# One tag is a name, attributes and ">", with a "/" before it or not, or "/", a name and ">".
+# An attribute is white space, a name and, behind "=" if it has one, a value: in quotes, or
+# without quotes, white space, "=", "<", ">" or a backtick. Where a line has white space other
+# than the space, the tab, the vertical tab and the form feed, parsers and their versions differ
+# on what it divides: any text up to a ">" counts.
+BLOCK_TAGS = ("address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt"
+              "|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main"
+              "|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|source|summary|table|tbody|td|tfoot|th"
+              "|thead|title|tr|track|ul")
+ATTRIBUTE = r"""[ \t\v\f]+[a-z_:][a-z0-9_.:-]*(?:[ \t\v\f]*=[ \t\v\f]*(?:[^ \t\v\f"'=<>`]+|'[^']*'|"[^"]*"))?"""
+ONE_TAG = (r"""(?:[a-z][a-z0-9-]*(?:%s)*[ \t\v\f]*/?|/[a-z][a-z0-9-]*[ \t\v\f]*)>[ \t\v\f]*$"""
+           r"""|(?=.*(?:[^\S \t\v\f]|\ufeff))/?[a-z][a-z0-9-]*(?=[\s\ufeff/>])(?:[^<>"']|"[^"]*"|'[^']*')*>[\s\ufeff]*$""" % ATTRIBUTE)
+HTML_START = re.compile(r"<(?:/?((?:%s)(?=\s|/?>|$))|%s)" % (BLOCK_TAGS, ONE_TAG))
+# What starts an HTML block for every parser, where one can start: the letters of a tag name are
+# ASCII, so a Kelvin sign is no "k". And the end tags of the four raw-text tags: any of them
+# ends a block that starts with any of those tags.
+HTML_SURE = re.compile(r"<!--|<\?|<(?:pre|script|style|textarea)(?=[ >]|$)|</?(?:%s)(?=[ >]|/>|$)"
+                       % BLOCK_TAGS.replace("|search", "").replace("|source", ""), re.I | re.A)
+RAW_TEXT = ("</pre>", "</script>", "</style>", "</textarea>")
+# Where a paragraph may hold raw text, in which a backtick is not one. HTML: a comment, an
+# instruction, CDATA (in any case) or, from any "<" with text straight behind it, a tag, in which
+# a quoted value may hold a ">". A link's target and title, from any "](". A link's label, from
+# any "][", and a footnote's, from any "[^". And a web address, which GitHub's parser (cmark-gfm)
+# reads up to the next space or "<". Each is read at most some 1,000 characters on, which keeps
+# a long run of "x<y", "<!--" or "://" fast. Where the end is further on than that, or what is
+# there is not well formed, all that follows counts as raw text. Only a label is none then:
+# GitHub's parser takes one of at most 1,000 characters.
+HTML = (r"""<!--(?:.{0,1000}?-->|.*)|<\?(?:.{0,1000}?\?>|.*)|<!\[CDATA\[(?:.{0,1000}?\]\]>|.*)"""
+        r"""|<(?=\S)(?:(?:"[^"]*"|'[^']*'|[^>"']){0,300}>|.*)""")
+TARGET = (r"""\]\(\s{0,1000}(?:<(?:\\.|[^<>\n\\]){0,1000}>|(?=\S{0,1000}(?!\S))"""
+          r"""(?:\\\S|\\(?!\S)|\((?:\\\S|\\(?!\S)|[^()\s\\])*\)|[^()\s\\])*)\s{0,1000}(?:(?<=\s)"""
+          r"""(?:"(?:\\.|[^"\\]){0,1000}"|'(?:\\.|[^'\\]){0,1000}'|\((?:\\.|[^)\\]){0,1000}\))\s{0,1000})?\)|\]\(.*""")
+RAW = re.compile(r"(?=(%s|%s|\]\[(?:\\.|[^\[\]\\]){0,1000}\]|\[\^[^\]\n]{0,1000}\]"
+                 r"|(?:://|www\.)(?:[^ \n<]{0,1000}(?![^ \n<])|.*)))" % (HTML, TARGET), re.S | re.I)
 
 
 def read(rel):
@@ -114,75 +176,426 @@ def read(rel):
     return None
 
 
+def escaped_end(line):
+    """Return the space or TAB that ends a line if a \\ before it escapes it, else ""."""
+    kept = line.rstrip()
+    return line[len(kept):len(kept) + (len(kept) - len(kept.rstrip("\\"))) % 2]
+
+
 def parse_frontmatter(fm_text):
-    """Return (fields, problem): the text fields (name, description, when_to_use, compatibility)
-    plus "keys", every top-level key; and why a YAML loader would reject the frontmatter, or None."""
+    """Return (fields, problem): the text fields (name, description, when_to_use, compatibility;
+    None where only PyYAML could work the text out) plus "keys", every top-level key; and why a
+    YAML loader would reject the frontmatter, or None."""
     if yaml is not None:
         try:
             data = yaml.safe_load(fm_text)
-        except (yaml.YAMLError, ValueError) as e:  # ValueError: an impossible date
+        except Exception as e:  # not only YAMLError: an impossible date, a \U escape that is no character, a lone "!!int"
             return {}, " ".join(str(e).split())
         if not isinstance(data, dict):
             return {}, "frontmatter is not a key: value mapping"
         fields = {"keys": [str(k) for k in data]}
-        for key in ("name", "description", "when_to_use", "compatibility"):
+        for key in TEXT_KEYS:
             val = data.get(key)
             if isinstance(val, (list, dict)):
                 return {}, f"{key}: YAML reads this as a {type(val).__name__}, not text; quote it or use >-"
-            fields[key] = "" if val is None else str(val).strip()
+            try:
+                fields[key] = "" if val is None else str(val).strip()
+            except ValueError:  # an integer of more than 4300 digits
+                return {}, f"{key}: YAML reads this as a number; quote it"
         return fields, None
 
     # No PyYAML: catch the common mistakes. Don't reject what a YAML loader accepts, except a plain
-    # description with " #", which it would silently cut short there.
-    entries = []  # [key, value, where the value starts: "block", "inline" or "below"]
-    for line in fm_text.splitlines():
+    # description with " #", which it would silently cut short there, and a tag other than !!str.
+    # A value that can't be worked out here (an alias to an anchor that is not on a top-level key
+    # with text behind it) comes back as None, and goes unchecked.
+    entries = []  # [key, value, where the value starts: "block", "inline" or "below", anchor and tag, line]
+    lines = fm_text.splitlines()
+    for n, line in enumerate(lines):
         m = KEY.fullmatch(line)
         if m:
             val = (m.group(2) or "").strip()
+            properties = PROPERTIES.match(val)
+            val = val[properties.end():]
             if val.startswith("#"):
                 val = ""
             kind = "block" if BLOCK.fullmatch(val) else "inline" if val else "below"
-            entries.append([m.group(1).strip("\"'"), "" if kind == "block" else val, kind])
+            entries.append([m.group(1).strip("\"'"), "" if kind == "block" else val, kind, properties, n])
         elif entries and (not line.lstrip().startswith("#") or entries[-1][2] == "block" and line[0] in " \t"):
-            entries[-1][1] = (entries[-1][1] + " " + line.strip()).strip()
-    fields = {"keys": [e[0] for e in entries]}
-    for key, val, kind in entries:
-        if kind == "inline" and val[0] in "\"'":
+            val = entries[-1][1]
+            if entries[-1][2] != "block" and val[:1] == '"' and (len(val) - len(val.rstrip("\\"))) % 2:
+                val = val[:-1] + line.strip()  # a \ at the end of the line joins it to the next
+            elif line.strip():
+                val = (val + " " + line.strip()).lstrip()
+            entries[-1][1] = val
+        else:
+            continue
+        if entries[-1][2] != "block" and entries[-1][1][:1] == '"':
+            entries[-1][1] += escaped_end(line)  # between double quotes, an escaped space ends no line
+    fields, anchors = {"keys": [e[0] for e in entries]}, {}
+    for key, val, kind, properties, n in entries:
+        anchor = properties.group(1) or properties.group(2)
+        # A quoted value may also start on the line after the key.
+        if val[:1] in ('"', "'") and (kind == "inline" or kind == "below" and key in TEXT_KEYS):
             m = QUOTED.fullmatch(val)
             if not m:
                 return fields, f"{key}: unmatched {val[0]} quote or bad \\ escape"
-            val = m.group(1)[1:-1].replace('\\"', '"').replace("''", "'")
-        elif kind == "inline" and key in ("name", "description") and re.match(r"[\[\]{}&*!|>%@`,]|[-?:](?: |$)", val):
+            val = m.group(1)[1:-1]
+            try:  # '' is a quote only between single quotes, and \ escapes only between double ones
+                val = val.replace("''", "'") if m.group(1)[0] == "'" else ESCAPE.sub(
+                    lambda e: ESCAPES.get(e.group(1)) or chr(int(e.group(1)[1:], 16)), val)
+            except (ValueError, OverflowError):
+                return fields, f"{key}: a \\U escape that is no character"
+        elif kind == "inline" and ALIAS.fullmatch(val):
+            alias = ALIAS.fullmatch(val).group(1)
+            if properties.group():
+                return fields, f"{key}: an alias (*{alias}) can have no anchor or tag of its own"
+            if alias not in anchors and not re.search(r"(?<![^\s\[{,])&%s(?![\w-])" % alias, "\n".join(lines[:n])):
+                return fields, f"{key}: alias *{alias} has no anchor (&{alias}) before it"
+            val = anchors.get(alias)
+        elif kind == "inline" and key in TEXT_KEYS and re.match(r"[\[\]{}&*!|>%@`,]|[-?:](?: |$)", val):
             return fields, f"{key}: starts with {val[0]}, which YAML reads as syntax; quote it or use >-"
         elif kind == "inline" and val[0] not in "[{&*!|>":
             if re.search(r":(?:\s|$)", val) or (key == "description" and " #" in val):
                 return fields, f"{key}: plain value contains ': ' or ' #'; quote it or use >-"
             val = val.split(" #", 1)[0].rstrip()
+        elif kind != "block" and val[:1] in ("[", "{"):
+            val = [] if val[0] == "[" else {}
+        elif kind == "below" and key not in TEXT_KEYS:
+            val = None  # text, a list or a mapping: it is not read here
+        if isinstance(val, (list, dict)) and key in TEXT_KEYS:
+            return fields, f"{key}: YAML reads this as a {type(val).__name__}, not text; quote it or use >-"
+        if anchor in anchors:
+            return fields, f"{key}: anchor &{anchor} is used twice"
+        if anchor:
+            anchors[anchor] = val
         if key != "keys":
-            fields[key] = val
+            fields[key] = val.strip() if isinstance(val, str) else val
     return fields, None
+
+
+def unquote(line, limit=-1):
+    """Take the quote markers (up to `limit` of them) off the front of a line: the column of each, and the rest."""
+    cols, at = [], 0
+    while len(cols) != limit:
+        m = QUOTE.match(line, at)
+        if not m:
+            break
+        cols.append(line.index(">", at))
+        at = m.end()
+    return tuple(cols), line[at:]
+
+
+def innermost(line):
+    """Return a line's text in lower case, without the quote, list and footnote markers in front of it."""
+    text = line.strip(" ")
+    return text[MARKERS.match(text).end():].lower()
+
+
+def ruler(line):
+    """Say whether a line may be the ruler of a table, which makes the line above it the header
+    row. It may stand behind quote markers, and GitHub's parser allows two more kinds of space."""
+    return "-" in line and not line.strip("-|: >\x0b\x0c")
+
+
+def same_columns(row, below):
+    """Say whether markdown-it can read two lines that stand in no quote and no list item as the
+    header row and the ruler of a table, as it does before it looks for a heading in the first.
+    The ruler is at most 3 columns in and does not start like a list item. Its cells are dashes,
+    with a colon at either end if any, and only the first and the last may be empty. And it has
+    as many cells as the row, in which a pipe straight behind a backslash divides nothing. If
+    the row starts or ends with white space other than spaces, that is unknown: not every
+    version takes off the same."""
+    mark, text = below.lstrip(" "), row.strip(" ")
+    cells = [cell.strip(" ") for cell in mark.split("|")]
+    if (len(below) - len(mark) > 3 or re.match("-(?: |$)", mark) or "" in cells[1:-1]
+            or not all(re.fullmatch(":?-+:?", cell) for cell in cells if cell)):
+        return False
+    head = re.split(r"(?<!\\)\|", text)
+    return (text != text.strip().strip("\ufeff")
+            or len(head) - (head[0] == "") - (len(head) > 1 and head[-1] == "") == len([cell for cell in cells if cell]) > 0)
+
+
+def html_over(entry, line, strict):
+    """Say whether a line ends the HTML block that it may be in. With `strict`, a block that
+    starts with a raw-text tag ends at the end tag of any of them, as it does for every parser."""
+    close, depth = entry[:2]
+    if not close:
+        return not unquote(line, depth)[1].strip(" ")
+    low = innermost(line) if close == ">" else line.lower()
+    return close in low or strict and close in RAW_TEXT and any(end in low for end in RAW_TEXT)
+
+
+def fenced_block(lines, i, quotes, width, fence, in_item):
+    """Find the end of the fenced code block that line i opens, in the quotes whose markers are in
+    the columns `quotes`. Its fence is `width` columns in behind them, straight behind a list
+    marker or not. Returns (True, n) if line n closes the block, (False, n) if nothing does and
+    line n is the first one outside it, and None if this reader can't tell."""
+    for n in range(i + 1, len(lines)):
+        cols, text = unquote(lines[n], len(quotes))
+        if cols != quotes:  # the markers are fewer, or in other columns
+            if len(cols) == len(quotes) or text.lstrip(" ").startswith(">"):
+                return None  # this quote or another one; or what markdown-it takes for more of this one
+            return False, n  # the quote has ended, and the block with it
+        indent, text = len(text) - len(text.lstrip(" ")), text.strip(" ")
+        if not text:
+            continue
+        closes = text.startswith(fence) and not text.strip(fence[0])
+        if in_item:  # the item's text starts where the fence does, so less indentation ends it
+            if indent < width:
+                return False, n
+            if closes and indent <= width + 3:
+                return True, n
+        elif width < 2:  # not in a list item, whose text starts at column 2 or later
+            if closes and indent <= 3:
+                return True, n
+        else:  # in a list item or just indented: only the fence's own column is certainly inside
+            if indent < width or (closes and width < indent <= width + 3):
+                return None
+            if closes and indent == width:
+                return True, n
+    return False, len(lines)
+
+
+def spans(text):
+    """Find the code spans in one paragraph, pairing backticks the way CommonMark does, up to the
+    first ones without a partner: GitHub's parser (cmark-gfm) does not pair all of those after
+    them. Nor does it pair more than 80 in a row."""
+    found, at = [], 0
+    while True:
+        m = TICKS.search(text, at)
+        if not m:
+            return found
+        at = m.end()
+        if m.group(1):  # backticks open a span if a later run of them is exactly as long
+            runs = re.compile("`+").finditer(text, at)
+            at = next((c.end() for c in runs if len(c.group()) == len(m.group(1)) <= 80), 0)
+            if not at:
+                return found
+            found.append((m.start(), at))
+
+
+def without_spans(lines):
+    """Blank out the inline code in lines that have no blank line between them.
+
+    Which backticks pair up depends on things that are not always clear from here: where one
+    paragraph ends and the next begins, and whether a backtick sits in raw text, where it does
+    not count. So they are paired in several ways: as the text stands; with each line (and each
+    cell of what may be a table) on its own; and without the backticks that may be in raw text,
+    which starts outside the code spans of the first reading. Raw text can run over a line break,
+    past the quote markers that the next line starts with, or end at one of them if it is none:
+    so it is looked for with those markers and without. If all readings give the same code
+    spans, so does every reading in between, and they are dropped. If not, nothing is: inline
+    code that runs over a line break is checked like other text."""
+    text, cuts, at, table = "\n".join(lines), [], 0, False
+    rulers = [ruler(line) for line in lines]
+    for n, line in enumerate(lines):
+        if table or rulers[n] or rulers[n + 1:n + 2] == [True]:
+            cuts += [at + cell.start() for cell in re.finditer(r"(?<!\\)\|", line)]
+        table, at = table or rulers[n], at + len(line) + 1
+        cuts.append(at - 1)
+    whole, parts, start, code = spans(text), [], 0, [False] * len(text)
+    for cut in cuts:
+        parts += [(start + a, start + b) for a, b in spans(text[start:cut])]
+        start = cut + 1
+    for a, b in whole:
+        code[a:b] = [True] * (b - a)
+    bare = "\n".join(" " * (len(line) - len(line.lstrip(" >"))) + line.lstrip(" >") for line in lines)
+    for marked in {text, bare}:
+        raw = list(text)
+        for found in RAW.finditer(marked):
+            if not code[found.start(1)]:
+                raw[found.start(1):found.end(1)] = text[found.start(1):found.end(1)].replace("`", " ")
+                if found.end(1) == len(text):
+                    break  # all that follows is raw text now
+        if not whole == parts == spans("".join(raw)):
+            return text
+    pieces, at = [], 0
+    for a, b in whole + [(len(text), 0)]:
+        pieces.append(text[at:a])
+        at = b
+    return " ".join(pieces)
+
+
+def without_blocks(md, strict=False):
+    """Drop the fenced code blocks from a Markdown text, and return the lines that are left.
+
+    Only what is certainly code is dropped: a link that is checked by mistake shows up as an error,
+    and one that is skipped by mistake does not. After a fence that may or may not open a block,
+    parsers can disagree on every later one, so from there on all is kept.
+
+    With `strict`, the doubt goes the other way, for a caller that must not take code for text:
+    what may be code, raw HTML or the header row of a table is dropped as well. Each line of `md`
+    then gives one line, empty if it is dropped, up to the first one from which nothing is sure."""
+    # html: for each HTML block that the lines may be in, what ends it ("" for a blank line),
+    # how deep in quotes it started and, if a list item holds it, a column that is not to the
+    # right of where the item's text starts. A parser that does not skip a byte order mark reads
+    # the first lines as a paragraph, whatever they look like: as unknown as HTML.
+    # quotes: the columns of the last line's quote markers. Behind other markers nothing is known.
+    # sure: where the text starts of the list items that are certainly still open.
+    # maybe: for the quote markers of a line, where the text starts of each list item under them
+    # that may still be open: a fence there or up to 3 columns on would open a block. And 1 for
+    # what may hold a fence in any column. count: how many of them start in each column.
+    # anchored: the line follows a blank line or a dropped block, so it carries on no paragraph.
+    # solid: with `strict`, what ends the HTML block that every parser has the line in: text that
+    # the line holds, or a blank line if there is none. No line in it starts a block of its own.
+    # above: with `strict`, what the line before is for every parser, if that is known: 1 for
+    # text of a paragraph in no quote and no list item, or the header row of a table there if
+    # a ruler follows it, and 2 for a heading there.
+    bom = md.startswith("\ufeff")
+    lines = md[bom:].split("\n")
+    # From the first line on which parsers place a tab differently, all is checked.
+    cut = next((n for n, line in enumerate(lines) if "\t" in line and TABBED.match(line)), len(lines))
+    lines, rest = [line.expandtabs(4) for line in lines[:cut]], [line.expandtabs(4) for line in lines[cut:]]
+    html = {("", 0, 0)} if bom else set()
+    kept, i, quotes, sure, maybe, count, anchored, blanks, solid, above = [], 0, (), [], {}, {}, True, 0, None, 0
+    while i < len(lines):
+        was, above = above, 0
+        if solid is not None:
+            if any(end in lines[i].lower() for end in solid) if solid else not lines[i].strip(" "):
+                solid = None
+            html = {entry for entry in html if not html_over(entry, lines[i], strict)}
+            kept.append("")
+            i, anchored = i + 1, True
+            continue
+        cols, text = unquote(lines[i])
+        body, col, inner = text.strip(" "), len(text) - len(text.lstrip(" ")), innermost(lines[i])
+        blanks = 0 if body else blanks + 1
+        # GitHub's parser ends a list item at the second blank line if all it holds is link definitions.
+        if cols != quotes or blanks > 1:
+            quotes, sure = cols, []
+        left = bool(sure) and col < sure[-1]  # the line leaves a list item
+        # With `strict`, an HTML block is known to end with its quote, and with its list item.
+        if strict and body:
+            html = {(close, depth, edge) for close, depth, edge in html if len(cols) > depth
+                    or (col >= edge if len(cols) == depth else text.lstrip(" ").startswith(">"))}
+        open_here = maybe.setdefault(cols, set())
+        if body:  # a line further left ends a list item, unless it carries on a paragraph in it
+            sure = [start for start in sure if start <= col]
+            if anchored:
+                for start in [start for start in open_here if start > col]:
+                    open_here.remove(start)
+                    count[start] -= 1
+        rule = RULE.match(body[::-1])
+        own = ITEMS.match(body, 0, len(body) - (rule.end() if rule else 0)).group()
+        starts = [col + marker.end() for marker in re.finditer(BULLET + " +", own)]
+        bare = re.match(BULLET + "(?= |$)", body[len(own):])  # an empty item, or one that starts with indented code
+        # Behind a quote marker that is not at the front of the line, or a footnote's label,
+        # nothing is known: what they start may hold a fence in any column.
+        odd = re.search(r"[>\[]", MARKERS.match(body).group())
+        new = starts + ([col + len(own) + bare.end() + 1] if bare else [])
+        # markdown-it reads no more of a text once 10 lists are open, each in the one before: at
+        # most the ones that this line starts and the ones that may be open and hold the line.
+        if strict and not cols and new and len(new) + sum(start <= col for start in open_here) > 9:
+            break
+        for start in new + ([1] if odd else []):
+            if start not in open_here:
+                open_here.add(start)
+                count[start] = count.get(start, 0) + 1
+        # The markers certainly start list items if the line follows a blank line: if it starts
+        # none there, it is indented code, with all that its items would hold. Or if it is where
+        # a block can start and does not carry on a paragraph, which "2." would unless the line
+        # leaves a list item. Not if the line may be in HTML, or is what markdown-it reads as
+        # the header row of a table, or has more than 99 markers: GitHub's parser starts no list
+        # item behind that many.
+        table = "|" in body and ruler("\n".join(lines[i + 1:i + 2]))
+        held = col < 4 or any(col <= start + 3 for start in sure)
+        if html or table or len(cols) + len(starts) > 99 or not (
+                anchored or held and (left or not own[:1].isdigit() or own.startswith(("1.", "1)")))):
+            starts = []
+        # No fence: one with a backtick behind it; one that is 5 or more columns behind a list
+        # marker, which is indented code; and one that is 4 or more columns in and follows no
+        # blank line, if no list item or footnote that may be open can hold it. That far in, a
+        # fence opens a block only in one of those. After a blank line it is indented code: code
+        # all the same, but with `strict` no fence, so that a line further left ends it.
+        fence = FENCE.fullmatch(text)
+        if fence and (fence.group(2)[0] == "`" and "`" in fence.group(3)
+                      or not odd and not body[len(own):].startswith(fence.group(2))
+                      or not (odd or held or anchored and not strict or count.get(1)
+                              or any(count.get(col - n) for n in range(4)))):
+            fence = None
+        if fence:
+            # Certainly a block: a fence straight behind the markers of list items that certainly
+            # start here; one that is at most 3 columns in; and one further in that a list item
+            # certainly holds or that follows a blank line, where it is indented code if none does.
+            end = None
+            if not (html or table or odd) and (starts if own else held or anchored):
+                width, inside = len(fence.group(1)), bool(own)
+                # With `strict`, more is known of where the block ends: at a fence if no list
+                # item that may be open holds it, and with its list item at the latest if the
+                # innermost one that may hold it is certainly open.
+                holders = [start for start in open_here if start <= col]
+                if strict and not own and not holders and col < 4:
+                    width = 0
+                elif strict and not own and holders and max(holders) in sure and 1 not in open_here and col <= max(holders) + 3:
+                    width, inside = max(holders), True
+                end = fenced_block(lines, i, cols, width, fence.group(2), inside)
+            if not end:
+                kept += [] if strict else lines[i:]
+                break
+            sure += starts
+            if end[0]:
+                kept += [""] * (end[1] + 1 - i if strict else 1)
+                i, anchored = end[1] + 1, True
+            else:  # a block that nothing closes is checked too
+                kept += [""] * (end[1] - i) if strict else lines[i:end[1]]
+                i, anchored = end[1], False
+            continue
+        lasting, carries = None, False
+        if inner.startswith("<"):
+            # A tag name ends where the name does: at the end of the line, a ">" or white space,
+            # of which markdown-it knows more kinds than the space.
+            ends = [close for opening, close in HTML_ENDS if inner.startswith(opening)
+                    and (not opening[1:].isalpha() or inner[len(opening):len(opening) + 1].strip() in ("", ">"))]
+            tag = HTML_START.match(inner)
+            # With `strict`, the line must be one that can start an HTML block at all: "<!" takes
+            # a letter. And one tag that is no more than that starts none under the text of a
+            # paragraph, which it carries on, if no marker stands before it. Behind list markers,
+            # in a list item that is certainly open and 4 or more columns in, a block is in a
+            # list item if it is one.
+            carries = was == 1 and tag and not tag.group(1) and not ends and lines[i].lstrip(" ").startswith("<")
+            if not carries and (not strict or tag or ends and (ends != [">"] or inner[2:3].isalpha())):
+                edge = col + len(own) if own and body[len(own):].startswith("<") else 2 * (col > 3 or bool(sure))
+                # At the top, where the lines are in no other HTML block and no list item, every
+                # parser starts a block at a tag it knows, and ends it at nothing but its end.
+                if (strict and not html and not cols and col < 4 and not table and HTML_SURE.match(body)
+                        and not any(start <= col for start in open_here)):
+                    first = (ends + [""])[0]
+                    lasting = RAW_TEXT if first in RAW_TEXT else (first,) if first else ()
+                html.add(((ends + [""])[0], len(cols), edge))
+        # With `strict`: the line may be in an HTML block, or be the header row of a table.
+        raw = strict and (html or table and same_columns(lines[i], lines[i + 1]))
+        # A ">" that ends an HTML block is not one of the line's quote markers. A byte order
+        # mark that a parser does not skip is text on the first line, which so ends nothing.
+        if i or not bom:
+            html = {entry for entry in html if not html_over(entry, lines[i], strict)}
+        if lasting is not None and html:
+            solid = lasting
+        kept.append("" if raw else lines[i])
+        sure += starts
+        # Text of a paragraph at the top starts in the first column, with a letter, where no
+        # paragraph can be carried on: after a blank line, a dropped block or a heading. Each
+        # line under it that starts with a letter is more of it, and so is a tag as above. A
+        # ruler under such a line can make it the header row of a table, but it starts with no
+        # letter, so no tag that counts stands under that row.
+        if strict and not raw and not cols:
+            if carries or body[:1].isalpha() and (was == 1 or not col and (anchored or was == 2)):
+                above = 1
+            elif not col and re.match("#{1,6}(?: |$)", body):
+                above = 2
+        i, anchored = i + 1, not body
+    return kept if strict else kept + rest
 
 
 def without_code(md):
     """Drop fenced blocks and inline code, where `[int]($x)` or a sample link is not a link."""
-    lines, block, opened = [], [], None
-    for line in md.split("\n"):
-        m = FENCE.match(line)
-        if opened is None:
-            if m and not (m.group(2)[0] == "`" and "`" in m.group(3)):
-                opened, block = m, [line]
-            else:
-                lines.append(line)
-            continue
-        block.append(line)
-        # The closing fence is at least as long, stands alone, and is in the same quote if any.
-        if (m and m.group(2).startswith(opened.group(2)) and not m.group(3).strip()
-                and not m.group(1).strip(" \t>") and (">" in m.group(1)) == (">" in opened.group(1))):
-            opened = None
-            lines.append("")
-    if opened is not None:  # never closed, so what is code is a guess: keep checking the links in it
-        lines += block
-    return INLINE_CODE.sub(" ", "\n".join(lines))
+    out, group = [], []
+    for line in without_blocks(md) + [""]:
+        if unquote(line)[1].strip(" "):
+            group.append(line)
+        else:  # a blank line always ends a paragraph
+            out += [without_spans(group), line] if group else [line]
+            group = []
+    return "\n".join(out)
 
 
 # skill-execution-hardening's scripts/trigger_probe.py refuses to run when claude resolves to a
@@ -246,16 +659,17 @@ for name in names:
         err(where, f"folder/name {name!r} breaks the naming rule (a-z, 0-9, single hyphens, max 64)")
     if re.search(r"anthropic|claude", name):
         err(where, f"name {name!r} uses a reserved word (anthropic, claude)")
-    if fm.get("name", "") != name:
+    if fm.get("name", "") not in (name, None):  # None: only PyYAML could work the value out
         err(where, f"name {fm.get('name', '')!r} does not match folder {name!r}")
     desc = fm.get("description", "")
-    if not desc:
+    if desc == "":
         err(where, "empty description")
-    elif len(desc) > 1024:
+    desc = desc or ""
+    if len(desc) > 1024:
         err(where, f"description is {len(desc)} chars (max 1024)")
     if re.search(r"[<>]", desc):
         err(where, "description contains < or > (claude.ai upload rejects tag-like text)")
-    if len(fm.get("compatibility", "")) > 500:
+    if len(fm.get("compatibility") or "") > 500:
         err(where, f"compatibility is {len(fm['compatibility'])} chars (max 500)")
     for key in fm.get("keys", []):
         if key not in KNOWN_KEYS:
@@ -263,17 +677,30 @@ for name in names:
                                               [k.replace("_", "-") for k in KNOWN_KEYS], 1, 0.75)
             hint = f"; did you mean {close[0].replace('when-to-use', 'when_to_use')!r}?" if close else ""
             warn(where, f"unknown frontmatter key {key!r}{hint}")
-    listing = len(desc) + len(fm.get("when_to_use", ""))
+    listing = len(desc) + len(fm.get("when_to_use") or "")
     if listing > LISTING_CAP:
         warn(where, f"description + when_to_use is {listing} chars; Claude Code's listing cuts it at {LISTING_CAP}")
     nlines = text.count("\n") + (not text.endswith("\n"))
     if nlines > MAX_LINES:
         warn(where, f"{nlines} lines; keep SKILL.md under {MAX_LINES} and move detail into reference files")
-    if not re.search(r"^#{1,6}[ \t]+Feedback\b", without_code(body), re.M | re.I):
-        err(where, 'no "Feedback" heading (the README says every skill ends with one)')
+    # The heading must be one for every Markdown reader: a sample of it in what may be code is none.
+    offset = text[: len(text) - len(body)].count("\n")
+    feedback = re.compile(r"#{1,6}[ \t]+Feedback\b", re.I)
+    sure = without_blocks(body, strict=True)
+    if not any(feedback.match(line) for line in sure):
+        looks = [offset + n for n, line in enumerate(body.split("\n"), 1) if feedback.match(line)]
+        if looks:  # lines that look like the heading: the last one is named first, it is where a skill has it
+            also = f" (and line{'s' * (len(looks) > 2)} {', '.join(map(str, looks[:-1]))})" if looks[:-1] else ""
+            lost = ""
+            if offset + len(sure) < looks[-1]:
+                lost = (f" (from line {offset + len(sure) + 1} on the linter cannot tell: look there for a code fence "
+                        "that it cannot place, a tab behind quote markers, or lists 10 deep)")
+            err(f"{where}:{looks[-1]}", f'no "Feedback" heading that every Markdown reader shows: this line{also} may be '
+                f"read as code, raw HTML or part of a table{lost}")
+        else:
+            err(where, 'no "Feedback" heading (the README says every skill ends with one)')
     for m in unshipped_re.finditer(desc):
         err(where, f"description names unshipped skill {m.group(1)!r}")
-    offset = text[: len(text) - len(body)].count("\n")
     for m in unshipped_ref_re.finditer(body):
         # The marker must follow within a few words ("`x` skill (not included ...)").
         tail = " ".join(body[m.end():m.end() + len(MARKER) + 20].split())

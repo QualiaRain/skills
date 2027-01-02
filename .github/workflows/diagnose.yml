@@ -1,0 +1,32 @@
+# Temporary: shows why section 13_network of collect.ps1 sometimes stops under PowerShell 7. Removed with the fix.
+name: Diagnose
+on: push
+permissions:
+  contents: read
+jobs:
+  network:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - name: The first commands of the section, in fresh processes
+        shell: pwsh
+        run: |
+          $file = Join-Path $env:RUNNER_TEMP 'net.ps1'
+          Set-Content $file @'
+          $a = @(Get-NetAdapter -EA SilentlyContinue | Select-Object Name, Status)
+          try {
+              $r = @(Get-NetIPConfiguration -EA SilentlyContinue | Where-Object { $_.NetAdapter.Status -eq 'Up' } | ForEach-Object { "{0}: {1} {2} {3}" -f $_.InterfaceAlias, ($_.IPv4Address.IPAddress -join ','), ($_.IPv4DefaultGateway.NextHop -join ','), ($_.DNSServer.ServerAddresses -join ',') })
+              "ok: $($r.Count) up, adapters: $(($a | ForEach-Object { $_.Name + '=' + $_.Status }) -join '; ')"
+          } catch {
+              "FAILED, adapters: $(($a | ForEach-Object { $_.Name + '=' + $_.Status }) -join '; ')"
+              "$($_.Exception.GetType().FullName): $($_.Exception.Message) [$($_.FullyQualifiedErrorId)] inner: $($_.Exception.InnerException)"
+              $_.InvocationInfo.PositionMessage
+              $_.ScriptStackTrace
+          }
+          '@
+          foreach ($i in 1..15) { foreach ($exe in 'pwsh', 'powershell') { $out = & $exe -NoProfile -ExecutionPolicy Bypass -File $file 2>&1 | Out-String; "--- $i $exe $($out.Trim())" } }
+          exit 0

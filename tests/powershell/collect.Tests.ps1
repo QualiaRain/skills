@@ -98,7 +98,8 @@ Describe 'collect.ps1: a full sweep of this machine' {
         $index = @(Get-Content -LiteralPath (Join-Path $dir '_index.txt'))
         Write-Host ($index -join "`n")  # what each section costs, for the CI log
         $index.Count | Should -Be $sectionNames.Count
-        $index -match 'SECTION ERROR' | Should -BeNullOrEmpty
+        # The section files too, for the reason.
+        Select-String -Path (Join-Path $dir '*.txt') -Pattern 'SECTION ERROR' | ForEach-Object { $_.Line } | Should -BeNullOrEmpty
         $private = @($env:USERNAME, $env:COMPUTERNAME, 'C:\Program Files' | ForEach-Object { [regex]::Escape($_) }) + 'C:\\PROGRA~1', 'C:\\Users\\[^\\\r\n]*~\d'
         foreach ($f in Get-ChildItem -LiteralPath $dir) {
             $t = Get-Content -LiteralPath $f.FullName -Raw
@@ -471,6 +472,39 @@ Describe 'Section: redacts before writing, and indexes the file' {
         $written | Should -Match 'SECTION ERROR'
         $written | Should -Not -Match '(?i)jdoe|never printed'
         $script:index[0] | Should -Match 'SECTION ERROR$'
+    }
+
+    It 'loses only the statement that fails, not the rest of the section' {
+        # In a process of its own, as the sweep runs: Pester has a try around every test, and inside a try
+        # such an error ends the whole section.
+        $helper = Join-Path $TestDrive 'statement.ps1'
+        Set-Content -LiteralPath $helper -Encoding ASCII -Value @"
+. '$script:collect'
+`$OutDir = '$TestDrive'
+`$redaction = New-RedactionRules
+`$index = New-Object System.Collections.Generic.List[string]
+Section '95_statement' {
+    'before'
+    Get-Item -LiteralPath `$null -EA SilentlyContinue  # this error ignores -ErrorAction
+    [int]::Parse('x')
+    'after'
+}
+Section '95_throw' {
+    'before'
+    throw 'no more'
+    'after'
+}
+"@
+        & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File $helper | Out-Null
+        $written = Get-Content -LiteralPath (Join-Path $TestDrive '95_statement.txt') -Raw
+        $written | Should -Match '(?m)^before\r?$'
+        $written | Should -Match '(?m)^after\r?$'
+        $written | Should -Match "parameter 'LiteralPath'" -Because 'the error must be told'
+        $written | Should -Not -Match 'SECTION ERROR'
+        $written = Get-Content -LiteralPath (Join-Path $TestDrive '95_throw.txt') -Raw
+        $written | Should -Match '(?m)^before\r?$'
+        $written | Should -Not -Match '(?m)^after\r?$'
+        $written | Should -Match 'SECTION ERROR.*: no more'
     }
 
     It 'redacts a name that Trunc would cut in half' {

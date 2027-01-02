@@ -408,16 +408,16 @@ def main():
         total_errors += errors
         if last_err and not first_err:
             first_err = last_err
-        rate = hits / args.runs
-        fired = rate >= 0.5
-        ok = (fired == e["should_trigger"])
-        passed += ok
+        # A failed run says neither yes nor no, so a query that had one gets no verdict.
+        fired = None if errors else hits / args.runs >= 0.5
+        ok = None if errors else fired == e["should_trigger"]
+        passed += bool(ok)
         out.append({"id": idx + 1, "should_trigger": e["should_trigger"],
                     "hits": hits, "runs": args.runs, "errors": errors,
                     "fired": fired, "pass": ok,
                     "query": e["query"]})
         print("  [%s] %d/%d fired=%s expected=%s: %s"
-              % ("PASS" if ok else "FAIL", hits, args.runs, fired,
+              % ("VOID" if errors else "PASS" if ok else "FAIL", hits, args.runs, fired,
                  e["should_trigger"], e["query"][:64]))
     print("\nResults: %d/%d passed" % (passed, len(tasks)))
     if total_errors:

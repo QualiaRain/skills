@@ -474,12 +474,16 @@ class MainTests(EvalFileCase):
 
     def test_void_run_exits_3(self):
         def answer(query):
-            return trigger_probe.ProbeError("boom") if query == "q2" else True
-        self.assertEqual(self.run_main(GOOD, "--runs", "2", answer=answer), 3)
+            return trigger_probe.ProbeError("boom") if query in ("q2", "q4") else True
+        evals = GOOD + [{"query": "q4", "should_trigger": False}]
+        self.assertEqual(self.run_main(evals, "--runs", "2", answer=answer), 3)
         self.assertIn("RESULTS VOID", self.out)
         got = self.summary()
-        self.assertEqual((got["valid"], got["errors"], got["first_error"]), (False, 2, "boom"))
-        self.assertEqual([r["errors"] for r in got["results"]], [0, 2, 0])
+        self.assertEqual((got["valid"], got["errors"], got["first_error"]), (False, 4, "boom"))
+        self.assertEqual([r["errors"] for r in got["results"]], [0, 2, 0, 2])
+        # Nor is a failed run a "did not fire", which for q4 would be a pass.
+        self.assertEqual([(r["fired"], r["pass"]) for r in got["results"]], [(True, True), (None, None)] * 2)
+        self.assertEqual((got["passed"], self.out.count("[PASS]"), self.out.count("[VOID]")), (2, 2, 2))
 
     def test_low_score_is_a_measurement_and_exits_0(self):
         self.assertEqual(self.run_main(GOOD, "--runs", "1", answer=False), 0)

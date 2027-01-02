@@ -53,10 +53,11 @@ it from anywhere.
 `eval.json` is a list of `{"query": "...", "should_trigger": true|false}` — generate it with
 skill-creator's Step-1 guidance (8-10 realistic should-trigger, 8-10 tricky near-miss should-NOT;
 make them substantive multi-step asks — trivial one-step queries don't trigger skills regardless of
-description). Output: a per-query `[PASS|FAIL] hits/runs fired=… expected=…` table to stdout plus a
+description). Output: a per-query `[PASS|FAIL|VOID] hits/runs fired=… expected=…` table to stdout plus a
 JSON summary. A query "fired" if it triggered in ≥ half the runs (majority of 3). Exit status: 0 =
 measured (whatever the score), 1 = refused before any session starts (the message says why), 2 =
-`PREFLIGHT FAILED` or a wrong flag (argparse prints the usage), 3 = `RESULTS VOID`.
+`PREFLIGHT FAILED` or a wrong flag (argparse prints the usage), 3 = `RESULTS VOID` (a run failed; a
+query marked `VOID` has no verdict).
 
 Flags: `--eval-set` and `--skill-name` are required; `--runs` (default 3), `--workers` (default 6),
 `--model` (default: the CLI's default model), `--timeout` seconds per probe (default 70),

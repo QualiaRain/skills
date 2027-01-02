@@ -86,10 +86,21 @@ class VttToText(unittest.TestCase):
         text, _ = self.convert(HEADER + cues("Did you take it?", "No.", "No.", "10", "10"))
         self.assertEqual(text, "Did you take it? No. No. 10 10")
 
+    def test_broadcast_style_captions_give_each_line_once(self):
+        # No word timestamps, but each cue starts with the last line of the one before.
+        text, _ = self.convert(HEADER + cues("GOOD EVENING.", "GOOD EVENING.\nOUR TOP STORY", "OUR TOP STORY\nIS THE WEATHER."))
+        self.assertEqual(text, "GOOD EVENING. OUR TOP STORY IS THE WEATHER.")
+        text, _ = self.convert(HEADER + cues("one\ntwo\nthree", "two\nthree\nfour", "three\nfour\nfour"))
+        self.assertEqual(text, "one two three four four")
+
     def test_rolling_captions_give_each_line_once(self):
         lines = ["so today we look at this", "and then we try that one", "which is where it ends"]
         text, _ = self.convert(HEADER + rolling(lines, 0.3))
         self.assertEqual(text, " ".join(lines))
+
+    def test_a_word_said_twice_is_kept_in_rolling_captions(self):
+        text, _ = self.convert(HEADER + rolling(["are you sure", "yes", "yes", "yes", "then go"], 0.3))
+        self.assertEqual(text, "are you sure yes yes yes then go")
 
     def test_numbered_cues_lose_their_numbers(self):
         text, _ = self.convert("WEBVTT\n\n1\n00:00:00.000 --> 00:00:01.000\nfirst cue\n\n"

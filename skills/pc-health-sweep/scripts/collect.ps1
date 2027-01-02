@@ -36,6 +36,9 @@ function Read-RedactionConfig([string]$Path) {
         if ($cfg -isnot [System.Management.Automation.PSCustomObject] -or -not ($cfg.PSObject.Properties['fenced_dirs'] -or $cfg.PSObject.Properties['fenced_drives'])) {
             throw "Redaction config '$Path' has neither fenced_dirs nor fenced_drives - refusing to run a sweep without the redaction you configured."
         }
+        # Nor may a good key hide a misspelt one. Other keys can belong to a hook that reads the same file.
+        $typo = @($cfg.PSObject.Properties.Name | Where-Object { $_ -like 'fenced*' -and $_ -notin 'fenced_dirs', 'fenced_drives' })
+        if ($typo) { throw "Redaction config '$Path' has the key '$($typo[0])', and only fenced_dirs and fenced_drives are read - refusing to run a sweep without the redaction you configured." }
     }
     return $cfg
 }

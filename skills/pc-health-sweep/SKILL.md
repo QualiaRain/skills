@@ -85,8 +85,8 @@ The collector redacts every section file before writing it (the last console lin
   `[FENCED-NAME]`), and a fenced drive letter is excluded from volume queries. Names contain spaces, so
   an unquoted fenced path takes the text after it too, up to a double space. Write folders with `/`, and
   drives as `"X:"`; a bare `"X"` is treated the same.
-- **Fail closed:** if the config file exists but is unreadable, malformed or has neither key, the script refuses to
-  run rather than write unredacted output. If the file is absent, it runs with the baseline only and
+- **Fail closed:** if the config file exists but is unreadable, malformed, has neither key or misspells one
+  (`fenced_dir`), the script refuses to run rather than write unredacted output. If the file is absent, it runs with the baseline only and
   says so - tell the owner, and ask whether any folder should be added before you share the output.
 
 ## Scope rules, non-negotiable

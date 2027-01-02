@@ -18,25 +18,27 @@ def seconds(h, m, s):
 def parse(raw):
     """Return (text, end of the last cue, start time of every word that has one)."""
     lines = raw.splitlines()
-    rolling = re.search("<" + STAMP + ">", raw)
-    out, starts, start, end = [], set(), None, 0.0
-    for i, line in enumerate(lines):
-        timing = TIMING.match(line)
-        if timing:
-            start, end = seconds(*timing.groups()[:3]), max(end, seconds(*timing.groups()[3:]))
-            continue
-        if start is None:  # still in the header (WEBVTT, Kind:, Language: xx)
-            continue
-        inline = re.findall("<" + STAMP + ">", line)
-        if inline:  # the first word of a tagged line carries no tag: it starts with the cue
-            starts.update([start], (seconds(*t) for t in inline))
-        # Tags first, entities second, so an escaped "&lt;b&gt;" in speech is not taken for a tag.
-        line = html.unescape(re.sub(r"<[^>]+>", "", line)).strip()
-        if line.isdigit() and i + 1 < len(lines) and TIMING.match(lines[i + 1]):
-            continue  # a cue number; any other bare number was spoken
-        # Auto-captions (the ones with word timestamps) roll: a line shows up in up to three cues in a row.
-        if line and not (rolling and out and line == out[-1]):
-            out.append(line)
+    auto = re.search("<" + STAMP + ">", raw) is not None  # only auto-captions have word timestamps
+    out, starts, end = [], set(), 0.0
+    cues = [i for i, line in enumerate(lines) if TIMING.match(line)]
+    for at, after in zip(cues, cues[1:] + [None]):  # what comes before the first cue is the header
+        timing = TIMING.match(lines[at]).groups()
+        start, end = seconds(*timing[:3]), max(end, seconds(*timing[3:]))
+        body = lines[at + 1:after]
+        if after and body and body[-1].strip().isdigit():
+            body.pop()  # the number of the next cue; any other bare number was spoken
+        cue = []
+        for line in body:
+            inline = re.findall("<" + STAMP + ">", line)
+            if inline:  # the first word of a tagged line carries no tag: it starts with the cue
+                starts.update([start], (seconds(*t) for t in inline))
+            # Tags first, entities second, so an escaped "&lt;b&gt;" in speech is not taken for a tag.
+            cue.append(html.unescape(re.sub(r"<[^>]+>", "", line)).strip())
+        cue = [line for line in cue if line]
+        # Captions roll: a cue repeats the last line before its new one, or lines in taller captions.
+        # A cue with no new line is a step of the rolling in auto-captions, and real speech in all others.
+        most = min(len(out), 1 if auto else len(cue) - 1)
+        out += cue[next((n for n in range(most, 0, -1) if cue[:n] == out[-n:]), 0):]
     return re.sub(r"\s+", " ", " ".join(out)), end, sorted(starts)
 
 

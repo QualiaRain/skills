@@ -191,6 +191,24 @@ class ValidateTest(unittest.TestCase):
             with self.subTest(step=step):
                 self.write(WORKFLOW, (before.rstrip("\n") + "\n" + step).encode("utf-8"))
                 self.assertPasses()
+                self.assertEqual(lint(self.root, pyyaml=False)[0], 0)
+        other = os.path.join(".github", "workflows", "other.yml")
+        self.write(WORKFLOW, before.encode("utf-8"))
+        for text in ("defaults:\n  run:\n    working-directory: %s\njobs:\n  a:\n    steps:\n      - run: python3 -m unittest test_watch_issue\n" % folder,
+                     "jobs:\n  a:\n    steps:\n      - run: |\n          cd %s\n          python3 -m unittest \\\n            test_watch_issue\n" % folder):
+            with self.subTest(text=text):
+                self.write(other, text.encode("utf-8"))
+                self.assertPasses()
+        for text in ("on:\n  push:\n    paths:\n      - %s/test_watch_issue.py\njobs: {}\n" % folder,  # named, but not run
+                     "on: push\njobs:\n  a:\n    steps:\n      - run: ruff check %s/test_watch_issue.py\n" % folder,
+                     "on: push\njobs:\n  a:\n    steps:\n      - run: |\n          cd %s\n          # python3 -m unittest test_watch_issue\n" % folder,
+                     # another job's folder
+                     "on: push\njobs:\n  a:\n    defaults:\n      run:\n        working-directory: %s\n    steps:\n      - run: ls\n" % folder):
+            with self.subTest(text=text):
+                self.write(other, text.encode("utf-8"))
+                self.assertFails("skills/pc-health-sweep/scripts/test_watch_issue.py: not run by any workflow")
+        self.write(other, b"jobs: [\n")
+        self.assertFails("other.yml: not valid YAML")
 
     def test_lists_of_skills(self):
         form = os.path.join(".github", "ISSUE_TEMPLATE", "skill-report.yml")
@@ -364,6 +382,9 @@ class InputFormsTest(unittest.TestCase):
                             (self.NAME + "description: Watch PR #12 and reply.", "' #'"),
                             (self.NAME + "description: Watch a thread\n  and PR #12 too.", "' #'"),
                             (self.NAME + "description:\n  Watch PR #12 and reply.", "' #'"),
+                            (self.NAME + "description: Watch\n\n  PR #12 too.", "' #'"),
+                            (self.NAME + '"description": Watch PR #12 too.', "' #'"),
+                            (self.NAME + "description: !!str Watch PR #12 too.", "' #'"),
                             (self.NAME + "description: Watch.\nlicense: MIT: Expat", "not valid YAML"),
                             (self.NAME + 'description: "Watch\n  # <tag> too."', "contains < or >"),  # no comment in quotes
                             # Only an indented line carries a plain or block value on.
@@ -617,10 +638,13 @@ class InputFormsTest(unittest.TestCase):
                      "Anything under C:\\Users\\ or /home/ counts; so does `~/.claude/skills/`.\n", "Ask the owner; they decide.\n",
                      # not a home folder, or not a person's
                      "`src/home/page.tsx`, https://docs.example.com/home/intro, `gh api /users/OWNER/repos`\n",
-                     "/home/linuxbrew/.linuxbrew/bin, /Users/Shared/x, /home/runner/work, C:\\Users\\Public\\x\n"):
+                     "/home/linuxbrew/.linuxbrew/bin, /Users/Shared/x, /home/runner/work, C:\\Users\\Public\\x\n",
+                     "GET /api/v1/users/bob, ../users/bob, https://example.com/t/users/bob, /mnt/c/Users/<you>/x\n"):
             with self.subTest(body=body):
                 self.assertEqual(self.verdict(body=body), "OK: 1 skills valid.\n")
-        for body in ("Open C:\\Users\\jsmith\\x.\n", "`/home/jsmith/x`\n", "See /Users/jane.smith.\n", '"C:\\\\Users\\\\jsmith"\n'):
+        for body in ("Open C:\\Users\\jsmith\\x.\n", "`/home/jsmith/x`\n", "See /Users/jane.smith.\n", '"C:\\\\Users\\\\jsmith"\n',
+                     "cd /c/Users/jsmith\n", "cd /mnt/c/Users/jsmith/x\n", "cmd //c/Users/jsmith/x\n", "/cygdrive/c/users/jsmith\n",
+                     "C:\\USERS\\jsmith\n", "file:///home/jsmith/x\n", "gcc -I/home/jsmith/inc\n"):
             with self.subTest(body=body):
                 self.assertIn("SKILL.md:6: home folder of a person", self.verdict(body=body))
                 self.write("skills/demo/references/r.md", "\n" + body)

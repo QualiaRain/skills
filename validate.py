@@ -82,9 +82,13 @@ LINKS = (re.compile(r"\]\(\s*%s\s*\)" % TARGET_TITLE),
          re.compile(r"^ {0,3}\[(?!\^)(?:\\.|[^\[\]\\])+\]:[ \t]*%s[ \t]*$" % TARGET_TITLE, re.M))
 
 # A public pack shows no one's home folder: what follows is a placeholder (<you>, [name], $USER) or a
-# stand-in word. "He" and "his" are how notes about one person got in before.
-HOME_FOLDER = re.compile(r"(?:[A-Za-z]:[\\/]+[Uu]sers[\\/]+|(?<![\w.~/-])/(?:home|Users|c/Users)/)(?!(?i:you|me|user|username"
-                         r"|name|owner|public|default|shared|runner|linuxbrew|node|vscode|ubuntu)\b)[A-Za-z][\w.-]*")
+# stand-in word. The places: C:\Users\; /c/Users/, //c/Users/ and /cygdrive/c/Users/ (Git Bash) or
+# /mnt/c/Users/ (WSL); /home/ and /Users/. All but the first only where a path starts, so not in
+# src/home/page.tsx, but in file:///home/ and -I/home/. "He" and "his" are how notes about one person got in before.
+HOME_FOLDER = re.compile(r"(?:[A-Za-z]:[\\/]+(?i:users)[\\/]+|(?<![\w.~/-])(?:/mnt|/cygdrive|/)?/[A-Za-z]/(?i:users)/"
+                         r"|(?:(?<![\w.~/-])|(?<=file://)|(?<=\W-[A-Za-z]))/(?:home|Users)/)"
+                         r"(?!(?i:you|me|user|username|name|owner|public|default|shared|runner|linuxbrew|node|vscode|ubuntu)\b)"
+                         r"[A-Za-z][\w.-]*")
 ONE_PERSON = re.compile(r"\b(?:he|his|him|himself|she|her|hers|herself)\b", re.I)
 
 errors = []
@@ -234,16 +238,21 @@ def parse_frontmatter(fm_text):
     """Return (fields, problem): the text fields (name, description, when_to_use, compatibility;
     None where only PyYAML could work the text out) plus "keys", every top-level key; and why a
     YAML loader would reject the frontmatter, or None."""
-    plain = re.search(r"""^description[ \t]*:(?:[ \t]+(?=\S)|[ \t]*\n[ \t]+)(?![ \t"'>|*&!\[{#])(.*(?:\n[ \t]+(?![ \t#]).*)*)""", fm_text, re.M)
-    if plain and re.search(r"\s#", plain.group(1)):
-        return {}, CUT_SHORT
     if yaml is not None:
         try:
-            data = yaml.safe_load(fm_text)
+            loader = yaml.SafeLoader(fm_text)
+            top = loader.get_single_node()
+            data = loader.construct_document(top) if top else None
         except Exception as e:  # not only YAMLError: an impossible date, a \U escape that is no character, a lone "!!int"
             return {}, " ".join(str(e).split())
         if not isinstance(data, dict):
             return {}, "frontmatter is not a key: value mapping"
+        for key, val in top.value:
+            # Behind a value without quotes, the rest of the line can only be a comment. An alias stands for
+            # text above the key, where a comment is meant as one.
+            if key.value == "description" and isinstance(val, yaml.ScalarNode) and val.style is None and val.value \
+                    and val.start_mark.index > key.start_mark.index and re.match(" +#", fm_text[val.end_mark.index:]):
+                return {}, CUT_SHORT
         fields = {"keys": [str(k) for k in data]}
         for key in TEXT_KEYS:
             val = data.get(key)
@@ -255,8 +264,8 @@ def parse_frontmatter(fm_text):
                 return {}, f"{key}: YAML reads this as a number; quote it"
         return fields, None
 
-    # No PyYAML: catch the common mistakes. Don't reject what a YAML loader accepts, except a tag
-    # other than !!str.
+    # No PyYAML: catch the common mistakes. Don't reject what a YAML loader accepts, except a plain
+    # description with " #", which it would silently cut short there, and a tag other than !!str.
     # A value that can't be worked out here (an alias to an anchor that is not on a top-level key
     # with text behind it) comes back as None, and goes unchecked.
     entries = []  # [key, value, where the value starts: "block", "inline" or "below", anchor and tag, line]
@@ -309,7 +318,9 @@ def parse_frontmatter(fm_text):
             val = anchors.get(alias)
         elif kind == "inline" and key in TEXT_KEYS and re.match(r"[\[\]{}&*!|>%@`,]|[-?:](?: |$)", val):
             return fields, f"{key}: starts with {val[0]}, which YAML reads as syntax; quote it or use >-"
-        elif kind == "inline" and val[0] not in "[{&*!|>":
+        elif val and (kind == "inline" or kind == "below" and key in TEXT_KEYS) and val[0] not in "[{&*!|>":
+            if key == "description" and " #" in val:
+                return fields, CUT_SHORT
             val = val.split(" #", 1)[0].rstrip()
             if re.search(r":(?:[ \t]|$)", val):  # a no-break space is no space to YAML
                 return fields, f"{key}: plain value contains ': '; quote it or use >-"
@@ -907,28 +918,58 @@ for key, owners in sorted(eval_claims.items()):
         err(owners[1][0], f"case {owners[1][1]}: {owners[0][0].split('/')[1]} also says this query "
                           "should trigger it; one query cannot route to two skills")
 
-# A test file nobody runs protects nothing. A step of a workflow under .github/workflows/ must name
-# every test_*.py (Python unittest) and every *.test.js (node --test), and its folder, since two
-# skills may have test files of the same name. A *.Tests.ps1 (Pester) counts as
-# run when a workflow names it, or names a .ps1 runner in its folder or a folder above it (Pester
-# finds tests under the path it is given, subfolders included).
+# A test file nobody runs protects nothing. Some step of a workflow under .github/workflows/ must run
+# every test_*.py (Python unittest) and every *.test.js (node --test): one line of its commands names
+# the program and the file, by its path or from inside its folder, since two skills may have test files
+# of the same name. A *.Tests.ps1 (Pester) counts as run when a step names it, or names a .ps1 runner in
+# its folder or a folder above it (Pester finds tests under the path it is given, subfolders included).
+RUNS_TESTS = re.compile(r"(?<![\w.-])(?:python[\d.]*|py|pytest|unittest|node)(?![\w/-])", re.I)
+SHELL_COMMENT = re.compile(r"(?m)(?:^|(?<=[ \t]))#.*$")
+
+
+def at(node, *keys):
+    """What YAML has at node[key][key]..., or None where a level is missing or is no mapping."""
+    for key in keys:
+        node = node.get(key) if isinstance(node, dict) else None
+    return node
+
+
 wf_dir = os.path.join(ROOT, ".github", "workflows")
 if os.path.isdir(wf_dir):
-    workflows = "".join(read(f".github/workflows/{f}") or "" for f in sorted(os.listdir(wf_dir))
-                        if f.endswith((".yml", ".yaml")))
-    workflows = re.sub(r"(?m)(?:^|(?<=[ \t]))#.*$", "", workflows)  # a step in a comment runs nothing
+    steps = []  # (the folder it starts in, its commands)
+    for f in sorted(os.listdir(wf_dir)):
+        if not f.endswith((".yml", ".yaml")):
+            continue
+        text = read(f".github/workflows/{f}") or ""
+        if yaml is None:  # only an estimate: a list item with a command in it, started in any folder the file names
+            text = SHELL_COMMENT.sub("", text)
+            steps += [(text, item) for item in re.split(r"(?m)^\s*- ", text) if "run:" in item]
+            continue
+        try:
+            workflow = yaml.safe_load(text)
+        except Exception as e:
+            err(f".github/workflows/{f}", "not valid YAML: " + " ".join(str(e).split()))
+            continue
+        jobs = at(workflow, "jobs")
+        for job in jobs.values() if isinstance(jobs, dict) else []:
+            for step in at(job, "steps") if isinstance(at(job, "steps"), list) else []:
+                folder = (at(step, "working-directory") or at(job, "defaults", "run", "working-directory")
+                          or at(workflow, "defaults", "run", "working-directory"))
+                commands = SHELL_COMMENT.sub("", str(at(step, "run") or ""))
+                steps.append((str(folder or ""), re.sub(r"[\\`]\n", " ", commands)))  # \ or ` joins two lines
+    all_commands = "\n".join(commands for _, commands in steps)
 
-    steps = re.split(r"(?m)^\s*- ", workflows)
-    for folder in re.findall(r"(?m)^\s*defaults:\s*\n\s*run:\s*\n(?:\s*shell:.*\n)?\s*working-directory:\s*(\S+)", workflows):
-        steps = [step + "\n" + folder for step in steps]
-
-    def named(word, text=workflows):
+    def named(word, text=all_commands):
         return re.search(r"(?<![\w-])" + re.escape(word) + r"(?![\w/-])", text) is not None
 
     def run_by_a_step(rel, *words):
         folder = os.path.dirname(rel)
-        return any(named(rel, step) or (not folder or named(folder, step) or named(folder + "/", step))
-                   and any(named(w, step) for w in words) for step in steps)
+        for start, commands in steps:
+            inside = not folder or any(named(d, start + "\n" + commands) for d in (folder, folder + "/"))
+            for line in filter(RUNS_TESTS.search, commands.split("\n")):
+                if named(rel, line) or inside and any(named(w, line) for w in words):
+                    return True
+        return False
 
     def pester_runner_named(dirpath):
         # A runner is a .ps1 that calls Invoke-Pester and that a workflow names by its path. The

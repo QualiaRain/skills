@@ -690,6 +690,8 @@ class MainTests(unittest.TestCase):
         self.assertTrue(last.startswith("VERDICT: FAIL"), last)
         self.assertIn(str(asked), last)
         self.assertIn(f"reports {reported} DPI", last)
+        [payload] = [json.loads(line) for line in out.splitlines() if line.startswith("{")]
+        self.assertFalse(payload["ok"])
         self.assertEqual(len(mouse.set_frames), 1)
         return last
 

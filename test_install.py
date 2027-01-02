@@ -263,6 +263,12 @@ class Scenarios:
         self.install()
         self.assertInstalled("1600 dpi")
 
+    def test_run_that_stops_between_two_skills_says_where_replaced_folders_are(self):
+        self.put(os.path.join(self.skills, "alpha", "SKILL.md"), "my own alpha")
+        self.left_by_previous_version("1600 dpi")
+        out = self.install(fail="aside", code=1)
+        self.assertIn(self.replaced()[0], out)
+
     def test_deleted_baseline_does_not_come_back(self):
         self.left_by_previous_version("1600 dpi")
         self.install()

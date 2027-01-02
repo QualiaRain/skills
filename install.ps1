@@ -68,7 +68,10 @@ foreach ($d in Get-ChildItem -LiteralPath $src -Directory) {  # literal: a [ ] i
       try {
         if (Test-Path $target) { Remove-Item $target -Recurse -Force }
         if (Test-Path $was) { [IO.Directory]::Move($was, $target) }
-      } catch { $state = "$target is incomplete; a copy you had before is in $was" }
+      } catch {
+        $state = "$target is incomplete, so delete it before you run this again"
+        if (Test-Path $was) { $state += " (the copy you had is in $was)" }
+      }
     }
     Write-Warning "$($d.Name): not installed ($why); $state. Close any program using files in $target or fix the problem, then run the same command again."
     # Only a stage this run started: one it could not set aside may hold the only baseline.md.

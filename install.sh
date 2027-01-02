@@ -13,17 +13,18 @@ preserve=(baseline.md)
 stamp="$(date -u +%Y%m%d%H%M%S)-$$"  # UTC: local time jumps back when summer time ends, and the newest must sort last
 mkdir -p "$dst"
 replaced="$work/replaced-$stamp"
-n=0; skipped=(); stage=""
+n=0; skipped=(); stage=""; doing=""
 # On failure, drop the unfinished stage; the installed folder is still in place, or is put back.
 on_exit() {
+  if [ -n "$doing" ]; then echo "install: $doing was not replaced. Fix the problem, then run the same command again." >&2; fi
   if [ -n "$stage" ]; then
     if { [ -e "$replaced/$name" ] || [ -L "$replaced/$name" ]; } && [ ! -e "$target" ]; then
       mv "$replaced/$name" "$target" || echo "install: the copy you had is in $replaced/$name" >&2
     fi
-    rmdir "$replaced" 2>/dev/null || true
-    if [ -d "$replaced" ]; then echo "install: the folders replaced before that are in $replaced" >&2; fi
-    echo "install: $name was not replaced. Fix the problem, then run the same command again." >&2; rm -rf "$stage"
+    rm -rf "$stage"
   fi
+  rmdir "$replaced" 2>/dev/null || true
+  if [ -n "$doing" ] && [ -d "$replaced" ]; then echo "install: the folders this run replaced before it are in $replaced" >&2; fi
   rmdir "$work" 2>/dev/null || true  # only if nothing is left in it
 }
 trap on_exit EXIT
@@ -32,6 +33,7 @@ for d in "$src"/*/; do
   target="$dst/$name"
   # -L: a link whose target is away for now (an unmounted drive) is an installed skill too.
   if { [ -e "$target" ] || [ -L "$target" ]; } && [ "${FORCE:-0}" != "1" ]; then skipped+=("$name"); continue; fi
+  doing="$name"
   # Build the new copy first and swap it in only once it is complete, so a failed copy (disk full,
   # permissions) leaves the installed skill and its baseline.md untouched.
   mkdir -p "$work"
@@ -56,7 +58,7 @@ for d in "$src"/*/; do
     if [ "$from" != "$target/$k" ]; then echo "$name: $k was missing, so it was taken from an earlier unfinished install" >&2; fi
   done
   if [ -e "$target" ] || [ -L "$target" ]; then mkdir -p "$replaced"; mv "$target" "$replaced/$name"; fi
-  mv "$stage" "$target"; stage=""
+  mv "$stage" "$target"; stage=""; doing=""
   n=$((n+1))
   # Everything worth keeping is in place. Rename the leftovers so they are not searched again:
   # otherwise a baseline.md you delete later would come back on the next FORCE=1.

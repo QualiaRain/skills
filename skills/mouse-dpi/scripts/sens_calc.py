@@ -157,7 +157,8 @@ FORMULAS = {
 # these, because injected input there puts the player's account at risk.
 NO_SPIN = {
     "valorant": "Vanguard",
-    # https://www.arcraiders.com/news/ensuring-fair-play (2026-05-07)
+    # "Uses Kernel Level Anti-Cheat: Denuvo" on https://store.steampowered.com/app/1808500 (read 2027-01-02;
+    # the developer's post of 2026-05-07 still named Easy Anti-Cheat, and a test of a new one)
     "arcraiders": "Denuvo Anti-Cheat",
 }
 

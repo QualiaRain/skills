@@ -270,7 +270,8 @@ Describe 'Read-RedactionConfig (fail closed)' {
 
     It 'throws when the config parses but names no fence: <Content>' -ForEach @(
         @{ Content = '' }, @{ Content = '  ' }, @{ Content = 'null' }, @{ Content = '["D:/Private"]' }, @{ Content = '"D:/Private"' },
-        @{ Content = '42' }, @{ Content = '{}' }, @{ Content = '{ "fenced_dir": ["D:/Private"] }' }
+        @{ Content = '42' }, @{ Content = '{}' }, @{ Content = '{ "fenced_dir": ["D:/Private"] }' },
+        @{ Content = '{ "fenced_dirs": ["D:/Private"], "fenced_drive": ["X:"] }' }
     ) {
         $p = Join-Path $TestDrive 'shape.json'
         [IO.File]::WriteAllText($p, $Content)
@@ -281,6 +282,7 @@ Describe 'Read-RedactionConfig (fail closed)' {
         @{ Content = '{ "fenced_drives": ["Q:"] }'; Dirs = 0; Drives = 1 }
         @{ Content = '{ "fenced_dirs": [] }'; Dirs = 0; Drives = 0 }
         @{ Content = '{ "fenced_dirs": ["D:/Clients"], "other": 1 }'; Dirs = 1; Drives = 0 }
+        @{ Content = '{ "Fenced_Dirs": ["D:/Clients"], "fenced_drives": ["Q:"], "note": "fenced" }'; Dirs = 1; Drives = 1 }
     ) {
         $p = Join-Path $TestDrive 'valid.json'
         [IO.File]::WriteAllText($p, $Content)

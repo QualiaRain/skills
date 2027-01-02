@@ -193,7 +193,7 @@ Describe 'Redact: built-in layer (profile path, user, host, domain)' {
         $r = New-TestRules -UserName 'al' -ComputerName 'BOX1' -UserDomain 'BOX1'
         $out = Redact 'also all; al; C:\Users\al\Desktop' $r
         $out | Should -Be 'also all; al; %USERPROFILE%\Desktop'
-        Redact '\Device\HarddiskVolume3\Users\al\x.exe' $r | Should -Be '%USERPROFILE%\x.exe'
+        Redact 'C:\Users\alice\x.exe' $r | Should -Be 'C:\Users\alice\x.exe'
     }
 
     It 'returns null and empty input unchanged' {
@@ -232,38 +232,47 @@ Describe 'Redact: fenced folders (-RedactDirs and fenced_dirs)' {
                 Redact "$p\bank statement.pdf" $r | Should -Be '[FENCED]' -Because "$fence is fenced and $p is that folder"
             }
             Redact "$parent\other.pdf" $r | Should -Be "$parent\other.pdf"
+            Redact "`"/mnt/c/x/$leaf/bank statement.pdf`"" $r | Should -Be '"/mnt/c/x/[FENCED-NAME]"'
+            $env:TEST_SHORT = "$parent\$leaf"  # as TEMP often is
+            try { Redact '"%TEST_SHORT%\bank statement.pdf"' (New-TestRules -RedactDirs $fence) | Should -Be '"[FENCED]"' }
+            finally { Remove-Item Env:TEST_SHORT }
         }
     }
 
-    It 'finds a fenced folder that is written without its drive letter: <Line>' -ForEach @(
-        @{ Line = 'The name of the file is "\Clients\Acme\plan.docx".'; Want = 'The name of the file is "[FENCED]".' } # NTFS events
-        @{ Line = '[PROCESS] \Device\HarddiskVolume5\Clients\Acme\plan.exe'; Want = '[PROCESS] [FENCED]' }          # powercfg /requests
-        @{ Line = '\\?\Volume{1b2c-3d}\Clients\Acme\x.db'; Want = '\\?[FENCED]' }
-        @{ Line = 'wsl.exe -e "/mnt/d/Clients/Acme/run.sh"'; Want = 'wsl.exe -e "[FENCED]"' }
-        @{ Line = 'bash "/d/Clients/Acme/run.sh"'; Want = 'bash "[FENCED]"' }
-        @{ Line = '"\\nas\d$\Clients\Acme\x.pdf"'; Want = '"\\nas\[FENCED]"' }
-        # A folder of that name on another drive keeps the rest of its path.
-        @{ Line = 'C:\Clients\x.exe'; Want = 'C:\[FENCED-NAME]\x.exe' }
+    It 'cuts any other path at a folder with the name of a fenced one: <Line>' -ForEach @(
+        @{ Line = 'The name of the file is "\Clients\Acme\plan.docx".'; Want = 'The name of the file is "\[FENCED-NAME]".' }      # NTFS events
+        @{ Line = '[PROCESS] \Device\HarddiskVolume5\Clients\Acme\a b.exe'; Want = '[PROCESS] \Device\HarddiskVolume5\[FENCED-NAME]' } # powercfg /requests
+        @{ Line = '\\?\Volume{1b2c-3d}\Clients\Acme\x.db'; Want = '\\?\Volume{1b2c-3d}\[FENCED-NAME]' }
+        @{ Line = 'wsl.exe -e "/mnt/d/Clients/Acme/run.sh" -v'; Want = 'wsl.exe -e "/mnt/d/[FENCED-NAME]" -v' }
+        @{ Line = '"\\nas\d$\Clients\Acme\x.pdf"'; Want = '"\\nas\d$\[FENCED-NAME]"' }
+        @{ Line = '"%HOMEDRIVE%%HOMEPATH%\Clients\Acme\sync.vbs"'; Want = '"%HOMEDRIVE%%HOMEPATH%\[FENCED-NAME]"' }
+        @{ Line = '& "C:\Users\$env:USERNAME\Clients\Acme\sync.ps1"'; Want = '& "C:\Users\$env:USERNAME\[FENCED-NAME]"' }
+        @{ Line = 'E:\Backup\Clients\Acme plan.pdf   12 KB'; Want = 'E:\Backup\[FENCED-NAME]   12 KB' }
+        @{ Line = 'C:\ClientsApp\x.exe "C:\My Clients\y.exe"'; Want = 'C:\ClientsApp\x.exe "C:\My Clients\y.exe"' }
     ) {
         Redact $Line (New-TestRules -RedactDirs 'D:/Clients') | Should -Be $Want
     }
 
-    It 'finds a fenced folder behind a variable, as tasks and startup entries keep it' {
-        $r = New-TestRules -RedactDirs "$env:USERPROFILE/Private"
-        Redact 'wscript.exe "%USERPROFILE%\Private\diary sync.vbs"' $r | Should -Be 'wscript.exe "[FENCED]"'
-        Redact 'powershell -File $env:userprofile\Private\sync.ps1' $r | Should -Be 'powershell -File [FENCED]'
-        Redact '"%USERPROFILE%\Music\a.mp3"' $r | Should -Be '"%USERPROFILE%\Music\a.mp3"'
-        # The fence can also be the variable's folder itself, or a folder above it.
+    It 'does so for a short name too' {
+        $r = New-TestRules -RedactDirs 'D:/Tax', 'D:/Pro', 'D:/Dev'
+        Redact '"/mnt/d/Tax/2025.pdf" \Device\HarddiskVolume3\Program Files\Taxonomy\x.exe' $r |
+            Should -Be '"/mnt/d/[FENCED-NAME]" \Device\HarddiskVolume3\Program Files\Taxonomy\x.exe'
+    }
+
+    It 'keeps the paths in the profile when a fenced folder has the name of the user' {
+        Redact 'C:\Users\jdoe\AppData\x.log E:\old\jdoe\x.log' (New-TestRules -RedactDirs 'D:/jdoe') | Should -Be '%USERPROFILE%\AppData\x.log E:\old\[FENCED-NAME]'
+    }
+
+    It 'finds a variable that stands for a fenced folder, or for a place in it, as tasks and startup entries keep it' {
         $r = New-TestRules -RedactDirs "$env:USERPROFILE/"
-        Redact '"%USERPROFILE%\Music\a.mp3" "%APPDATA%\x.ini" %windir%\y.exe' $r | Should -Be '"[FENCED]" "[FENCED]" %windir%\y.exe'
+        foreach ($v in '%USERPROFILE%', '%APPDATA%', '%HOMEPATH%', '$env:userprofile', '${env:USERPROFILE}', '$HOME') {
+            Redact "wscript.exe `"$v\Tax 2025\a.vbs`" -q" $r | Should -Be 'wscript.exe "[FENCED]" -q' -Because "$v is in the profile"
+        }
+        Redact '%windir%\y.exe $env:HOMESTEAD\z.exe' $r | Should -Be '%windir%\y.exe $env:HOMESTEAD\z.exe'
+        Redact '"%USERPROFILE%\Music\a.mp3"' (New-TestRules -RedactDirs "$env:USERPROFILE/Private") | Should -Be '"%USERPROFILE%\Music\a.mp3"'
         $env:TEST_VAULT = 'X:\Vault'
         try { Redact '"%TEST_VAULT%\Tax\a.pdf"' (New-TestRules -Config ([pscustomobject]@{ fenced_drives = @('X:') })) | Should -Be '"[FENCED]"' }
         finally { Remove-Item Env:TEST_VAULT }
-    }
-
-    It 'does not take \Device for a fenced D:\Dev' {
-        $line = '[PROCESS] \Device\HarddiskVolume3\Windows\x.exe'
-        Redact $line (New-TestRules -RedactDirs 'D:/Dev') | Should -Be $line
     }
 
     It 'does not reach into the next line, or touch an unfenced path with spaces' {
@@ -279,8 +288,9 @@ Describe 'Redact: fenced folders (-RedactDirs and fenced_dirs)' {
         @($r.ExcludedLetters) | Should -Be @('D')
     }
 
-    It 'refuses a config folder that can never match: <Json>' -ForEach @(
-        @{ Json = '{"fenced_dirs": ["D:\taxes\returns"]}' }, @{ Json = '{"fenced_dirs": ["D:\backup\finance"]}' }, @{ Json = '{"fenced_dirs": [{"path": "D:/taxes"}]}' }
+    It 'refuses a folder that can never match: <Json>' -ForEach @(
+        @{ Json = '{"fenced_dirs": ["D:\taxes\returns"]}' }, @{ Json = '{"fenced_dirs": ["D:\backup\finance"]}' }, @{ Json = '{"fenced_dirs": [{"path": "D:/taxes"}]}' },
+        @{ Json = '{"fenced_dirs": ["D:/taxes/*"]}' }, @{ Json = '{"fenced_dirs": ["D:taxes"]}' }, @{ Json = '{"fenced_dirs": ["~taxes"]}' }
     ) {
         { New-TestRules -Config ($Json | ConvertFrom-Json) } | Should -Throw '*refusing to run*'
     }
@@ -298,13 +308,19 @@ Describe 'Redact: fenced folders (-RedactDirs and fenced_dirs)' {
 
     It 'replaces the fenced leaf name in path context only' {
         $r = New-TestRules -RedactDirs 'D:/Clients/Acme'
-        Redact 'copy in E:\backup\Acme\x.zip' $r | Should -Be 'copy in E:\backup\[FENCED-NAME]\x.zip'
+        Redact 'copy in "E:\backup\Acme\x.zip" and E:\Acme' $r | Should -Be 'copy in "E:\backup\[FENCED-NAME]" and E:\[FENCED-NAME]'
         Redact 'Acme column stays' $r | Should -Be 'Acme column stays'
     }
 
     It 'expands ~ to the home folder, and the fenced pattern wins over %USERPROFILE%' {
         $r = New-TestRules -RedactDirs '~/Private'
         Redact 'C:\Users\jdoe\Private\diary.txt  C:\Users\jdoe\Music' $r | Should -Be '[FENCED]  %USERPROFILE%\Music'
+    }
+
+    It 'expands a variable in a fenced folder, as it is copied from a redacted report' {
+        foreach ($fence in '%windir%', '%windir%\Logs') {
+            Redact "`"$env:windir\Logs\CBS\CBS.log`"" (New-TestRules -RedactDirs $fence) | Should -Be '"[FENCED]"' -Because $fence
+        }
     }
 
     It 'merges fenced_dirs from the config with -RedactDirs' {
@@ -329,6 +345,8 @@ Describe 'New-RedactionRules: fenced_drives normalisation' {
     It 'finds a path on a fenced drive in each way to write the drive: <Line>' -ForEach @(
         @{ Line = 'file:_X:\Tax Returns\2025.pdf'; Want = 'file:_[FENCED]' } # Defender
         @{ Line = '"/mnt/x/Tax Returns/run.sh" ok'; Want = '"[FENCED]" ok' }
+        @{ Line = '--folder-uri "vscode-remote://wsl+ubuntu/mnt/x/Tax Returns"'; Want = '--folder-uri "vscode-remote://wsl+ubuntu[FENCED]"' }
+        @{ Line = 'bash "/x/Tax Returns/run.sh"'; Want = 'bash "[FENCED]"' }
         @{ Line = '"\\nas\x$\Tax Returns\2025.pdf"'; Want = '"\\nas\[FENCED]"' }
         @{ Line = 'index:/foo https://host/x/y'; Want = 'index:/foo https://host/x/y' }
     ) {
